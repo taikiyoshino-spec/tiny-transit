@@ -133,6 +133,7 @@ export class GameScene extends Phaser.Scene {
   // 火事。燃えているおうちのマスと、その上の炎。保存はしない（開き直すと消えている）
   private burning = new Map<number, Phaser.GameObjects.Container>();
   private fireTimer = FIRST_FIRE;
+  private dispatching = false; // 消防車が出動中
 
   constructor() {
     super('game');
@@ -353,11 +354,6 @@ export class GameScene extends Phaser.Scene {
     const v = this.vehicleAt(px, py);
     if (v) {
       this.bounce(v.sprite);
-      if (v.kind === 'fire' && this.burning.size) {
-        sfx.siren();
-        this.extinguish(v.x, v.y);
-        return;
-      }
       if (v.kind === 'train') sfx.whistle();
       else if (v.kind === 'fire' || v.kind === 'ambulance') sfx.siren();
       else sfx.honk();
@@ -370,8 +366,7 @@ export class GameScene extends Phaser.Scene {
     if (sprite && t.building) {
       this.bounce(sprite);
       if (t.building === 'firestation' && this.burning.size) {
-        sfx.siren();
-        this.extinguish(tile.x, tile.y);
+        this.dispatch(tile.x, tile.y);
         return;
       }
       if (t.building === 'station') sfx.chime();
@@ -407,9 +402,7 @@ export class GameScene extends Phaser.Scene {
     const track = trackOf(card.kind);
     if (isVehicle(card.kind)) {
       this.spawnVehicle(card.kind, x, y, true);
-      // 消防車を置いたら、すぐに火を消しに行く
-      if (card.kind === 'fire' && this.burning.size) this.extinguish(x, y);
-      else say(CARD_INFO[card.kind].name);
+      say(CARD_INFO[card.kind].name);
     } else {
       // 道・線路はカードに描かれた向きのまま置く
       if (track) tile[track.layer] = cardMask(card);
@@ -418,7 +411,8 @@ export class GameScene extends Phaser.Scene {
       const sprite = this.buildingSprites.get(idx(x, y));
       if (sprite) this.popIn(sprite);
       this.sparkle(x, y);
-      if (card.kind === 'firestation' && this.burning.size) this.time.delayedCall(400, () => this.extinguish(x, y));
+      // 火事のときに消防署を置いたら、すぐに消防車が出動する
+      if (card.kind === 'firestation' && this.burning.size) this.time.delayedCall(500, () => this.dispatch(x, y));
     }
     sfx.pop();
 
@@ -908,7 +902,7 @@ export class GameScene extends Phaser.Scene {
 
   /** おうちがあれば、ときどき1けん火事になる。ミッション中や動かしている最中は進めない */
   private tickFire(dt: number): void {
-    if (this.burning.size || this.moving || this.scene.isActive('mission')) return;
+    if (this.burning.size || this.dispatching || this.moving || this.scene.isActive('mission')) return;
     if (!this.tiles.some((t) => t.building === 'house')) return;
     this.fireTimer -= dt;
     if (this.fireTimer > 0) return;
@@ -937,26 +931,133 @@ export class GameScene extends Phaser.Scene {
     );
   }
 
-  /** (x, y) のマスから水をかけて、燃えているおうちを全部消す */
-  private extinguish(x: number, y: number): void {
-    const from = center(x, y);
+  /**
+   * 消防署 (sx, sy) から消防車が出て、燃えているおうちのとなりまで走り、水をかけて消す。
+   * 道でつながっていれば道を通る。つながっていなければ、草の上を走ってでも必ずたどり着く。
+   */
+  private dispatch(sx: number, sy: number): void {
+    const target = [...this.burning.keys()][0];
+    if (this.dispatching || target === undefined) return;
+    this.dispatching = true;
+    const hx = target % COLS;
+    const hy = Math.floor(target / COLS);
+    const route = this.routeTo(sx, sy, hx, hy);
+
+    const start = center(sx, sy);
+    const truck = this.add.image(start.x, start.y + 22, 'fire').setOrigin(0.5, 0.85).setScale(0.2).setDepth(1500);
+    this.tweens.add({ targets: truck, scale: 1, duration: 350, ease: 'Back.easeOut' });
+    sfx.siren();
+    this.time.delayedCall(650, () => sfx.siren());
+    say('しょうぼうしゃ しゅつどう！');
+
+    // マスからマスへ順に走らせる
+    const drive = (path: Array<{ x: number; y: number }>, done: () => void) => {
+      if (!path.length) return done();
+      const [next, ...rest] = path;
+      const to = center(next.x, next.y);
+      if (Math.abs(to.x - truck.x) > 1) truck.setFlipX(to.x < truck.x);
+      this.tweens.add({
+        targets: truck,
+        x: to.x,
+        y: to.y + 22,
+        duration: 330,
+        onUpdate: () => truck.setDepth(1000 + truck.y),
+        onComplete: () => drive(rest, done),
+      });
+    };
+
+    this.time.delayedCall(400, () =>
+      drive(route, () => {
+        // おうちのほうを向いて、水をかける
+        const house = center(hx, hy);
+        if (Math.abs(house.x - truck.x) > 1) truck.setFlipX(house.x < truck.x);
+        this.bounce(truck);
+        const wait = this.extinguish(truck.x, truck.y - 40);
+        // 消し終わったら、来た道を帰って消防署に入る
+        this.time.delayedCall(wait + 600, () =>
+          drive([...route].reverse().slice(1).concat([{ x: sx, y: sy }]), () => {
+            this.tweens.add({
+              targets: truck,
+              scale: 0.2,
+              alpha: 0,
+              duration: 300,
+              onComplete: () => {
+                truck.destroy();
+                this.dispatching = false;
+              },
+            });
+          }),
+        );
+      }),
+    );
+  }
+
+  /**
+   * 消防署から、おうちのとなりのマスまでの道順（消防署のマスは含まない）。
+   * つながった道を通るのがいちばん近い。草の上や川、建物の上は遠回り扱いにして、道がなくても通れるようにする。
+   */
+  private routeTo(sx: number, sy: number, hx: number, hy: number): Array<{ x: number; y: number }> {
+    const n = COLS * ROWS;
+    const dist = new Array<number>(n).fill(Infinity);
+    const prev = new Array<number>(n).fill(-1);
+    const done = new Array<boolean>(n).fill(false);
+    const startI = idx(sx, sy);
+    const houseI = idx(hx, hy);
+    dist[startI] = 0;
+    const isGoal = (i: number) => Math.abs((i % COLS) - hx) + Math.abs(Math.floor(i / COLS) - hy) === 1;
+    let goal = isGoal(startI) ? startI : -1;
+    while (goal < 0) {
+      let u = -1;
+      for (let i = 0; i < n; i++) if (!done[i] && dist[i] < Infinity && (u < 0 || dist[i] < dist[u])) u = i;
+      if (u < 0) break;
+      done[u] = true;
+      if (isGoal(u)) {
+        goal = u;
+        break;
+      }
+      const ux = u % COLS;
+      const uy = Math.floor(u / COLS);
+      for (let d = 0; d < 4; d++) {
+        const vx = ux + DIRS[d][0];
+        const vy = uy + DIRS[d][1];
+        if (!inBounds(vx, vy)) continue;
+        const v = idx(vx, vy);
+        if (v === houseI) continue;
+        const t = this.tiles[v];
+        const onRoad = t.road !== 0 && (u === startI || linked(this.tiles, ux, uy, 'road', d));
+        const cost = onRoad ? 1 : t.ground === 'water' && !t.road && !t.rail ? 8 : t.building ? 6 : 4;
+        if (dist[u] + cost < dist[v]) {
+          dist[v] = dist[u] + cost;
+          prev[v] = u;
+        }
+      }
+    }
+    const path: Array<{ x: number; y: number }> = [];
+    for (let i = goal; i >= 0 && i !== startI; i = prev[i]) path.unshift({ x: i % COLS, y: Math.floor(i / COLS) });
+    return path;
+  }
+
+  /** (px, py) から水をかけて、燃えているおうちを全部消す。消し終わるまでのミリ秒を返す */
+  private extinguish(px: number, py: number): number {
+    const from = { x: px, y: py };
     const targets = [...this.burning.entries()];
     this.burning.clear();
+    if (!targets.length) return 0;
     sfx.water();
     targets.forEach(([i, flames], n) => {
       const to = center(i % COLS, Math.floor(i / COLS));
       // 弧をえがいて水のつぶを飛ばす
-      for (let k = 0; k < 10; k++) {
-        const drop = this.add.circle(from.x, from.y - 20, 8, 0x38bdf8).setDepth(1600);
+      for (let k = 0; k < 12; k++) {
+        const drop = this.add.circle(from.x, from.y, 8, 0x38bdf8).setDepth(1990);
         const p = { t: 0 };
         this.tweens.add({
           targets: p,
           t: 1,
-          duration: 600,
+          duration: 550,
           delay: n * 200 + k * 60,
           onUpdate: () => {
             drop.x = from.x + (to.x - from.x) * p.t;
-            drop.y = from.y - 20 + (to.y - 30 - (from.y - 20)) * p.t - Math.sin(p.t * Math.PI) * 120;
+            drop.y = from.y + (to.y - 30 - from.y) * p.t - Math.sin(p.t * Math.PI) * 80;
           },
           onComplete: () => drop.destroy(),
         });
@@ -972,10 +1073,12 @@ export class GameScene extends Phaser.Scene {
         this.sparkle(i % COLS, Math.floor(i / COLS));
       });
     });
-    this.time.delayedCall(targets.length * 200 + 1100, () => {
+    const wait = targets.length * 200 + 1100;
+    this.time.delayedCall(wait, () => {
       sfx.correct();
       say('しょうか できたね！ ありがとう');
     });
+    return wait;
   }
 
   // ───────────────────────── ミッション
