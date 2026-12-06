@@ -125,6 +125,99 @@ export function makeTextures(scene: Phaser.Scene): void {
     g.fillStyle(0x92400e).fillRoundedRect(58, 40, 20, 26, { tl: 5, tr: 5, bl: 0, br: 0 });
   });
 
+  // ───── パワーアップした建物（2段目・3段目）
+
+  // おうち2：2かいだて。えんとつと花のプランター
+  bake(scene, 'house-2', 100, 100, (g) => {
+    g.fillStyle(0x9ca3af).fillRect(64, 8, 9, 20);
+    g.fillStyle(0xfde68a).fillRect(20, 34, 60, 58);
+    g.fillStyle(0xf87171).fillTriangle(10, 38, 50, 4, 90, 38);
+    g.fillStyle(0xbfe9ff).fillRect(27, 43, 13, 12).fillRect(60, 43, 13, 12).fillRect(27, 64, 13, 12).fillRect(60, 64, 13, 12);
+    g.fillStyle(0x92400e).fillRoundedRect(43, 66, 15, 26, { tl: 6, tr: 6, bl: 0, br: 0 });
+    g.fillStyle(0x16a34a).fillRect(26, 77, 15, 4).fillRect(59, 77, 15, 4);
+    g.fillStyle(0xf472b6).fillCircle(29, 76, 2.5).fillCircle(35, 75, 2.5).fillCircle(62, 76, 2.5).fillCircle(69, 75, 2.5);
+  });
+  // おうち3：大きなおやしき。まんなかの塔、金のドアノブ、生け垣
+  bake(scene, 'house-3', 100, 100, (g) => {
+    g.fillStyle(0xfef3c7).fillRect(4, 46, 92, 46);
+    g.fillStyle(0xef4444).fillRect(2, 40, 30, 9).fillRect(68, 40, 30, 9);
+    g.fillStyle(0xfde68a).fillRect(28, 24, 44, 68);
+    g.fillStyle(0xdc2626).fillTriangle(22, 28, 50, 2, 78, 28);
+    g.fillStyle(0xfacc15).fillCircle(50, 4, 4);
+    g.fillStyle(0xbfe9ff);
+    g.fillRect(9, 55, 12, 12).fillRect(9, 73, 12, 11).fillRect(79, 55, 12, 12).fillRect(79, 73, 12, 11);
+    g.fillRect(34, 34, 11, 11).fillRect(55, 34, 11, 11);
+    g.fillStyle(0x7c2d12).fillRoundedRect(42, 62, 16, 30, { tl: 8, tr: 8, bl: 0, br: 0 });
+    g.fillStyle(0xfacc15).fillCircle(54, 78, 2);
+    g.fillStyle(0x15803d);
+    for (const x of [8, 18, 28, 72, 82, 92]) g.fillCircle(x, 93, 6);
+  });
+  // き2：りんごの木
+  bake(scene, 'tree-2', 100, 100, (g) => {
+    g.fillStyle(0x92400e).fillRect(44, 56, 12, 36);
+    g.fillStyle(0x16a34a).fillCircle(30, 52, 21).fillCircle(70, 52, 21);
+    g.fillStyle(0x22c55e).fillCircle(50, 34, 29);
+    g.fillStyle(0x4ade80).fillCircle(40, 24, 9);
+    g.fillStyle(0xef4444);
+    for (const [x, y] of [[38, 42], [60, 28], [68, 52], [30, 58], [52, 54], [46, 20]]) g.fillCircle(x, y, 4.5);
+  });
+  // き3：さくらの大きな木。花びらが舞う
+  bake(scene, 'tree-3', 100, 100, (g) => {
+    g.fillStyle(0x7c2d12).fillRect(44, 58, 13, 34);
+    g.fillStyle(0xf9a8d4).fillCircle(26, 52, 22).fillCircle(74, 52, 22).fillCircle(50, 30, 32);
+    g.fillStyle(0xfbcfe8).fillCircle(36, 28, 14).fillCircle(66, 36, 14);
+    g.fillStyle(0xffffff);
+    for (const [x, y] of [[30, 44], [44, 18], [62, 22], [72, 48], [52, 46], [20, 58], [80, 60]]) g.fillCircle(x, y, 3);
+    g.fillStyle(0xf9a8d4).fillCircle(24, 94, 2.5).fillCircle(70, 95, 2.5).fillCircle(86, 90, 2);
+  });
+  // おみせ2：大きなお店。風船つき
+  bake(scene, 'shop-2', 100, 100, (g) => {
+    g.fillStyle(0x9ca3af).fillRect(4, 66, 92, 30);
+    g.fillStyle(0xffffff).fillRect(48, 70, 4, 22);
+    g.fillStyle(0xfef3c7).fillRect(6, 22, 88, 44);
+    for (let k = 0; k < 7; k++) {
+      g.fillStyle(k % 2 ? 0xffffff : 0xef4444).fillRect(4 + k * 13.2, 12, 13.2, 14);
+      g.fillCircle(10.6 + k * 13.2, 26, 6.6);
+    }
+    g.fillStyle(0xbfe9ff).fillRect(12, 38, 44, 20);
+    g.fillStyle(0xef4444).fillCircle(20, 51, 4);
+    g.fillStyle(0xf59e0b).fillCircle(30, 51, 4);
+    g.fillStyle(0x22c55e).fillCircle(40, 51, 4);
+    g.fillStyle(0xa855f7).fillCircle(49, 51, 4);
+    g.fillStyle(0x92400e).fillRoundedRect(64, 38, 22, 28, { tl: 5, tr: 5, bl: 0, br: 0 });
+    g.lineStyle(1.5, 0x6b7280).lineBetween(6, 10, 9, 30).lineBetween(94, 10, 91, 30);
+    g.fillStyle(0xf472b6).fillCircle(6, 7, 6);
+    g.fillStyle(0x3b82f6).fillCircle(94, 7, 6);
+  });
+  // おみせ3：デパート。たくさんの窓と、上の看板
+  bake(scene, 'shop-3', 100, 100, (g) => {
+    g.fillStyle(0x9ca3af).fillRect(4, 66, 92, 30);
+    g.fillStyle(0xffffff).fillRect(48, 70, 4, 22);
+    g.fillStyle(0xe0e7ff).fillRect(8, 6, 84, 60);
+    g.fillStyle(0xfacc15).fillRect(8, 0, 84, 10);
+    g.fillStyle(0xef4444).fillRect(8, 8, 84, 3);
+    g.fillStyle(0xbfe9ff);
+    for (const y of [16, 30]) for (const x of [14, 30, 46, 62, 78]) g.fillRect(x, y, 10, 9);
+    g.fillStyle(0x22c55e).fillRect(6, 44, 88, 7);
+    g.fillStyle(0xbfe9ff).fillRect(12, 52, 28, 13).fillRect(62, 52, 26, 13);
+    g.fillStyle(0x92400e).fillRect(44, 52, 14, 14);
+  });
+  // ほかの建物のパワーアップのしるし（2段目：旗、3段目：金の星）
+  bake(scene, 'decor-flag', 30, 36, (g) => {
+    g.fillStyle(0x6b7280).fillRect(3, 2, 3, 34);
+    g.fillStyle(0xef4444).fillTriangle(6, 3, 28, 10, 6, 18);
+  });
+  bake(scene, 'decor-star', 34, 34, (g) => {
+    const pts: Phaser.Math.Vector2[] = [];
+    for (let k = 0; k < 10; k++) {
+      const a = -Math.PI / 2 + (k * Math.PI) / 5;
+      const r = k % 2 ? 7 : 16;
+      pts.push(new Phaser.Math.Vector2(17 + Math.cos(a) * r, 17 + Math.sin(a) * r));
+    }
+    g.fillStyle(0xfacc15).fillPoints(pts, true);
+    g.lineStyle(2, 0xd97706).strokePoints(pts, true);
+  });
+
   // 駐車場。白い線で4台分に分け、左上に青い看板
   bake(scene, 'parking', 100, 100, (g) => {
     g.fillStyle(0x9ca3af).fillRoundedRect(4, 10, 92, 86, 8);

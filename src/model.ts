@@ -45,6 +45,7 @@ export interface Tile {
   building: Building;
   gate?: boolean; // 道と線路が交わるところに置いた踏切（遮断機）
   off?: boolean; // まだ広げていない場所（置けない・見えない）
+  level?: number; // 建物のパワーアップの段（1〜3。ないときは1）
   homeCar?: boolean; // おうちの車（出かけていても、このおうちの車）
   deck?: { layer: Layer; mask: number }; // 立体交差の橋（上の段）。下の道・線路を十字にまたぐ
   over?: Layer; // 古い保存データの名残（上を通るほうの種類）。読みこむときに deck に直す
@@ -342,11 +343,21 @@ export const hasHospital = (tiles: Tile[]) => tiles.some((t) => t.building === '
 export const hasStation = (tiles: Tile[], kind: Responder) => tiles.some((t) => t.building === STATION_OF[kind]);
 
 /** canPlace に加えて、街全体の条件（消防車には消防署、パトカーには警察署がいる）も見る */
+/** 建物は同じ種類を重ねると、3段までパワーアップする */
+export const MAX_BUILDING_LEVEL = 3;
+export const levelOf = (tile: Tile) => tile.level ?? 1;
+
+/** kind の建物を、このマスの建物に重ねてパワーアップできるか */
+export function canMerge(kind: CardKind, tile: Tile): boolean {
+  return !tile.off && tile.building !== null && tile.building === kind && levelOf(tile) < MAX_BUILDING_LEVEL;
+}
+
 /** 車のいない おうちには、車を止められる */
 export const canParkHome = (tile: Tile) => tile.building === 'house' && !tile.homeCar;
 
 export function canPlaceInTown(kind: CardKind, tiles: Tile[], tile: Tile, vehicleCount: number, mask?: number): boolean {
   if (kind === 'car' && canParkHome(tile)) return true;
+  if (canMerge(kind, tile)) return true;
   if (isResponder(kind)) {
     if (!hasStation(tiles, kind)) return false;
     // 空いている消防署・警察署に、カードからじかに入れてもよい

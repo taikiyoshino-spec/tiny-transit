@@ -18,6 +18,9 @@ import {
   regionOf,
   type Dir,
   canParkHome,
+  canMerge,
+  levelOf,
+  MAX_BUILDING_LEVEL,
   MAX_VEHICLES,
   hasStation,
   isResponder,
@@ -187,6 +190,7 @@ interface Moving {
   building?: Exclude<Tile['building'], null>;
   garage?: Responder[]; // 動かしている消防署・警察署に入っていた乗り物
   homeCar?: boolean; // 動かしている おうちの車
+  level?: number; // 動かしている建物のパワーアップの段
   gate?: boolean; // 踏切（遮断機）を動かしている
   track?: { kind: CardKind; layer: Layer; mask: number; carried: Vehicle[]; deck: boolean };
   ghost?: Phaser.GameObjects.Image;
@@ -228,6 +232,7 @@ export class GameScene extends Phaser.Scene {
   private shopSaidAt = 0;
   private parkedSprites = new Map<string, Phaser.GameObjects.Image>(); // 車庫に見える乗り物（"マス:種類"）
   private garageDoors: Phaser.GameObjects.Rectangle[] = []; // 開いた車庫の扉
+  private decor: Phaser.GameObjects.Image[] = []; // パワーアップのしるし（旗・星）
   private cards: Phaser.GameObjects.Container[] = [];
 
   private selected: number | null = null;
@@ -559,6 +564,8 @@ export class GameScene extends Phaser.Scene {
       this.park(x, y, card.kind);
     } else if (card.kind === 'car' && canParkHome(tile)) {
       this.parkHome(x, y);
+    } else if (canMerge(card.kind, tile)) {
+      this.powerUp(x, y, 1);
     } else if (isVehicle(card.kind)) {
       this.spawnVehicle(card.kind, x, y, true);
       say(CARD_INFO[card.kind].name);
@@ -650,8 +657,10 @@ export class GameScene extends Phaser.Scene {
           building: t.building,
           garage: t.garage,
           homeCar: t.homeCar,
+          level: t.level,
           ghost: this.inLayer('top', () => this.add.image(c.x, c.y, key)),
         };
+        t.level = undefined;
         t.building = null;
         t.garage = undefined;
         t.homeCar = undefined;
@@ -699,7 +708,7 @@ export class GameScene extends Phaser.Scene {
     if (m.vehicle?.kind === 'car' && canParkHome(tile)) return true;
     if (m.vehicle) return canPlace(m.vehicle.kind, tile, 0);
     if (m.gate) return canPlace('crossing', tile, 0);
-    if (m.building) return canPlace(m.building, tile, 0);
+    if (m.building) return canPlace(m.building, tile, 0) || canMerge(m.building, tile);
     if (m.track) return canPlace(m.track.kind, tile, 0, m.track.mask);
     return false;
   }
@@ -738,10 +747,16 @@ export class GameScene extends Phaser.Scene {
       this.removeVehicle(m.vehicle);
       destTile.homeCar = true;
     } else if (m.vehicle) settle(m.vehicle);
-    if (m.building) {
+    let merged = false;
+    if (m.building && destTile.building === m.building) {
+      // 同じ建物の上で離したら、重ねてパワーアップ
+      merged = true;
+      this.mergeMoved(dest.x, dest.y, m);
+    } else if (m.building) {
       destTile.building = m.building;
       destTile.garage = m.garage;
       destTile.homeCar = m.homeCar;
+      destTile.level = m.level;
     }
     if (m.gate) destTile.gate = true;
     if (m.track) {
@@ -760,7 +775,7 @@ export class GameScene extends Phaser.Scene {
       const sprite = this.buildingSprites.get(idx(dest.x, dest.y));
       if (sprite) this.popIn(sprite);
       this.sparkle(dest.x, dest.y);
-      sfx.pop();
+      if (!merged) sfx.pop();
     } else {
       sfx.soft();
     }
@@ -781,6 +796,8 @@ export class GameScene extends Phaser.Scene {
     if (m.gate) back.push({ kind: 'crossing', rot: 0 });
     if (m.building) {
       back.push({ kind: m.building, rot: 0 });
+      // パワーアップした建物は、重ねた数だけカードに戻る
+      for (let k = 1; k < (m.level ?? 1); k++) back.push({ kind: m.building, rot: 0 });
       for (const r of m.garage ?? []) back.push({ kind: r, rot: 0 });
       if (m.homeCar) back.push({ kind: 'car', rot: 0 });
     }
@@ -1047,6 +1064,8 @@ export class GameScene extends Phaser.Scene {
     // 建物は画像で置き直す
     for (const s of this.buildingSprites.values()) s.destroy();
     this.buildingSprites.clear();
+    for (const d of this.decor) d.destroy();
+    this.decor = [];
     this.tiles.forEach((t, i) => {
       if (!t.building) return;
       const c = center(i % COLS, Math.floor(i / COLS));
@@ -1061,8 +1080,19 @@ export class GameScene extends Phaser.Scene {
               : 'busstop-v'
             : t.building;
       const flat = t.building === 'station' || t.building === 'busstop';
-      const s = this.add.image(c.x, c.y, key).setDepth(flat ? 5 : 10 + c.y + 30);
+      // パワーアップした建物：専用の絵があればそれ、なければ旗や星のしるしをつける
+      const lv = levelOf(t);
+      const fancy = `${key}-${lv}`;
+      const own = lv > 1 && this.textures.exists(fancy);
+      const depth = flat ? 5 : 10 + c.y + 30;
+      const s = this.add.image(c.x, c.y, own ? fancy : key).setDepth(depth);
       this.buildingSprites.set(i, s);
+      if (lv >= 2 && !own) this.decor.push(this.add.image(c.x - 36, c.y - 36, 'decor-flag').setDepth(depth + 0.5));
+      if (lv >= 3) {
+        const star = this.add.image(c.x + 36, c.y - 36, 'decor-star').setDepth(depth + 0.6);
+        this.tweens.add({ targets: star, scale: 1.2, angle: 15, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+        this.decor.push(star);
+      }
     });
     this.rebuildGates();
     this.placeWaiting();
@@ -1407,6 +1437,46 @@ export class GameScene extends Phaser.Scene {
       c.list.forEach((h, k) => (h as Phaser.GameObjects.Image).setX(flip ? -seats[k][0] : seats[k][0]));
       c.setPosition(v.sprite.x, v.sprite.y).setDepth(v.sprite.depth + 0.1).setVisible(v.sprite.visible).setScale(v.sprite.scaleX, v.sprite.scaleY);
     }
+  }
+
+  // ───────────────────────── パワーアップ（同じ建物を重ねる）
+
+  /** (x, y) の建物を add 段パワーアップする。3段をこえた分はカードに戻す */
+  private powerUp(x: number, y: number, add: number): void {
+    const t = this.tiles[idx(x, y)];
+    if (!t.building) return;
+    const before = levelOf(t);
+    const next = Math.min(MAX_BUILDING_LEVEL, before + add);
+    t.level = next;
+    for (let k = before + add; k > next; k--) this.hand = returnToStock(this.hand, t.building);
+    this.redrawMap();
+    const sprite = this.buildingSprites.get(idx(x, y));
+    if (sprite) {
+      sprite.setScale(0.6);
+      this.tweens.add({ targets: sprite, scale: 1, duration: 450, ease: 'Back.easeOut' });
+    }
+    this.sparkle(x, y);
+    this.time.delayedCall(250, () => this.sparkle(x, y));
+    sfx.correct();
+    const name = CARD_INFO[t.building].name;
+    say(next >= MAX_BUILDING_LEVEL ? `${name}が さいこうの パワーアップ！` : `${name}が パワーアップしたよ！`, true);
+    this.renderAllCards();
+    this.refreshCards();
+    this.save();
+  }
+
+  /** 持ち上げた建物を、同じ建物の上で離した。段を足して、中の車も引っ越す（あふれた車はカードに戻す） */
+  private mergeMoved(x: number, y: number, m: Moving): void {
+    const t = this.tiles[idx(x, y)];
+    for (const r of m.garage ?? []) {
+      if (t.garage?.includes(r)) this.hand = returnToStock(this.hand, r);
+      else t.garage = [...(t.garage ?? []), r];
+    }
+    if (m.homeCar) {
+      if (t.homeCar) this.hand = returnToStock(this.hand, 'car');
+      else t.homeCar = true;
+    }
+    this.powerUp(x, y, m.level ?? 1);
   }
 
   // ───────────────────────── 見る場所と、まちを広げる
