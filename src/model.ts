@@ -38,6 +38,7 @@ export interface Tile {
   road: number; // 出口のビット。0 なら道なし
   rail: number;
   building: Building;
+  parked?: boolean; // 消防署の中に消防車が入っているか
 }
 
 export type VehicleKind = 'car' | 'bus' | 'train' | 'fire' | 'ambulance';
@@ -191,12 +192,17 @@ export function rotateTile(tile: Tile): boolean {
   return true;
 }
 
+/** 消防車を入れられる（空いている）消防署か */
+export const canPark = (tile: Tile) => tile.building === 'firestation' && !tile.parked;
+
 /** 消防署が街にあるか。消防車は消防署がないと置けない */
 export const hasFireStation = (tiles: Tile[]) => tiles.some((t) => t.building === 'firestation');
 
 /** canPlace に加えて、街全体の条件（消防車には消防署がいる）も見る */
 export function canPlaceInTown(kind: CardKind, tiles: Tile[], tile: Tile, vehicleCount: number, mask?: number): boolean {
   if (kind === 'fire' && !hasFireStation(tiles)) return false;
+  // 消防車のカードは、空いている消防署にじかに入れてもよい
+  if (kind === 'fire' && canPark(tile)) return true;
   return canPlace(kind, tile, vehicleCount, mask);
 }
 
@@ -251,16 +257,16 @@ function companionOf(kind: VehicleKind, hasRail: boolean): TrackKind {
  * ミッションのごほうびに並べる3つ。1つは必ず道・線路・橋にして、街を広げられるようにする。
  * 乗り物を選んでも道や線路が増えるよう、乗り物にはおまけを付ける。
  * 線路がまだないときは、まがる線路や線路の橋より先に、まっすぐの線路を出す。
- * 消防車は消防署ができてから出す。needStation（火事なのに消防署がない）のときは消防署を必ず並べる。
+ * 消防車は消防署ができてから出す。need（火事を消すのに足りないカード）があれば必ず並べる。
  */
-export function rewardChoices(tiles: Tile[], needStation = false): Reward[] {
+export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Reward[] {
   const hasRail = tiles.some((t) => t.rail);
   const station = hasFireStation(tiles);
   const trackPool: Array<[CardKind, number]> = hasRail
     ? [['road', 2], ['roadCurve', 2], ['rail', 2], ['railCurve', 2], ['roadBridge', 1], ['railBridge', 1]]
     : [['road', 2], ['rail', 3], ['roadBridge', 1]];
   const kinds: CardKind[] = [weighted(trackPool)];
-  if (needStation) kinds.push('firestation');
+  if (need && !kinds.includes(need)) kinds.push(need);
   while (kinds.length < 3) {
     const pool = OTHER_WEIGHTS.filter(([k]) => !kinds.includes(k) && (station ? k !== 'firestation' : k !== 'fire'))
       .map(([k, w]): [CardKind, number] => [k, k === 'firestation' ? 2 : w]);

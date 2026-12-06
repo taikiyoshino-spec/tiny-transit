@@ -7,6 +7,8 @@ import {
   bit,
   canPlace,
   canPlaceInTown,
+  canPark,
+  MAX_VEHICLES,
   hasFireStation,
   cardMask,
   createMap,
@@ -79,6 +81,7 @@ interface Vehicle {
   t: number;
   wait: number;
   stopped: boolean; // このマスの駅にもう止まったか
+  noPark?: number; // 消防署から出たばかりの消防車が、すぐ入り直さないための秒数
 }
 
 interface Press {
@@ -94,6 +97,7 @@ interface Moving {
   before: string; // 持ち上げる前の状態（もどす用）
   vehicle?: Vehicle;
   building?: Exclude<Tile['building'], null>;
+  parked?: boolean; // 動かしている消防署に消防車が入っていたか
   track?: { kind: CardKind; layer: Layer; mask: number; carried: Vehicle[] };
   ghost?: Phaser.GameObjects.Image;
 }
@@ -116,6 +120,7 @@ export class GameScene extends Phaser.Scene {
   private glowGfx!: Phaser.GameObjects.Graphics;
   private undoBtn!: Phaser.GameObjects.Container;
   private buildingSprites = new Map<number, Phaser.GameObjects.Image>();
+  private parkedSprites: Phaser.GameObjects.Image[] = []; // 消防署の車庫に見える消防車
   private cards: Phaser.GameObjects.Container[] = [];
 
   private selected: number | null = null;
@@ -365,13 +370,13 @@ export class GameScene extends Phaser.Scene {
     const sprite = this.buildingSprites.get(tile.i);
     if (sprite && t.building) {
       this.bounce(sprite);
-      if (t.building === 'firestation' && this.burning.size) {
-        this.dispatch(tile.x, tile.y);
+      if (t.building === 'firestation') {
+        this.onFireStationTap(tile.x, tile.y);
         return;
       }
       if (t.building === 'station') sfx.chime();
       else sfx.pop();
-      if (this.burning.has(tile.i)) say(hasFireStation(this.tiles) ? 'しょうぼうしょを さわってね' : 'しょうぼうしょを おいてね');
+      if (this.burning.has(tile.i)) say(this.fireAdvice());
       else say(CARD_INFO[t.building].name);
       return;
     }
@@ -400,7 +405,9 @@ export class GameScene extends Phaser.Scene {
     }
 
     const track = trackOf(card.kind);
-    if (isVehicle(card.kind)) {
+    if (card.kind === 'fire' && canPark(tile)) {
+      this.park(x, y);
+    } else if (isVehicle(card.kind)) {
       this.spawnVehicle(card.kind, x, y, true);
       say(CARD_INFO[card.kind].name);
     } else {
@@ -412,7 +419,7 @@ export class GameScene extends Phaser.Scene {
       if (sprite) this.popIn(sprite);
       this.sparkle(x, y);
       // 火事のときに消防署を置いたら、すぐに消防車が出動する
-      if (card.kind === 'firestation' && this.burning.size) this.time.delayedCall(500, () => this.dispatch(x, y));
+      if (card.kind === 'firestation' && this.burning.size) this.time.delayedCall(500, () => say(this.fireAdvice()));
     }
     sfx.pop();
 
@@ -473,8 +480,9 @@ export class GameScene extends Phaser.Scene {
       const c = center(tile.x, tile.y);
       if (t.building) {
         const key = this.buildingSprites.get(tile.i)?.texture.key ?? t.building;
-        this.moving = { from, before, building: t.building, ghost: this.add.image(c.x, c.y, key) };
+        this.moving = { from, before, building: t.building, parked: t.parked, ghost: this.add.image(c.x, c.y, key) };
         t.building = null;
+        t.parked = false;
       } else {
         // 踏切のときは線路のほうを持ち上げる
         const layer: Layer = t.rail ? 'rail' : 'road';
@@ -509,6 +517,7 @@ export class GameScene extends Phaser.Scene {
 
   private canDrop(m: Moving, x: number, y: number): boolean {
     const tile = this.tiles[idx(x, y)];
+    if (m.vehicle?.kind === 'fire' && canPark(tile)) return true;
     if (m.vehicle) return canPlace(m.vehicle.kind, tile, 0);
     if (m.building) return canPlace(m.building, tile, 0);
     if (m.track) return canPlace(m.track.kind, tile, 0, m.track.mask);
@@ -533,8 +542,16 @@ export class GameScene extends Phaser.Scene {
       w.sprite.setVisible(true);
       this.positionVehicle(w);
     };
-    if (m.vehicle) settle(m.vehicle);
-    if (m.building) this.tiles[idx(dest.x, dest.y)].building = m.building;
+    const destTile = this.tiles[idx(dest.x, dest.y)];
+    if (m.vehicle?.kind === 'fire' && ok && canPark(destTile)) {
+      // 消防署の上で離したら、中に入る
+      this.removeVehicle(m.vehicle);
+      destTile.parked = true;
+    } else if (m.vehicle) settle(m.vehicle);
+    if (m.building) {
+      destTile.building = m.building;
+      destTile.parked = m.parked;
+    }
     if (m.track) {
       this.tiles[idx(dest.x, dest.y)][m.track.layer] = m.track.mask;
       m.track.carried.forEach(settle);
@@ -632,6 +649,19 @@ export class GameScene extends Phaser.Scene {
 
     const before = v.t;
     v.t += SPEED[v.kind] * dt;
+    if (v.noPark) v.noPark = Math.max(0, v.noPark - dt);
+
+    // 消防車は、空いている消防署のとなりのマスのまんなかまで来たら、中に入る
+    if (v.kind === 'fire' && !v.noPark && before < 0.5 && v.t >= 0.5) {
+      for (const [dx, dy] of DIRS) {
+        const nx = v.x + dx;
+        const ny = v.y + dy;
+        if (inBounds(nx, ny) && canPark(this.tiles[idx(nx, ny)])) {
+          this.driveIntoStation(v, nx, ny);
+          return;
+        }
+      }
+    }
 
     // 電車は駅のまんなかで止まる
     if (v.kind === 'train' && here.building === 'station' && !v.stopped && before < 0.5 && v.t >= 0.5) {
@@ -731,9 +761,23 @@ export class GameScene extends Phaser.Scene {
     this.tiles.forEach((t, i) => {
       if (!t.building) return;
       const c = center(i % COLS, Math.floor(i / COLS));
-      const key = t.building === 'station' ? (isStraight(t.rail) && t.rail & bit(0) ? 'station-h' : 'station-v') : t.building;
+      const key =
+        t.building === 'station'
+          ? isStraight(t.rail) && t.rail & bit(0)
+            ? 'station-h'
+            : 'station-v'
+          : t.building === 'firestation' && t.parked
+            ? 'firestation-open'
+            : t.building;
       const s = this.add.image(c.x, c.y, key).setDepth(t.building === 'station' ? 5 : 10 + c.y + 30);
       this.buildingSprites.set(i, s);
+    });
+    for (const s of this.parkedSprites) s.destroy();
+    this.parkedSprites = [];
+    this.tiles.forEach((t, i) => {
+      if (t.building !== 'firestation' || !t.parked) return;
+      const c = center(i % COLS, Math.floor(i / COLS));
+      this.parkedSprites.push(this.add.image(c.x + 11, c.y + 25, 'fire').setScale(0.44).setDepth(10 + c.y + 31));
     });
     // もどす などでおうちがなくなったら、その火事もおしまい
     for (const [i, flames] of this.burning) {
@@ -876,7 +920,7 @@ export class GameScene extends Phaser.Scene {
     } else if (this.selected !== null && this.slotCard(this.selected)) {
       const card = this.slotCard(this.selected)!;
       const mask = cardMask(card);
-      ok = (t) => canPlace(card.kind, t, this.vehicles.length, mask);
+      ok = (t) => canPlaceInTown(card.kind, this.tiles, t, this.vehicles.length, mask);
     } else {
       return;
     }
@@ -924,11 +968,100 @@ export class GameScene extends Phaser.Scene {
     }
     this.burning.set(i, flames);
     sfx.alarm();
-    say(
-      hasFireStation(this.tiles)
-        ? 'たいへん！ おうちが かじだよ。しょうぼうしょを さわってね'
-        : 'たいへん！ おうちが かじだよ。しょうぼうしょを おいてね',
+    say(`たいへん！ おうちが かじだよ。${this.fireAdvice()}`);
+  }
+
+  /** 火事を消すのに足りないカード（ごほうびに必ず並べる） */
+  private missingForFire(): CardKind | null {
+    if (!this.burning.size) return null;
+    const has = (kind: CardKind) => this.hand.some((c) => c.kind === kind);
+    if (!hasFireStation(this.tiles)) return has('firestation') ? null : 'firestation';
+    const truckReady =
+      this.tiles.some((t) => t.parked) || this.vehicles.some((v) => v.kind === 'fire') || has('fire');
+    return truckReady ? null : 'fire';
+  }
+
+  /** 火を消すために、いま何をすればよいか */
+  private fireAdvice(): string {
+    if (!hasFireStation(this.tiles)) return 'しょうぼうしょを おいてね';
+    if (this.tiles.some((t) => t.building === 'firestation' && t.parked)) return 'しょうぼうしょを さわってね';
+    return 'しょうぼうしゃを しょうぼうしょに いれてね';
+  }
+
+  /** 乗り物を地図から取り除く */
+  private removeVehicle(v: Vehicle): void {
+    v.sprite.destroy();
+    this.vehicles = this.vehicles.filter((w) => w !== v);
+  }
+
+  /** 消防車を消防署 (x, y) の中に入れる */
+  private park(x: number, y: number): void {
+    this.tiles[idx(x, y)].parked = true;
+    this.redrawMap();
+    const s = this.parkedSprites[this.parkedSprites.length - 1];
+    if (s) this.tweens.add({ targets: s, scale: { from: 0.1, to: 0.42 }, duration: 300, ease: 'Back.easeOut' });
+    sfx.siren();
+    say(this.burning.size ? 'しょうぼうしゃが はいったよ。しょうぼうしょを さわってね' : 'しょうぼうしゃが しょうぼうしょに はいったよ');
+    this.refreshCards();
+    this.save();
+  }
+
+  /** 走ってきた消防車が、となりの消防署 (sx, sy) に入っていく */
+  private driveIntoStation(v: Vehicle, sx: number, sy: number): void {
+    this.vehicles = this.vehicles.filter((w) => w !== v);
+    const c = center(sx, sy);
+    if (Math.abs(c.x - v.sprite.x) > 1) v.sprite.setFlipX(c.x < v.sprite.x);
+    this.tiles[idx(sx, sy)].parked = true; // 先に入ったことにして、ほかの消防車が重ならないようにする
+    this.tweens.add({
+      targets: v.sprite,
+      x: c.x + 11,
+      y: c.y + 22,
+      scale: 0.42,
+      duration: 600,
+      onComplete: () => {
+        v.sprite.destroy();
+        this.redrawMap();
+        sfx.siren();
+        say(this.burning.size ? 'しょうぼうしゃが はいったよ。しょうぼうしょを さわってね' : 'しょうぼうしゃが しょうぼうしょに はいったよ');
+        this.save();
+      },
+    });
+  }
+
+  /** 消防署をさわったとき。火事なら出動、そうでなければ消防車がとなりの道へ遊びに出る */
+  private onFireStationTap(x: number, y: number): void {
+    const t = this.tiles[idx(x, y)];
+    if (this.dispatching) return;
+    if (this.burning.size) {
+      if (t.parked) this.dispatch(x, y);
+      else {
+        sfx.soft();
+        say(this.fireAdvice());
+      }
+      return;
+    }
+    if (!t.parked) {
+      sfx.pop();
+      say(CARD_INFO.firestation.name);
+      return;
+    }
+    const road = DIRS.map(([dx, dy]) => ({ x: x + dx, y: y + dy })).find(
+      (p) => inBounds(p.x, p.y) && this.tiles[idx(p.x, p.y)].road !== 0,
     );
+    if (!road || this.vehicles.length >= MAX_VEHICLES) {
+      sfx.siren();
+      say(CARD_INFO.firestation.name);
+      return;
+    }
+    this.pushHistory();
+    t.parked = false;
+    this.redrawMap();
+    this.spawnVehicle('fire', road.x, road.y, true);
+    this.vehicles[this.vehicles.length - 1].noPark = 12;
+    sfx.siren();
+    say('しょうぼうしゃ いってらっしゃい');
+    this.refreshCards();
+    this.save();
   }
 
   /**
@@ -939,6 +1072,8 @@ export class GameScene extends Phaser.Scene {
     const target = [...this.burning.keys()][0];
     if (this.dispatching || target === undefined) return;
     this.dispatching = true;
+    this.tiles[idx(sx, sy)].parked = false;
+    this.redrawMap();
     const hx = target % COLS;
     const hy = Math.floor(target / COLS);
     const route = this.routeTo(sx, sy, hx, hy);
@@ -984,6 +1119,11 @@ export class GameScene extends Phaser.Scene {
               onComplete: () => {
                 truck.destroy();
                 this.dispatching = false;
+                // 消防署が残っていれば、また車庫に入る
+                const home = this.tiles[idx(sx, sy)];
+                if (home.building === 'firestation') home.parked = true;
+                this.redrawMap();
+                this.save();
               },
             });
           }),
@@ -1114,10 +1254,7 @@ export class GameScene extends Phaser.Scene {
     const start: MissionStart = {
       type,
       progress: this.progress[type],
-      rewards: rewardChoices(
-        this.tiles,
-        this.burning.size > 0 && !hasFireStation(this.tiles) && !this.hand.some((c) => c.kind === 'firestation'),
-      ),
+      rewards: rewardChoices(this.tiles, this.missingForFire()),
       onAnswer: (firstTry) => {
         this.progress[type] = recordAnswer(this.progress[type], firstTry);
         this.save();
