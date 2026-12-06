@@ -321,13 +321,16 @@ export class MissionScene extends Phaser.Scene {
 
     this.time.delayedCall(1500, () => {
       this.tweens.add({ targets: big, y: 130, scale: 1.2, duration: 400 });
-      this.start.rewards.forEach((kind, i) => this.rewardCard(kind, 330 + i * 310, 470));
+      // 5枚まで横に並べる。枚数が少なくてもまんなかにそろえる
+      const n = this.start.rewards.length;
+      const step = 248;
+      this.start.rewards.forEach((kind, i) => this.rewardCard(kind, 640 + (i - (n - 1) / 2) * step, 470));
       this.busy = false;
     });
   }
 
   private rewardCard(kinds: Reward, x: number, y: number): void {
-    const w = 260;
+    const w = 226;
     const h = 220;
     const [kind, extra] = kinds;
     const info = CARD_INFO[kind];

@@ -333,6 +333,9 @@ function companionOf(kind: VehicleKind, hasRail: boolean): TrackKind {
  * 線路がまだないときは、まがる線路や線路の橋より先に、まっすぐの線路を出す。
  * 消防車・パトカーは、消防署・警察署ができてから出す。need（事件を片づけるのに足りないカード）があれば必ず並べる。
  */
+/** ミッションをクリアしたときに並ぶカードの数 */
+export const REWARD_COUNT = 5;
+
 export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Reward[] {
   const hasRail = tiles.some((t) => t.rail);
   // 建物がまだない乗り物は出さず、建物を出やすくする。建物が建ったら、乗り物を出す
@@ -354,10 +357,12 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
     : [['road', 2], ['rail', 3], ['roadBridge', 1]];
   const kinds: CardKind[] = [weighted(trackPool)];
   if (need && !kinds.includes(need)) kinds.push(need);
-  while (kinds.length < 3) {
+  // カードの種類が多いので、5つの中から選べるようにする
+  while (kinds.length < REWARD_COUNT) {
     const pool = OTHER_WEIGHTS.filter(([k]) => !kinds.includes(k) && !skip.has(k)).map(
       ([k, w]): [CardKind, number] => [k, boost.has(k) ? 2 : w],
     );
+    if (!pool.length) break;
     kinds.push(weighted(pool));
   }
   return kinds
