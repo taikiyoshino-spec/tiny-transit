@@ -61,7 +61,7 @@ export interface SaveData {
   version: 2;
   tiles: Tile[];
   vehicles: SavedVehicle[];
-  hand: Array<HandCard | null>; // null は空き（ミッションでカードをもらう）
+  hand: Array<HandCard | null>; // 手札のストック（種類ごとに1つ）。4枚固定だった版では null が空き
   deckIndex: number; // 試作1版の山札の名残。いまは使わない
   progress?: Progresses; // ミッションの種類ごとの難しさ
 }
@@ -236,8 +236,27 @@ export function rewardChoices(tiles: Tile[]): CardKind[] {
 
 const SAVE_KEY = 'tiny-transit-v2';
 
-function fixHand(hand: Array<HandCard | null>): Array<HandCard | null> {
-  return hand.map((c) => (c ? { ...c, rot: c.rot ?? 0 } : null));
+/**
+ * 手札（ストック）を整える。空き(null)を除き、同じ種類のカードは1つにまとめて残り回数を足す。
+ * 4枚固定だったころの保存データもこれで読める。
+ */
+export function normalizeStock(hand: Array<HandCard | null>): HandCard[] {
+  const out: HandCard[] = [];
+  for (const c of hand) {
+    if (!c || c.uses <= 0) continue;
+    const same = out.find((o) => o.kind === c.kind);
+    if (same) same.uses += c.uses;
+    else out.push({ kind: c.kind, uses: c.uses, rot: c.rot ?? 0 });
+  }
+  return out;
+}
+
+/** もらったカードをストックに足す。同じ種類があれば重ね、いちばん上（先頭）に出す */
+export function addToStock(stock: HandCard[], kind: CardKind): HandCard[] {
+  const same = stock.find((c) => c.kind === kind);
+  const rest = stock.filter((c) => c !== same);
+  const card = same ? { ...same, uses: same.uses + CARD_INFO[kind].uses } : makeCard(kind);
+  return [card, ...rest];
 }
 
 export function loadSave(): SaveData | null {
@@ -252,8 +271,8 @@ export function loadSave(): SaveData | null {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw) as SaveData;
-    if (data.version !== 2 || data.tiles.length !== COLS * ROWS || data.hand.length !== 4) return null;
-    return { ...data, hand: fixHand(data.hand) };
+    if (data.version !== 2 || data.tiles.length !== COLS * ROWS || !Array.isArray(data.hand)) return null;
+    return { ...data, hand: normalizeStock(data.hand) };
   } catch {
     return null;
   }

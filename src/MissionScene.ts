@@ -293,8 +293,8 @@ export class MissionScene extends Phaser.Scene {
       this.busy = true;
       sfx.pop();
       say(info.name);
-      // 選んだカードは右の手札のほうへ飛んでいく
-      this.tweens.add({ targets: c, x: 1180, y: 360, scale: 0.6, angle: 10, duration: 550, ease: 'Cubic.easeIn' });
+      // 選んだカードは右の手札のいちばん上へ飛んでいく
+      this.tweens.add({ targets: c, x: 1125, y: 135, scale: 0.5, angle: 10, duration: 550, ease: 'Cubic.easeIn' });
       this.time.delayedCall(650, () => {
         this.start.onReward(kind);
         this.scene.stop();

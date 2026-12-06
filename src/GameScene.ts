@@ -9,7 +9,8 @@ import {
   cardMask,
   createMap,
   dirsOf,
-  makeCard,
+  addToStock,
+  normalizeStock,
   rewardChoices,
   firstHand,
   hintFor,
@@ -43,9 +44,14 @@ import type { MissionStart } from './MissionScene';
 const MAP_X = 120;
 const MAP_Y = 45;
 const CARD_W = 270;
-const CARD_H = 150;
+const CARD_H = 130;
 const CARD_X = 1125; // カードの中心
-const cardY = (slot: number) => 105 + slot * 170;
+const cardY = (slot: number) => 135 + slot * 144;
+const SLOTS = 4; // 一度に見せるカードの数
+const PAGE_UP = { x: CARD_X, y: 34 };
+const PAGE_DOWN = { x: CARD_X, y: 684 };
+const PAGE_W = 150;
+const PAGE_H = 48;
 const UNDO = { x: 60, y: 100, r: 46 };
 const MISSION = { x: 60, y: 620, r: 50 };
 const DRAG_START = 18;
@@ -70,7 +76,7 @@ interface Vehicle {
 }
 
 interface Press {
-  kind: 'card' | 'map' | 'undo' | 'mission';
+  kind: 'card' | 'map' | 'undo' | 'mission' | 'pageUp' | 'pageDown';
   slot: number;
   x: number;
   y: number;
@@ -90,7 +96,10 @@ const center = (x: number, y: number) => ({ x: MAP_X + x * TILE + TILE / 2, y: M
 
 export class GameScene extends Phaser.Scene {
   private tiles: Tile[] = [];
-  private hand: Array<HandCard | null> = [];
+  private hand: HandCard[] = []; // 手札のストック（種類ごとに1つ）
+  private page = 0; // カード置き場の何ページ目を見せているか
+  private pageUpBtn!: Phaser.GameObjects.Container;
+  private pageDownBtn!: Phaser.GameObjects.Container;
   private progress: Progresses = defaultProgress();
   private lastMission: MissionType | null = null;
   private missionBtn!: Phaser.GameObjects.Container;
@@ -126,7 +135,7 @@ export class GameScene extends Phaser.Scene {
     const saved = loadSave();
     if (saved) {
       this.tiles = saved.tiles;
-      this.hand = saved.hand;
+      this.hand = normalizeStock(saved.hand);
       this.progress = { ...defaultProgress(), ...saved.progress };
     } else {
       this.tiles = createMap();
@@ -139,8 +148,9 @@ export class GameScene extends Phaser.Scene {
 
     this.createUndoButton();
     this.createMissionButton();
+    this.createPageButtons();
     this.redrawMap();
-    for (let i = 0; i < 4; i++) this.renderCard(i, false);
+    this.renderAllCards();
     this.refreshCards();
     for (const v of saved?.vehicles ?? []) this.spawnVehicle(v.kind, v.x, v.y, false);
 
@@ -168,10 +178,14 @@ export class GameScene extends Phaser.Scene {
       this.press = { kind: 'undo', slot: -1, x: p.x, y: p.y };
     } else if (Phaser.Math.Distance.Between(p.x, p.y, MISSION.x, MISSION.y) <= MISSION.r + 10) {
       this.press = { kind: 'mission', slot: -1, x: p.x, y: p.y };
+    } else if (this.hitPageButton(p.x, p.y, PAGE_UP)) {
+      this.press = { kind: 'pageUp', slot: -1, x: p.x, y: p.y };
+    } else if (this.hitPageButton(p.x, p.y, PAGE_DOWN)) {
+      this.press = { kind: 'pageDown', slot: -1, x: p.x, y: p.y };
     } else {
       this.press = { kind: 'map', slot: -1, x: p.x, y: p.y };
       const tile = this.tileAt(p.x, p.y);
-      const card = this.selected !== null ? this.hand[this.selected] : null;
+      const card = this.selected !== null ? this.slotCard(this.selected) : null;
       const canPaintHere =
         !!card && !!tile && !!trackOf(card.kind) && canPlace(card.kind, this.tiles[tile.i], this.vehicles.length, cardMask(card));
       // 置いてある物の上を押したときは、引っぱると動かせる（タップなら今までどおり回す・鳴らす）
@@ -221,7 +235,7 @@ export class GameScene extends Phaser.Scene {
     // カードを地図へ引っぱって置く
     if (this.press.kind !== 'card') return;
     const slot = this.press.slot;
-    const card = this.hand[slot];
+    const card = this.slotCard(slot);
     if (!card) return;
     if (!this.dragging) {
       if (Phaser.Math.Distance.Between(p.x, p.y, this.press.x, this.press.y) < DRAG_START) return;
@@ -283,6 +297,8 @@ export class GameScene extends Phaser.Scene {
       if (this.cardAt(p.x, p.y) === press.slot) this.onCardTap(press.slot);
     } else if (press.kind === 'undo') {
       this.undo();
+    } else if (press.kind === 'pageUp' || press.kind === 'pageDown') {
+      this.turnPage(press.kind === 'pageUp' ? -1 : 1);
     } else if (press.kind === 'mission') {
       if (Phaser.Math.Distance.Between(p.x, p.y, MISSION.x, MISSION.y) <= MISSION.r + 10) this.openMission();
     } else {
@@ -291,7 +307,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private onCardTap(slot: number): void {
-    const card = this.hand[slot];
+    const card = this.slotCard(slot);
     // 空いている枠をさわったら、ミッションでカードをもらいに行く
     if (!card) {
       this.openMission();
@@ -350,7 +366,7 @@ export class GameScene extends Phaser.Scene {
   // ───────────────────────── 置く・回す・もどす
 
   private placeAt(slot: number, x: number, y: number): boolean {
-    const card = this.hand[slot];
+    const card = this.slotCard(slot);
     const tile = this.tiles[idx(x, y)];
     if (!card || !canPlace(card.kind, tile, this.vehicles.length, cardMask(card))) return false;
 
@@ -377,12 +393,13 @@ export class GameScene extends Phaser.Scene {
 
     card.uses -= 1;
     if (card.uses <= 0) {
-      // 使い切ったカードの枠は空く。ミッションでまたもらう
-      this.hand[slot] = null;
+      // 使い切ったカードはストックから外し、下のカードを詰める
+      this.hand.splice(this.page * SLOTS + slot, 1);
+      this.page = Math.min(this.page, this.pageCount() - 1);
       this.select(null, false);
       // カードを使い切ったらなぞるのも終わり
       this.painting = false;
-      this.renderCard(slot, false);
+      this.renderAllCards();
     } else {
       this.renderCard(slot, false);
       if (this.selected === slot) this.select(slot, false);
@@ -543,13 +560,14 @@ export class GameScene extends Phaser.Scene {
     }
     const data = JSON.parse(raw) as SaveData;
     this.tiles = data.tiles;
-    this.hand = data.hand;
+    this.hand = normalizeStock(data.hand);
+    this.page = Math.min(this.page, this.pageCount() - 1);
     for (const v of this.vehicles) v.sprite.destroy();
     this.vehicles = [];
     for (const v of data.vehicles) this.spawnVehicle(v.kind, v.x, v.y, false);
     this.select(null, false);
     this.redrawMap();
-    for (let i = 0; i < 4; i++) this.renderCard(i, false);
+    this.renderAllCards();
     this.refreshCards();
     this.undoBtn.setAlpha(this.history.length ? 1 : 0.4);
     this.bounce(this.undoBtn);
@@ -696,7 +714,7 @@ export class GameScene extends Phaser.Scene {
 
   private renderCard(slot: number, animateIn: boolean): void {
     this.cards[slot]?.destroy();
-    const card = this.hand[slot];
+    const card = this.slotCard(slot);
     const c = this.add.container(CARD_X, cardY(slot)).setDepth(1000);
     this.cards[slot] = c;
 
@@ -717,26 +735,35 @@ export class GameScene extends Phaser.Scene {
     bg.lineStyle(8, CATEGORY_COLOR[info.category]).strokeRoundedRect(-CARD_W / 2, -CARD_H / 2, CARD_W, CARD_H, 18);
     c.add(bg);
 
+    // 2回以上置けるときは、重なったカードに見せる
+    if (card.uses > 1) {
+      bg.fillStyle(0xffffff).fillRoundedRect(-CARD_W / 2 + 8, -CARD_H / 2 - 8, CARD_W - 16, 10, { tl: 10, tr: 10, bl: 0, br: 0 });
+      bg.lineStyle(3, CATEGORY_COLOR[info.category], 0.6).strokeRoundedRect(-CARD_W / 2 + 8, -CARD_H / 2 - 8, CARD_W - 16, 14, 10);
+    }
+
     const icon = this.add.image(-12, 0, iconKey(card.kind));
-    icon.setScale(Math.min(120 / icon.width, 120 / icon.height, 1.6));
+    icon.setScale(Math.min(105 / icon.width, 105 / icon.height, 1.6));
     c.add(icon);
     c.setData('icon', icon);
 
     if (trackOf(card.kind)) {
       // ピースはカードの上で向きを決める。いまの向きで絵を描き、回せる印を付ける
       icon.angle = card.rot * 90;
-      const badge = this.add.image(-CARD_W / 2 + 34, CARD_H / 2 - 32, 'rotate').setScale(0.7);
+      const badge = this.add.image(-CARD_W / 2 + 32, CARD_H / 2 - 28, 'rotate').setScale(0.65);
       c.add(badge);
       c.setData('badge', badge);
     }
 
-    // 残り回数は数字ではなく丸で見せる
-    if (info.uses > 1) {
-      for (let i = 0; i < info.uses; i++) {
-        const dot = this.add.circle(CARD_W / 2 - 30, -40 + i * 40, 11, i < card.uses ? 0x22c55e : 0xe5e7eb);
-        dot.setStrokeStyle(3, 0xffffff);
-        c.add(dot);
-      }
+    // あと何回置けるか（同じカードを重ねてためられる）
+    if (card.uses > 1) {
+      const count = this.add.container(CARD_W / 2 - 36, 0);
+      count.add(this.add.circle(0, 0, 27, 0x22c55e).setStrokeStyle(4, 0xffffff));
+      count.add(
+        this.add
+          .text(0, 1, String(card.uses), { fontFamily: 'sans-serif', fontSize: '30px', color: '#ffffff', fontStyle: 'bold' })
+          .setOrigin(0.5),
+      );
+      c.add(count);
     }
 
     if (animateIn) {
@@ -764,7 +791,7 @@ export class GameScene extends Phaser.Scene {
         c.setData('glow', undefined);
       }
     });
-    const selectedCard = slot !== null ? this.hand[slot] : null;
+    const selectedCard = slot !== null ? this.slotCard(slot) : null;
     if (selectedCard && withSound && slot !== prev) {
       sfx.select();
       const kind = selectedCard.kind;
@@ -781,7 +808,7 @@ export class GameScene extends Phaser.Scene {
 
   /** 選んでいる道・線路のカードのピースを、カードの上で90度回す */
   private spinCard(slot: number): void {
-    const card = this.hand[slot];
+    const card = this.slotCard(slot);
     if (!card) return;
     rotateCard(card);
     const c = this.cards[slot];
@@ -812,8 +839,8 @@ export class GameScene extends Phaser.Scene {
     if (moving) {
       // 動かしている物を置けるマス
       ok = (_t, i) => this.canDrop(moving, i % COLS, Math.floor(i / COLS));
-    } else if (this.selected !== null && this.hand[this.selected]) {
-      const card = this.hand[this.selected]!;
+    } else if (this.selected !== null && this.slotCard(this.selected)) {
+      const card = this.slotCard(this.selected)!;
       const mask = cardMask(card);
       ok = (t) => canPlace(card.kind, t, this.vehicles.length, mask);
     } else {
@@ -830,7 +857,7 @@ export class GameScene extends Phaser.Scene {
 
   private refreshCards(): void {
     this.cards.forEach((c, i) => {
-      const card = this.hand[i];
+      const card = this.slotCard(i);
       c.setAlpha(!card || this.hasValidTile(card.kind) ? 1 : 0.4);
     });
     this.drawGlow();
@@ -848,29 +875,21 @@ export class GameScene extends Phaser.Scene {
     this.missionBtn = this.add.container(MISSION.x, MISSION.y, [g, star]).setDepth(1000);
   }
 
-  /** 空いている枠があるときは、星のボタンを揺らして知らせる */
+  /** 星のボタンはいつでも押せる。カードが1枚もないときは揺らして知らせる */
   private updateMissionButton(): void {
     if (!this.missionBtn) return;
-    const hasEmpty = this.hand.some((c) => !c);
+    const empty = this.hand.length === 0;
     const active = this.missionBtn.getData('active') === true;
-    if (hasEmpty === active) return;
-    this.missionBtn.setData('active', hasEmpty);
+    if (empty === active) return;
+    this.missionBtn.setData('active', empty);
     this.tweens.killTweensOf(this.missionBtn);
-    this.missionBtn.setScale(1).setAngle(0).setAlpha(hasEmpty ? 1 : 0.55);
-    if (hasEmpty) {
+    this.missionBtn.setScale(1).setAngle(0);
+    if (empty) {
       this.tweens.add({ targets: this.missionBtn, scale: 1.12, angle: 8, duration: 500, yoyo: true, repeat: -1 });
     }
   }
 
   private openMission(): void {
-    const empty = this.hand.findIndex((c) => !c);
-    if (empty < 0) {
-      // 手札がいっぱいのときは、まず使ってもらう
-      this.wiggle(this.missionBtn);
-      sfx.soft();
-      say('カードを つかったら また きてね');
-      return;
-    }
     this.select(null, false);
     this.input.enabled = false;
     const type = nextMissionType(this.lastMission);
@@ -885,11 +904,11 @@ export class GameScene extends Phaser.Scene {
         return this.progress[type];
       },
       onReward: (kind) => {
-        const slot = this.hand.findIndex((c) => !c);
-        if (slot >= 0) {
-          this.hand[slot] = makeCard(kind);
-          this.renderCard(slot, true);
-        }
+        // ストックに足して、いちばん上に見せる
+        this.hand = addToStock(this.hand, kind);
+        this.page = 0;
+        this.renderAllCards();
+        this.renderCard(0, true);
         // ごほうびより前の手を「もどす」とカードが消えてしまうので、ここで区切る
         this.history = [];
         this.undoBtn.setAlpha(0.4);
@@ -903,6 +922,61 @@ export class GameScene extends Phaser.Scene {
     };
     sfx.select();
     this.scene.launch('mission', start);
+  }
+
+  // ───────────────────────── カード置き場のページ
+
+  /** 見えている枠（0〜3）にあるカード */
+  private slotCard(slot: number): HandCard | null {
+    return this.hand[this.page * SLOTS + slot] ?? null;
+  }
+
+  private pageCount(): number {
+    return Math.max(1, Math.ceil(this.hand.length / SLOTS));
+  }
+
+  private renderAllCards(): void {
+    for (let i = 0; i < SLOTS; i++) this.renderCard(i, false);
+    this.updatePageButtons();
+  }
+
+  private createPageButtons(): void {
+    const make = (pos: { x: number; y: number }, up: boolean) => {
+      const g = this.add.graphics();
+      g.fillStyle(0x000000, 0.1).fillRoundedRect(-PAGE_W / 2 + 3, -PAGE_H / 2 + 4, PAGE_W, PAGE_H, 22);
+      g.fillStyle(0xffffff).fillRoundedRect(-PAGE_W / 2, -PAGE_H / 2, PAGE_W, PAGE_H, 22);
+      g.fillStyle(0x3b82f6);
+      if (up) g.fillTriangle(-20, 10, 20, 10, 0, -12);
+      else g.fillTriangle(-20, -10, 20, -10, 0, 12);
+      return this.add.container(pos.x, pos.y, [g]).setDepth(1000);
+    };
+    this.pageUpBtn = make(PAGE_UP, true);
+    this.pageDownBtn = make(PAGE_DOWN, false);
+  }
+
+  /** カードが4種類より多いときだけ、上下の矢印を出す */
+  private updatePageButtons(): void {
+    if (!this.pageUpBtn) return;
+    const many = this.pageCount() > 1;
+    this.pageUpBtn.setVisible(many).setAlpha(this.page > 0 ? 1 : 0.35);
+    this.pageDownBtn.setVisible(many).setAlpha(this.page < this.pageCount() - 1 ? 1 : 0.35);
+  }
+
+  private turnPage(delta: number): void {
+    const next = this.page + delta;
+    if (next < 0 || next >= this.pageCount()) {
+      sfx.soft();
+      return;
+    }
+    this.page = next;
+    this.select(null, false);
+    this.renderAllCards();
+    this.refreshCards();
+    sfx.select();
+  }
+
+  private hitPageButton(px: number, py: number, pos: { x: number; y: number }): boolean {
+    return this.pageCount() > 1 && Math.abs(px - pos.x) <= PAGE_W / 2 + 10 && Math.abs(py - pos.y) <= PAGE_H / 2 + 8;
   }
 
   private hasValidTile(kind: CardKind): boolean {
@@ -927,7 +1001,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private cardAt(px: number, py: number): number | null {
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < SLOTS; i++) {
       if (Math.abs(px - CARD_X) <= CARD_W / 2 + 10 && Math.abs(py - cardY(i)) <= CARD_H / 2 + 10) return i;
     }
     return null;
