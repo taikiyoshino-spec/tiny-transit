@@ -420,7 +420,7 @@ export function respondersOf(building: Building): Responder[] {
 export function kindOfSkin(skin: string): VehicleKind {
   if (skin === 'v-fireboat') return 'boat';
   const v = VARIANTS.find((x) => x.key === skin);
-  if (v?.family === 'fire' || v?.family === 'ambulance' || v?.family === 'police') return v.family;
+  if (v?.family === 'fire' || v?.family === 'ambulance' || v?.family === 'police' || v?.family === 'bus') return v.family;
   return (CARD_INFO as Record<string, unknown>)[skin] ? (skin as VehicleKind) : 'car';
 }
 /** 車庫に入っている車（絵のキー）が、どの出動に使えるか */

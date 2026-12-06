@@ -5,7 +5,7 @@ import Phaser from 'phaser';
 
 type G = Phaser.GameObjects.Graphics;
 
-export type Family = 'ambulance' | 'fire' | 'police' | 'highway';
+export type Family = 'ambulance' | 'fire' | 'police' | 'bus' | 'highway';
 
 export interface Variant {
   key: string; // 絵のキー
@@ -20,6 +20,7 @@ export const FAMILY_NAME: Record<Family, string> = {
   ambulance: 'きゅうきゅうしゃの なかま',
   fire: 'しょうぼうしゃの なかま',
   police: 'パトカーの なかま',
+  bus: 'バスの なかま',
   highway: 'こうそくどうろの なかま',
 };
 
@@ -90,6 +91,25 @@ export const VARIANTS: Variant[] = [
   { key: 'v-riotbus', name: 'きどうたいバス', label: '機動隊バス', family: 'police', look: '紺色の大きなバス、白い帯、窓に金あみ', checked: false },
   { key: 'v-watercannon', name: 'ほうすいしゃ', label: '放水車', family: 'police', look: '紺色のトラック。屋根の放水銃から水、窓に金あみ', checked: false },
   { key: 'v-policeheli', name: 'けいさつヘリコプター', label: '警察ヘリコプター', family: 'police', look: '白いヘリコプターに青い帯、おなかにサーチライト', checked: false },
+
+  // ── バスのなかま（会社の色やマークはまねず、オリジナルの色にする）
+  { key: 'bus', name: 'ろせんバス', label: '路線バス', family: 'bus', look: 'いまのバス。前と中に扉、窓が4つ並ぶ', checked: false },
+  { key: 'v-community', name: 'コミュニティバス', label: 'コミュニティバス', family: 'bus', look: '小さくて丸っこいバス。窓は2つ、前が大きな窓', checked: false },
+  { key: 'v-articulated', name: 'れんせつバス', label: '連節バス', family: 'bus', look: '2つの車体が、まんなかのじゃばらでつながった長いバス。タイヤ3つ', checked: false },
+  { key: 'v-doubledecker', name: 'にかいだてバス', label: '二階建てバス', family: 'bus', look: '背が高く、窓が上と下の2段', checked: false },
+  {
+    key: 'v-highwaybus',
+    name: 'こうそくバス',
+    label: '高速バス',
+    family: 'bus',
+    look: '背の高い大きなバス。前と横にオレンジの行き先表示、窓の列にトイレの窓のない所、下に荷物入れの扉',
+    checked: false,
+  },
+  { key: 'v-opentop', name: 'かんこうバス', label: '観光バス', family: 'bus', look: '2階に屋根がない（オープントップ）。手すりの中にお客さんが座っている', checked: false },
+  { key: 'v-kindergarten', name: 'ようちえんバス', label: '幼稚園バス', family: 'bus', look: '黄色い小さなバス。丸い窓から子どもの顔', checked: false },
+  { key: 'v-bonnet', name: 'ボンネットバス', label: 'ボンネットバス', family: 'bus', look: '昔のバス。前にエンジンの鼻（ボンネット）がつき出て、丸いライト。クリームと赤の2色', checked: false },
+  { key: 'v-amphibus', name: 'すいりくりょうようバス', label: '水陸両用バス', family: 'bus', look: '下が船の形（前がとがる）のバス。タイヤもあって、川にも道にも行ける', checked: false },
+  { key: 'v-rampbus', name: 'ランプバス', label: 'ランプバス', family: 'bus', look: '空港で飛行機まで運ぶ、低くて横に長いバス。横に扉が4つ', checked: false },
 
   // ── 高速道路のなかま（黄色い車体、黄色い回転灯）
   { key: 'v-roadpatrol', name: 'どうろパトロールカー', label: '道路パトロールカー', family: 'highway', look: '黄色いワゴン。屋根に黒い表示板と、両はしに黄色いランプ', checked: false },
@@ -756,6 +776,194 @@ export function makeVariantTextures(scene: Phaser.Scene): void {
     g.lineStyle(3, 0x6b7280);
     g.lineBetween(70, 52, 66, 62).lineBetween(94, 52, 98, 62);
     g.lineBetween(58, 62, 112, 62);
+  });
+
+  // ───── バスのなかま
+  /** バスの窓を横に並べる */
+  const busWindows = (gg: G, xs: number[], y: number, w: number, h: number) => {
+    gg.fillStyle(0xbfe9ff);
+    for (const x of xs) gg.fillRoundedRect(x, y, w, h, 3);
+  };
+  /** 窓から見えるお客さんの顔 */
+  const faces = (gg: G, pts: Array<[number, number]>, r = 4) => {
+    const skins = [0xfcd9b8, 0xf5c79e, 0xe8b48a];
+    pts.forEach(([x, y], k) => {
+      gg.fillStyle(skins[k % 3]).fillCircle(x, y, r);
+      gg.fillStyle(0x3f2a1d).fillRect(x - r, y - r, r * 2, r * 0.8);
+    });
+  };
+  /** 扉（ガラスつき）。x, y は左上 */
+  const door = (gg: G, x: number, y: number, w: number, h: number) => {
+    gg.fillStyle(0x94a3b8).fillRect(x, y, w, h);
+    gg.fillStyle(0xbfe9ff).fillRect(x + 2, y + 2, w - 4, h * 0.55);
+    gg.lineStyle(1, 0x475569).lineBetween(x + w / 2, y, x + w / 2, y + h);
+  };
+
+  // コミュニティバス：小さくて丸っこい
+  bake(scene, 'v-community', 84, 64, (g) => {
+    g.fillStyle(0xfb923c).fillRoundedRect(4, 12, 76, 38, { tl: 14, tr: 18, bl: 8, br: 8 });
+    g.lineStyle(2, 0x1f2937, 0.25).strokeRoundedRect(4, 12, 76, 38, { tl: 14, tr: 18, bl: 8, br: 8 });
+    g.fillStyle(0xffffff, 0.9).fillRect(4, 38, 76, 4);
+    busWindows(g, [12, 32], 18, 16, 14);
+    door(g, 50, 18, 12, 26);
+    g.fillStyle(0xbfe9ff).fillRoundedRect(66, 17, 11, 18, { tl: 3, tr: 10, bl: 3, br: 3 });
+    g.fillStyle(0xfde047).fillCircle(77, 44, 3);
+    wheels(g, [20, 64], 51, 8);
+  });
+
+  // 連節バス：2つの車体を じゃばらでつなぐ
+  bake(scene, 'v-articulated', 170, 64, (g) => {
+    const body = 0x0ea5e9;
+    g.fillStyle(body).fillRoundedRect(4, 8, 74, 42, { tl: 9, tr: 0, bl: 9, br: 0 });
+    g.fillStyle(body).fillRoundedRect(90, 8, 76, 42, { tl: 0, tr: 9, bl: 0, br: 9 });
+    // じゃばら
+    g.fillStyle(0x374151).fillRect(78, 11, 12, 38);
+    g.lineStyle(1.5, 0x9ca3af);
+    for (let x = 80; x < 90; x += 3) g.lineBetween(x, 11, x, 49);
+    g.fillStyle(0xffffff, 0.85).fillRect(4, 36, 74, 5).fillRect(90, 36, 76, 5);
+    busWindows(g, [10, 28, 46], 14, 14, 15);
+    busWindows(g, [96, 114, 132], 14, 14, 15);
+    door(g, 62, 14, 12, 34);
+    g.fillStyle(0xbfe9ff).fillRoundedRect(154, 14, 9, 18, 3);
+    g.fillStyle(0xfde047).fillCircle(163, 44, 3);
+    wheels(g, [22, 104, 148], 51);
+  });
+
+  // 二階建てバス：背が高く、窓が2段
+  bake(scene, 'v-doubledecker', 110, 84, (g) => {
+    g.fillStyle(0x2563eb).fillRoundedRect(4, 6, 102, 64, { tl: 14, tr: 16, bl: 8, br: 8 });
+    g.lineStyle(2, 0x1f2937, 0.25).strokeRoundedRect(4, 6, 102, 64, { tl: 14, tr: 16, bl: 8, br: 8 });
+    g.fillStyle(0xffffff, 0.9).fillRect(4, 33, 102, 4).fillRect(4, 58, 102, 4);
+    busWindows(g, [10, 30, 50, 70], 12, 16, 16);
+    g.fillStyle(0xbfe9ff).fillRoundedRect(90, 12, 12, 16, { tl: 3, tr: 9, bl: 3, br: 3 });
+    busWindows(g, [10, 30, 50], 40, 16, 14);
+    door(g, 70, 40, 14, 28);
+    g.fillStyle(0xbfe9ff).fillRoundedRect(90, 40, 12, 16, 3);
+    g.fillStyle(0xfde047).fillCircle(102, 64, 3);
+    wheels(g, [24, 86], 71, 10);
+  });
+
+  // 高速バス：背が高い。行き先表示（オレンジの光）、トイレの窓のない所、荷物入れの扉
+  bake(scene, 'v-highwaybus', 130, 76, (g) => {
+    g.fillStyle(0xf8fafc).fillRoundedRect(4, 6, 122, 56, { tl: 10, tr: 16, bl: 6, br: 6 });
+    g.lineStyle(2, 0x94a3b8).strokeRoundedRect(4, 6, 122, 56, { tl: 10, tr: 16, bl: 6, br: 6 });
+    g.fillStyle(0x1e3a8a).fillRect(4, 34, 122, 5);
+    // 窓の列（まんなかより後ろの窓のない所がトイレ）
+    busWindows(g, [10, 50, 68, 86], 14, 16, 17);
+    g.fillStyle(0xe2e8f0).fillRect(30, 14, 16, 17);
+    g.fillStyle(0xbfe9ff).fillCircle(38, 20, 2.5);
+    g.fillStyle(0xbfe9ff).fillRoundedRect(106, 12, 16, 22, { tl: 3, tr: 12, bl: 3, br: 3 });
+    // 行き先表示（前と横）。文字は入れない
+    g.fillStyle(0x1f2937).fillRect(104, 7, 18, 4).fillRect(54, 7, 40, 5);
+    g.fillStyle(0xfb923c);
+    for (let x = 106; x < 121; x += 3) g.fillRect(x, 8, 2, 2);
+    for (let x = 56; x < 93; x += 3) g.fillRect(x, 8.5, 2, 2);
+    door(g, 92, 40, 12, 20);
+    // 下の荷物入れ
+    g.lineStyle(1.5, 0x94a3b8);
+    g.strokeRect(36, 44, 22, 14).strokeRect(62, 44, 22, 14);
+    g.fillStyle(0xfde047).fillCircle(122, 56, 3);
+    wheels(g, [22, 106], 63, 10);
+  });
+
+  // 観光バス（オープントップ）：2階に屋根がない。手すりの中にお客さん
+  bake(scene, 'v-opentop', 130, 84, (g) => {
+    const body = 0x16a34a;
+    // 2階のお客さん（手すりより奥）
+    faces(g, [[18, 18], [36, 16], [54, 18], [72, 16], [90, 18]], 5);
+    // 2階の手すり
+    g.lineStyle(3, 0xfacc15);
+    g.lineBetween(6, 12, 104, 12);
+    for (let x = 8; x <= 104; x += 12) g.lineBetween(x, 12, x, 28);
+    g.fillStyle(body).fillRoundedRect(4, 26, 122, 46, { tl: 4, tr: 12, bl: 8, br: 8 });
+    g.lineStyle(2, 0x1f2937, 0.25).strokeRoundedRect(4, 26, 122, 46, { tl: 4, tr: 12, bl: 8, br: 8 });
+    // 前の風よけガラス（2階）
+    g.fillStyle(0xbfe9ff, 0.8).fillRoundedRect(106, 8, 16, 20, { tl: 6, tr: 6, bl: 0, br: 0 });
+    g.fillStyle(0xfacc15).fillRect(4, 30, 122, 5);
+    busWindows(g, [10, 30, 50, 70], 40, 16, 15);
+    door(g, 90, 40, 14, 30);
+    g.fillStyle(0xbfe9ff).fillRoundedRect(108, 40, 14, 16, 3);
+    g.fillStyle(0xfde047).fillCircle(122, 66, 3);
+    wheels(g, [26, 104], 73, 10);
+  });
+
+  // 幼稚園バス：黄色い小さなバス。丸い窓から子どもの顔
+  bake(scene, 'v-kindergarten', 96, 64, (g) => {
+    g.fillStyle(0xfacc15).fillRoundedRect(4, 10, 88, 40, { tl: 16, tr: 16, bl: 8, br: 8 });
+    g.lineStyle(2, 0xca8a04).strokeRoundedRect(4, 10, 88, 40, { tl: 16, tr: 16, bl: 8, br: 8 });
+    for (const x of [18, 38, 58]) {
+      g.fillStyle(0xbfe9ff).fillCircle(x, 26, 8);
+      g.lineStyle(2, 0xffffff).strokeCircle(x, 26, 8);
+    }
+    faces(g, [[18, 28], [38, 28], [58, 28]], 4);
+    g.fillStyle(0xbfe9ff).fillRoundedRect(74, 16, 14, 18, { tl: 3, tr: 12, bl: 3, br: 3 });
+    // 花のもよう
+    g.fillStyle(0xf472b6);
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2;
+      g.fillCircle(30 + Math.cos(a) * 4, 42 + Math.sin(a) * 4, 3);
+    }
+    g.fillStyle(0xffffff).fillCircle(30, 42, 2.5);
+    g.fillStyle(0xfde047).fillCircle(89, 44, 3);
+    wheels(g, [24, 72], 51, 8);
+  });
+
+  // ボンネットバス：前にエンジンの鼻。丸いライト、クリームと赤の2色
+  bake(scene, 'v-bonnet', 110, 64, (g) => {
+    const cream = 0xfef3c7;
+    const red = 0xb91c1c;
+    g.fillStyle(cream).fillRoundedRect(4, 8, 84, 26, { tl: 12, tr: 10, bl: 0, br: 0 });
+    g.fillStyle(red).fillRoundedRect(4, 34, 84, 16, { tl: 0, tr: 0, bl: 8, br: 0 });
+    // ボンネット（鼻）
+    g.fillStyle(red).fillRoundedRect(84, 28, 22, 22, { tl: 4, tr: 12, bl: 0, br: 6 });
+    g.fillStyle(0x9ca3af);
+    for (let y = 33; y < 48; y += 4) g.fillRect(100, y, 5, 2);
+    g.fillStyle(0xfef9c3).fillCircle(97, 30, 4.5);
+    g.lineStyle(1.5, 0x6b7280).strokeCircle(97, 30, 4.5);
+    g.lineStyle(2, 0x92400e, 0.4).strokeRoundedRect(4, 8, 84, 42, { tl: 12, tr: 10, bl: 8, br: 0 });
+    busWindows(g, [10, 26, 42, 58], 13, 13, 14);
+    g.fillStyle(0xbfe9ff).fillRoundedRect(74, 13, 11, 16, { tl: 3, tr: 8, bl: 3, br: 3 });
+    g.fillStyle(0x94a3b8).fillRect(4, 47, 106, 3);
+    wheels(g, [24, 90], 51, 9);
+  });
+
+  // 水陸両用バス：下が船の形（前がとがる）。タイヤもある
+  bake(scene, 'v-amphibus', 120, 76, (g) => {
+    // 船の形の下半分
+    g.fillStyle(0x0369a1).fillPoints(
+      [
+        { x: 4, y: 38 },
+        { x: 104, y: 38 },
+        { x: 118, y: 30 },
+        { x: 106, y: 60 },
+        { x: 10, y: 60 },
+      ],
+      true,
+    );
+    g.fillStyle(0xffffff).fillRect(8, 44, 96, 3);
+    // 上のバス
+    g.fillStyle(0xfacc15).fillRoundedRect(8, 10, 92, 30, { tl: 10, tr: 14, bl: 0, br: 0 });
+    g.lineStyle(2, 0xca8a04).strokeRoundedRect(8, 10, 92, 30, { tl: 10, tr: 14, bl: 0, br: 0 });
+    busWindows(g, [14, 32, 50, 68], 15, 14, 14);
+    g.fillStyle(0xbfe9ff).fillRoundedRect(84, 15, 12, 16, { tl: 3, tr: 10, bl: 3, br: 3 });
+    // 浮き輪
+    g.lineStyle(4, 0xf97316).strokeCircle(70, 50, 6);
+    wheels(g, [30, 88], 62, 9);
+    // 水しぶき
+    g.fillStyle(0x7dd3fc);
+    for (const [x, y] of [[112, 52], [117, 46], [108, 62]]) g.fillCircle(x, y, 2.5);
+  });
+
+  // ランプバス：空港の、低くて横に長いバス。横に扉が4つ
+  bake(scene, 'v-rampbus', 150, 64, (g) => {
+    g.fillStyle(0xe2e8f0).fillRoundedRect(4, 12, 142, 40, 10);
+    g.lineStyle(2, 0x64748b).strokeRoundedRect(4, 12, 142, 40, 10);
+    g.fillStyle(0x0d9488).fillRect(4, 44, 142, 5);
+    for (const x of [10, 44, 78, 112]) door(g, x, 16, 20, 30);
+    busWindows(g, [32, 66, 100], 18, 10, 18);
+    g.fillStyle(0xbfe9ff).fillRoundedRect(134, 18, 9, 18, 3);
+    g.fillStyle(0xfde047).fillCircle(143, 46, 3);
+    wheels(g, [24, 126], 53, 7);
   });
 
   // ───── 高速道路のなかま（黄色い車体、黄色い回転灯）

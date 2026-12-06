@@ -23,10 +23,12 @@ export class ZukanScene extends Phaser.Scene {
 
     // ほかのなかまへ切りかえるボタン（右上）
     const families = [...new Set(VARIANTS.map((v) => v.family))];
-    families.forEach((f, k) => {
+    // 右はしから左へ、ボタンの幅に合わせてすき間をあけて並べる
+    let right = 1260;
+    [...families].reverse().forEach((f) => {
       const active = f === family;
       const b = this.add
-        .text(1260 - (families.length - 1 - k) * 170, 40, FAMILY_NAME[f].replace(' なかま', ''), {
+        .text(right, 40, FAMILY_NAME[f].replace(' なかま', ''), {
           fontFamily: 'sans-serif',
           fontSize: '18px',
           color: active ? '#ffffff' : '#1e3a8a',
@@ -35,6 +37,7 @@ export class ZukanScene extends Phaser.Scene {
         })
         .setOrigin(1, 0.5)
         .setInteractive({ useHandCursor: true });
+      right -= b.width + 10;
       b.on('pointerup', () => {
         if (!active) location.search = `?zukan=${f}`;
       });
