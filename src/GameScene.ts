@@ -202,7 +202,6 @@ const VISIT_WORDS: Partial<Record<Exclude<Tile['building'], null>, string>> = { 
 const OVER_DEPTH = 60;
 // 駅・バス停で、その乗り物が止まる
 const STOP_FOR: Partial<Record<VehicleKind, Tile['building']>> = { train: 'station', bus: 'busstop' };
-const STOP_NAME: Partial<Record<Exclude<Tile['building'], null>, string>> = { station: 'えき', busstop: 'バスてい', pier: 'ふなつきば' };
 
 interface Press {
   kind: 'card' | 'map' | 'undo' | 'mission' | 'pageUp' | 'pageDown' | 'arrow';
@@ -256,7 +255,6 @@ export class GameScene extends Phaser.Scene {
   private waiting = new Map<number, Array<{ color: number; img: Phaser.GameObjects.Image }>>();
   private riderTimer = 3;
   private heads = new Map<Vehicle, Phaser.GameObjects.Container>();
-  private arrivedSaidAt = 0;
   // おうちの車のお出かけ
   private away = new Set<number>(); // 出かけている車の おうち
   private lotUse = new Map<number, Set<number>>(); // お店・駐車場の、ふさがっている場所
@@ -1522,12 +1520,6 @@ export class GameScene extends Phaser.Scene {
     });
     if (off.length) {
       sfx.correct();
-      // 「ついたよ」は言いすぎないように、ときどき
-      const now = this.time.now;
-      if (now - this.arrivedSaidAt > 8000) {
-        this.arrivedSaidAt = now;
-        this.time.delayedCall(400, () => say(`${STOP_NAME[this.tiles[i].building!] ?? 'えき'}に ついたよ。ありがとう`));
-      }
     }
 
     // 待っている人が乗る。行き先は、同じ種類のほかの駅・バス停（なければ、ぐるっと回ってこの駅）
