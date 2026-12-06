@@ -161,6 +161,10 @@ const LOT_SLOTS: Record<'shop' | 'parking', Array<[number, number]>> = {
   parking: [[-23, -20], [23, -20], [-23, 23], [23, 23]],
 };
 const isLot = (b: Tile['building']): b is 'shop' | 'parking' => b === 'shop' || b === 'parking';
+// おうちの車が、人を送っていく施設（人が降りて中に入り、しばらくして戻ってくる）。
+// 一般の人が行く施設を足したら、ここにも加える
+const VISIT_PLACES: Array<Tile['building']> = ['hospital'];
+const VISIT_WORDS: Partial<Record<Exclude<Tile['building'], null>, string>> = { hospital: 'びょういんに ついたよ' };
 
 // 立体交差の橋を、下をくぐる乗り物より手前に描くための深さ
 const OVER_DEPTH = 60;
@@ -1611,7 +1615,11 @@ export class GameScene extends Phaser.Scene {
     const hy = Math.floor(home / COLS);
     const dests = this.tiles
       .map((_, i) => i)
-      .filter((i) => (isLot(this.tiles[i].building) ? this.freeSlot(i) >= 0 : this.isStop(i)));
+      .filter((i) => {
+        const b = this.tiles[i].building;
+        if (isLot(b)) return this.freeSlot(i) >= 0;
+        return this.isStop(i) || VISIT_PLACES.includes(b);
+      });
     for (const d of Phaser.Utils.Array.Shuffle(dests)) {
       const route = this.roadRoute(hx, hy, d % COLS, Math.floor(d / COLS));
       if (!route || !route.length) continue;
@@ -1673,6 +1681,40 @@ export class GameScene extends Phaser.Scene {
           duration: 400,
           onUpdate: () => car.setDepth(1000 + car.y),
           onComplete: () => this.goHome(home, car, last, null),
+        });
+      });
+      return;
+    }
+    if (VISIT_PLACES.includes(t.building)) {
+      // 人が降りて中に入り、しばらくすると出てきて、乗って帰る
+      const color = Phaser.Utils.Array.GetRandom(RIDER_COLORS);
+      const key = `rider-${color.toString(16)}`;
+      const walk = (from: { x: number; y: number }, to: { x: number; y: number }, inside: boolean, done?: () => void) => {
+        const p = this.add.image(from.x, from.y, key).setOrigin(0.5, 1).setScale(inside ? 0.45 : 0.2).setDepth(1990);
+        this.tweens.add({
+          targets: p,
+          x: to.x,
+          y: to.y,
+          scale: inside ? 0.2 : 0.45,
+          alpha: inside ? 1 : 0.2,
+          duration: 600,
+          onComplete: () => {
+            p.destroy();
+            done?.();
+          },
+        });
+      };
+      sfx.pop();
+      walk({ x: car.x, y: car.y - 10 }, { x: dc.x, y: dc.y + 30 }, false);
+      const words = t.building ? VISIT_WORDS[t.building] : undefined;
+      if (words && this.time.now - this.shopSaidAt > 15000) {
+        this.shopSaidAt = this.time.now;
+        this.time.delayedCall(300, () => say(words));
+      }
+      this.time.delayedCall(5000 + Math.random() * 3000, () => {
+        walk({ x: dc.x, y: dc.y + 30 }, { x: car.x, y: car.y - 10 }, true, () => {
+          sfx.pop();
+          this.goHome(home, car, last, null);
         });
       });
       return;
