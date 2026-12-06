@@ -1,6 +1,6 @@
 // ミッションの画面。街の画面の上に重ねて開き、3問クリアしたらカードを1枚選んでもらう。
 import Phaser from 'phaser';
-import { CARD_INFO, type CardKind } from './model';
+import { CARD_INFO, type Reward } from './model';
 import {
   PRAISE,
   QUESTIONS_PER_MISSION,
@@ -16,10 +16,10 @@ import { say, sfx } from './sound';
 export interface MissionStart {
   type: MissionType;
   progress: Progress;
-  rewards: CardKind[];
+  rewards: Reward[];
   /** 1問ごとに呼ぶ。1回目で正解したかを渡し、更新後の難しさを受け取る */
   onAnswer: (firstTry: boolean) => Progress;
-  onReward: (kind: CardKind) => void;
+  onReward: (kinds: Reward) => void;
   onClose: () => void;
 }
 
@@ -274,29 +274,41 @@ export class MissionScene extends Phaser.Scene {
     });
   }
 
-  private rewardCard(kind: CardKind, x: number, y: number): void {
+  private rewardCard(kinds: Reward, x: number, y: number): void {
     const w = 260;
     const h = 220;
+    const [kind, extra] = kinds;
     const info = CARD_INFO[kind];
     const c = this.add.container(x, 900);
     const bg = this.add.graphics();
     bg.fillStyle(0x000000, 0.12).fillRoundedRect(-w / 2 + 4, -h / 2 + 6, w, h, 22);
     bg.fillStyle(0xffffff).fillRoundedRect(-w / 2, -h / 2, w, h, 22);
     bg.lineStyle(10, CATEGORY_COLOR[info.category]).strokeRoundedRect(-w / 2, -h / 2, w, h, 22);
-    const icon = this.add.image(0, 0, iconKey(kind));
-    icon.setScale(Math.min(150 / icon.width, 150 / icon.height, 2));
-    c.add([bg, icon]).setSize(w, h).setInteractive({ useHandCursor: true });
+    c.add(bg);
+    const icon = this.add.image(0, extra ? -30 : 0, iconKey(kind));
+    const size = extra ? 130 : 150;
+    icon.setScale(Math.min(size / icon.width, size / icon.height, 2));
+    c.add(icon);
+    if (extra) {
+      // おまけの道・線路は「＋」と小さな絵で下に添える
+      const plus = this.add.graphics();
+      plus.fillStyle(0x22c55e).fillCircle(-40, 62, 22);
+      plus.fillStyle(0xffffff).fillRect(-52, 58, 24, 8).fillRect(-44, 50, 8, 24);
+      const small = this.add.image(30, 62, iconKey(extra)).setScale(0.7);
+      c.add([plus, small]);
+    }
+    c.setSize(w, h).setInteractive({ useHandCursor: true });
     this.layer.add(c);
     this.tweens.add({ targets: c, y, duration: 450, ease: 'Back.easeOut', delay: 150 });
     c.on('pointerup', () => {
       if (this.busy) return;
       this.busy = true;
       sfx.pop();
-      say(info.name);
+      say(extra ? `${info.name} と ${CARD_INFO[extra].name}` : info.name);
       // 選んだカードは右の手札のいちばん上へ飛んでいく
       this.tweens.add({ targets: c, x: 1125, y: 135, scale: 0.5, angle: 10, duration: 550, ease: 'Cubic.easeIn' });
       this.time.delayedCall(650, () => {
-        this.start.onReward(kind);
+        this.start.onReward(kinds);
         this.scene.stop();
       });
     });

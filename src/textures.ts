@@ -143,6 +143,16 @@ export function makeTextures(scene: Phaser.Scene): void {
   icon('icon-roadCurve', (g) => drawRoadPiece(g, 50, 50, 100, CURVE_ES));
   icon('icon-rail', (g) => drawRailPiece(g, 50, 50, 100, STRAIGHT_H));
   icon('icon-railCurve', (g) => drawRailPiece(g, 50, 50, 100, CURVE_ES));
+  // 橋のカードは川の色の上に描いて、ふつうの道・線路と見分けられるようにする
+  const bridgeIcon = (key: string, piece: (g: G) => void) =>
+    bake(scene, key, 100, 100, (g) => {
+      g.fillStyle(COLOR.water).fillRoundedRect(0, 0, 100, 100, 14);
+      g.fillStyle(COLOR.wave).fillRoundedRect(10, 8, 26, 6, 3).fillRoundedRect(62, 86, 26, 6, 3);
+      drawBridgePiece(g, 50, 50, 100, STRAIGHT_H);
+      piece(g);
+    });
+  bridgeIcon('icon-roadBridge', (g) => drawRoadPiece(g, 50, 50, 100, STRAIGHT_H));
+  bridgeIcon('icon-railBridge', (g) => drawRailPiece(g, 50, 50, 100, STRAIGHT_H));
 
   // ミッションの星
   bake(scene, 'star', 100, 100, (g) => {
@@ -271,5 +281,5 @@ export function drawBridgePiece(g: G, cx: number, cy: number, s: number, mask: n
 
 export function iconKey(kind: string): string {
   if (kind === 'station') return 'station-h'; // 駅のカードは横向きの絵
-  return ['road', 'roadCurve', 'rail', 'railCurve'].includes(kind) ? `icon-${kind}` : kind;
+  return ['road', 'roadCurve', 'rail', 'railCurve', 'roadBridge', 'railBridge'].includes(kind) ? `icon-${kind}` : kind;
 }

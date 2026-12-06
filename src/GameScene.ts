@@ -88,7 +88,7 @@ interface Moving {
   before: string; // 持ち上げる前の状態（もどす用）
   vehicle?: Vehicle;
   building?: Exclude<Tile['building'], null>;
-  track?: { layer: Layer; mask: number; carried: Vehicle[] };
+  track?: { kind: CardKind; layer: Layer; mask: number; carried: Vehicle[] };
   ghost?: Phaser.GameObjects.Image;
 }
 
@@ -360,7 +360,14 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     // 道や線路のピースをさわると、くるっと回る
-    if (!this.rotateAt(tile.x, tile.y)) sfx.soft();
+    if (this.rotateAt(tile.x, tile.y)) return;
+    sfx.soft();
+    // 川に道を置こうとした／橋を草の上に置こうとしたときは、わけを言う
+    const card = this.selected !== null ? this.slotCard(this.selected) : null;
+    const track = card ? trackOf(card.kind) : null;
+    if (track && !t.road && !t.rail && !t.building && (t.ground === 'water') !== track.bridge) {
+      say(track.bridge ? 'かわの うえに おいてね' : 'かわには はしの カードを つかってね');
+    }
   }
 
   // ───────────────────────── 置く・回す・もどす
@@ -460,9 +467,10 @@ export class GameScene extends Phaser.Scene {
           w.wait = Infinity;
           w.sprite.setVisible(false);
         }
-        const ghost = this.add.image(c.x, c.y, iconKey(trackKindOf(layer, mask)));
+        const kind = trackKindOf(layer, mask, t.ground === 'water');
+        const ghost = this.add.image(c.x, c.y, iconKey(kind));
         ghost.angle = (isStraight(mask) ? SHAPES.straight : SHAPES.curve).indexOf(mask) * 90;
-        this.moving = { from, before, track: { layer, mask, carried }, ghost };
+        this.moving = { from, before, track: { kind, layer, mask, carried }, ghost };
       }
       this.redrawMap();
     } else {
@@ -484,7 +492,7 @@ export class GameScene extends Phaser.Scene {
     const tile = this.tiles[idx(x, y)];
     if (m.vehicle) return canPlace(m.vehicle.kind, tile, 0);
     if (m.building) return canPlace(m.building, tile, 0);
-    if (m.track) return canPlace(trackKindOf(m.track.layer, m.track.mask), tile, 0, m.track.mask);
+    if (m.track) return canPlace(m.track.kind, tile, 0, m.track.mask);
     return false;
   }
 
@@ -903,9 +911,9 @@ export class GameScene extends Phaser.Scene {
         this.save();
         return this.progress[type];
       },
-      onReward: (kind) => {
-        // ストックに足して、いちばん上に見せる
-        this.hand = addToStock(this.hand, kind);
+      onReward: (kinds) => {
+        // ストックに足して、いちばん上に見せる（乗り物がいちばん上、おまけの道・線路がその下）
+        for (const kind of [...kinds].reverse()) this.hand = addToStock(this.hand, kind);
         this.page = 0;
         this.renderAllCards();
         this.renderCard(0, true);
