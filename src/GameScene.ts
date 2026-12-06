@@ -66,7 +66,7 @@ const PAGE_DOWN = { x: CARD_X, y: 684 };
 const PAGE_W = 150;
 const PAGE_H = 48;
 const UNDO = { x: 60, y: 100, r: 46 };
-const MISSION = { x: 60, y: 620, r: 50 };
+const MISSION = { x: 60, y: 604, r: 50 };
 const DRAG_START = 18;
 
 const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fire: 1.5, ambulance: 1.5, police: 1.5 };
@@ -260,7 +260,7 @@ export class GameScene extends Phaser.Scene {
       this.press = { kind: 'card', slot, x: p.x, y: p.y };
     } else if (Phaser.Math.Distance.Between(p.x, p.y, UNDO.x, UNDO.y) <= UNDO.r + 10) {
       this.press = { kind: 'undo', slot: -1, x: p.x, y: p.y };
-    } else if (Phaser.Math.Distance.Between(p.x, p.y, MISSION.x, MISSION.y) <= MISSION.r + 10) {
+    } else if (this.hitMission(p.x, p.y)) {
       this.press = { kind: 'mission', slot: -1, x: p.x, y: p.y };
     } else if (this.hitPageButton(p.x, p.y, PAGE_UP)) {
       this.press = { kind: 'pageUp', slot: -1, x: p.x, y: p.y };
@@ -384,7 +384,7 @@ export class GameScene extends Phaser.Scene {
     } else if (press.kind === 'pageUp' || press.kind === 'pageDown') {
       this.turnPage(press.kind === 'pageUp' ? -1 : 1);
     } else if (press.kind === 'mission') {
-      if (Phaser.Math.Distance.Between(p.x, p.y, MISSION.x, MISSION.y) <= MISSION.r + 10) this.openMission();
+      if (this.hitMission(p.x, p.y)) this.openMission();
     } else {
       this.onMapTap(p.x, p.y);
     }
@@ -1934,7 +1934,19 @@ export class GameScene extends Phaser.Scene {
     g.fillStyle(0xffffff).fillCircle(0, 0, MISSION.r);
     g.lineStyle(5, 0xfacc15).strokeCircle(0, 0, MISSION.r - 2);
     const star = this.add.image(0, 0, 'star').setScale(0.72);
-    this.missionBtn = this.add.container(MISSION.x, MISSION.y, [g, star]).setDepth(1000);
+    // 星だけでは何のボタンか分からないので、下に言葉をそえる
+    const label = this.add.graphics();
+    label.fillStyle(0xfacc15).fillRoundedRect(-52, MISSION.r + 6, 104, 34, 17);
+    const word = this.add
+      .text(0, MISSION.r + 23, 'もんだい', { fontFamily: 'sans-serif', fontSize: '22px', color: '#78350f', fontStyle: 'bold' })
+      .setOrigin(0.5);
+    this.missionBtn = this.add.container(MISSION.x, MISSION.y, [g, star, label, word]).setDepth(1000);
+  }
+
+  /** 星のボタンか、その下の「もんだい」の札をさわったか */
+  private hitMission(px: number, py: number): boolean {
+    if (Phaser.Math.Distance.Between(px, py, MISSION.x, MISSION.y) <= MISSION.r + 10) return true;
+    return Math.abs(px - MISSION.x) <= 56 && py >= MISSION.y + MISSION.r && py <= MISSION.y + MISSION.r + 44;
   }
 
   /** 星のボタンはいつでも押せる。カードが1枚もないときは揺らして知らせる */
