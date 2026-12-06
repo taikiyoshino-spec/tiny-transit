@@ -111,8 +111,8 @@ export class MissionScene extends Phaser.Scene {
       return;
     }
 
-    if (p.kind === 'count' && p.arriving) {
-      this.arrivingPrompt(p.key, p.n);
+    if (p.kind === 'count' && p.arriving > 0) {
+      this.arrivingPrompt(p.key, p.n, p.arriving);
       return;
     }
     if (p.kind === 'count') {
@@ -123,12 +123,6 @@ export class MissionScene extends Phaser.Scene {
         // 指でさわると、ひとつずつ数えてくれる
         img.on('pointerup', () => this.countTap(img));
         this.layer.add(img);
-        if (p.arriving && i === p.n - 1) {
-          // 最後の1台は、あとから走ってくる
-          img.x = 1400;
-          this.tweens.add({ targets: img, x: x0 + i * spacing, duration: 1100, delay: 2600, ease: 'Cubic.easeOut' });
-          this.time.delayedCall(2600, () => sfx.honk());
-        }
       }
       return;
     }
@@ -154,14 +148,14 @@ export class MissionScene extends Phaser.Scene {
   }
 
   /**
-   * たし算の問題（さいごの1台があとから来る）。はじめからいた車は青い枠、
-   * あとから来た1台は「＋」のあとの黄色い枠に入れて、ふえた分が見て分かるようにする。
+   * たし算の問題（あとから何台か来る）。はじめからいた車は青い枠、
+   * あとから来た車は「＋」のあとの黄色い枠に入れて、ふえた分が見て分かるようにする。
    */
-  private arrivingPrompt(key: string, n: number): void {
-    const before = n - 1;
-    const spacing = Math.min(110, 600 / before);
+  private arrivingPrompt(key: string, n: number, late: number): void {
+    const before = n - late;
+    const spacing = 100;
     const boxA = spacing * (before - 1) + 96 + 40;
-    const boxB = 150;
+    const boxB = spacing * (late - 1) + 96 + 40;
     const plus = 70;
     const left = 640 - (boxA + plus + boxB) / 2;
     const y = 205;
@@ -182,14 +176,17 @@ export class MissionScene extends Phaser.Scene {
       img.on('pointerup', () => this.countTap(img));
       this.layer.add(img);
     }
-    // あとから来る1台は、黄色い枠に走りこむ
-    const late = this.add.image(1400, y + 4, key).setInteractive();
-    late.on('pointerup', () => this.countTap(late));
-    this.layer.add(late);
-    const tx = bx + boxB / 2;
-    this.tweens.add({ targets: late, x: tx, duration: 1100, delay: 2600, ease: 'Cubic.easeOut' });
-    this.time.delayedCall(2600, () => sfx.honk());
-    this.time.delayedCall(3700, () => this.tweens.add({ targets: late, scale: 1.2, duration: 160, yoyo: true, repeat: 1 }));
+    // あとから来る車は、1台ずつ順に黄色い枠に走りこむ
+    const bx0 = bx + 20 + 48;
+    for (let k = 0; k < late; k++) {
+      const img = this.add.image(1400, y + 4, key).setInteractive();
+      img.on('pointerup', () => this.countTap(img));
+      this.layer.add(img);
+      const delay = 2600 + k * 500;
+      this.tweens.add({ targets: img, x: bx0 + k * spacing, duration: 1000, delay, ease: 'Cubic.easeOut' });
+      this.time.delayedCall(delay, () => sfx.honk());
+      this.time.delayedCall(delay + 1000, () => this.tweens.add({ targets: img, scale: 1.2, duration: 160, yoyo: true, repeat: 1 }));
+    }
   }
 
   private countTap(img: Phaser.GameObjects.Image): void {

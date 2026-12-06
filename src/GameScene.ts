@@ -176,6 +176,8 @@ export class GameScene extends Phaser.Scene {
   // 事件（火事・どろぼう）が起きているおうちのマスと、その上の炎やどろぼう。保存はしない（開き直すと消えている）
   private incidents = new Map<number, { type: Responder; marker: Phaser.GameObjects.Container }>();
   private incidentTimer = FIRST_INCIDENT;
+  private incidentBag: Responder[] = [];
+  private lastIncident: Responder | null = null;
   private dispatching = false; // 消防車・パトカーが出動中
 
   constructor() {
@@ -1150,7 +1152,25 @@ export class GameScene extends Phaser.Scene {
     this.incidentTimer -= dt;
     if (this.incidentTimer > 0) return;
     this.incidentTimer = nextIncident();
-    this.startIncident(Phaser.Utils.Array.GetRandom(['fire', 'police', 'ambulance'] as Responder[]));
+    this.startIncident(this.nextIncidentType());
+  }
+
+  /**
+   * 次の事件の種類。3種類を1回ずつ混ぜた袋から順に出すので、どれかばかりにならない。
+   * 袋のつなぎめでも同じ種類が2回続かないようにし、いちばん最初は火事にする。
+   */
+  private nextIncidentType(): Responder {
+    if (!this.incidentBag.length) {
+      let bag: Responder[];
+      do {
+        bag = Phaser.Utils.Array.Shuffle(['fire', 'police', 'ambulance'] as Responder[]);
+      } while (bag[0] === this.lastIncident);
+      if (!this.lastIncident) bag = ['fire', ...bag.filter((r) => r !== 'fire')];
+      this.incidentBag = bag;
+    }
+    const next = this.incidentBag.shift()!;
+    this.lastIncident = next;
+    return next;
   }
 
   private startIncident(type: Responder): void {

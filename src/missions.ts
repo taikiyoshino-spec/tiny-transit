@@ -44,7 +44,7 @@ export type Choice =
 
 export type Prompt =
   | { kind: 'color'; color: number; vehicle?: 'car' | 'bus' } // vehicle があれば「あかい バス」のように2つの条件
-  | { kind: 'count'; key: string; n: number; arriving: boolean } // arriving: 最後の1台があとから来る
+  | { kind: 'count'; key: string; n: number; arriving: number } // arriving: あとから来る台数（0 ならたし算ではない）
   | { kind: 'shadow'; key: string; cloud: boolean }; // cloud: 一部が雲でかくれる
 
 export interface Question {
@@ -167,17 +167,19 @@ function countQuestion(level: number): Question {
     4: [3, 7, 3],
   };
   const [lo, hi, nChoices] = ranges[level];
-  const n = lo + rand(hi - lo + 1);
+  // たし算（レベル4）は、はじめに 1〜4 台いて、あとから 1〜3 台来る。ぜんぶで 7 台まで
+  const arriving = level === 4 ? 1 + rand(3) : 0;
+  const before = level === 4 ? 1 + rand(Math.min(4, 7 - arriving)) : 0;
+  const n = level === 4 ? before + arriving : lo + rand(hi - lo + 1);
   // まちがいの選択肢は、正解に近い数から選ぶ
   const near = [n - 1, n + 1, n - 2, n + 2].filter((m) => m >= 1 && m <= Math.max(hi, 3));
   const others = (level === 1 ? shuffle(near) : near).slice(0, nChoices - 1);
   const { list, answer } = arrange(n, others);
-  const arriving = level === 4;
   return {
     type: 'count',
     prompt: { kind: 'count', key: thing.key, n, arriving },
     say: arriving
-      ? `${thing.name}が ${n - 1}だい います。もう 1だい きたよ。ぜんぶで なんだい？`
+      ? `${thing.name}が ${before}だい います。もう ${arriving}だい きたよ。ぜんぶで なんだい？`
       : `${thing.name}は なんだい いるかな？`,
     choices: list.map((m) => ({ kind: 'number', n: m })),
     answer,
