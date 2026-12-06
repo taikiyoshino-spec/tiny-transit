@@ -99,30 +99,135 @@ export function makeTextures(scene: Phaser.Scene): void {
     g.fillStyle(0x4ade80).fillCircle(42, 32, 8);
   });
 
-  bake(scene, 'station', TILE, TILE, (g) => {
-    g.fillStyle(0xd1d5db).fillRect(2, 66, TILE - 4, 22);
-    g.fillStyle(0xfacc15).fillRect(2, 66, TILE - 4, 4);
-    g.fillStyle(0x6b7280).fillRect(14, 20, 6, 46).fillRect(TILE - 20, 20, 6, 46);
+  // 駅は線路の向きに合わせて2種類
+  bake(scene, 'station-h', TILE, TILE, (g) => {
+    g.fillStyle(0xd1d5db).fillRect(2, 72, TILE - 4, 22);
+    g.fillStyle(0xfacc15).fillRect(2, 72, TILE - 4, 4);
+    g.fillStyle(0x6b7280).fillRect(14, 20, 6, 52).fillRect(TILE - 20, 20, 6, 52);
     g.fillStyle(0xf59e0b).fillRoundedRect(4, 10, TILE - 8, 14, 6);
     g.fillStyle(0xffffff).fillCircle(TILE / 2, 17, 4);
   });
 
-  // ── カード用の道・線路の絵
-  bake(scene, 'icon-road', 100, 100, (g) => {
-    g.fillStyle(COLOR.grass).fillRoundedRect(0, 0, 100, 100, 14);
-    g.fillStyle(COLOR.road).fillRect(0, 28, 100, 44);
-    g.fillStyle(COLOR.roadLine);
-    for (const x of [8, 40, 72]) g.fillRect(x, 47, 20, 6);
+  bake(scene, 'station-v', TILE, TILE, (g) => {
+    g.fillStyle(0xd1d5db).fillRect(74, 2, 24, TILE - 4);
+    g.fillStyle(0xfacc15).fillRect(74, 2, 4, TILE - 4);
+    g.fillStyle(0x6b7280).fillRect(84, 14, 6, 60);
+    g.fillStyle(0xf59e0b).fillRoundedRect(66, 6, 38, 14, 6);
+    g.fillStyle(0xffffff).fillCircle(85, 13, 4);
   });
 
-  bake(scene, 'icon-rail', 100, 100, (g) => {
-    g.fillStyle(COLOR.grass).fillRoundedRect(0, 0, 100, 100, 14);
-    g.fillStyle(COLOR.tie);
-    for (const x of [6, 26, 46, 66, 86]) g.fillRect(x, 30, 9, 40);
-    g.fillStyle(COLOR.rail).fillRect(0, 36, 100, 6).fillRect(0, 58, 100, 6);
+  // ── カード用の道・線路の絵（地図と同じ描き方）
+  const icon = (key: string, draw: (g: G) => void) =>
+    bake(scene, key, 100, 100, (g) => {
+      g.fillStyle(COLOR.grass).fillRoundedRect(0, 0, 100, 100, 14);
+      draw(g);
+    });
+  icon('icon-road', (g) => drawRoadPiece(g, 50, 50, 100, STRAIGHT_H));
+  icon('icon-roadCurve', (g) => drawRoadPiece(g, 50, 50, 100, CURVE_ES));
+  icon('icon-rail', (g) => drawRailPiece(g, 50, 50, 100, STRAIGHT_H));
+  icon('icon-railCurve', (g) => drawRailPiece(g, 50, 50, 100, CURVE_ES));
+
+  // 「まわるよ」の印
+  bake(scene, 'rotate', 64, 64, (g) => {
+    g.fillStyle(0xffffff).fillCircle(32, 32, 30);
+    g.lineStyle(7, 0xf59e0b);
+    g.beginPath();
+    g.arc(32, 32, 16, Phaser.Math.DegToRad(-60), Phaser.Math.DegToRad(200), false);
+    g.strokePath();
+    const a = Phaser.Math.DegToRad(-60);
+    const ax = 32 + Math.cos(a) * 16;
+    const ay = 32 + Math.sin(a) * 16;
+    g.fillStyle(0xf59e0b).fillTriangle(ax - 9, ay - 8, ax + 10, ay - 4, ax - 2, ay + 12);
   });
 }
 
+// 方向のビット：東=1 西=2 南=4 北=8（model.ts と同じ）
+const STRAIGHT_H = 0b0011; // 東西
+const CURVE_ES = 0b0101; // 東と南
+const isStraightMask = (m: number) => m === 0b0011 || m === 0b1100;
+
+/** カーブの中心（マスの角）と、弧の始まりと広がり */
+function curveGeom(cx: number, cy: number, s: number, mask: number) {
+  const half = s / 2;
+  const h = mask & 1 ? 1 : -1; // 東なら +1
+  const v = mask & 4 ? 1 : -1; // 南なら +1
+  const a1 = Math.atan2(-v, 0);
+  const a2 = Math.atan2(0, -h);
+  return { ox: cx + h * half, oy: cy + v * half, a1, sweep: Phaser.Math.Angle.Wrap(a2 - a1), r: half };
+}
+
+function arc(g: G, ox: number, oy: number, r: number, from: number, sweep: number): void {
+  g.beginPath();
+  g.arc(ox, oy, r, from, from + sweep, sweep < 0);
+  g.strokePath();
+}
+
+export function drawRoadPiece(g: G, cx: number, cy: number, s: number, mask: number): void {
+  const half = s / 2;
+  const w = s * 0.5;
+  if (isStraightMask(mask)) {
+    const horiz = mask === STRAIGHT_H;
+    g.fillStyle(COLOR.road);
+    if (horiz) g.fillRect(cx - half, cy - w / 2, s, w);
+    else g.fillRect(cx - w / 2, cy - half, w, s);
+    g.fillStyle(COLOR.roadLine);
+    for (const o of [-0.36, 0.14]) {
+      if (horiz) g.fillRect(cx + o * s, cy - 3, s * 0.22, 6);
+      else g.fillRect(cx - 3, cy + o * s, 6, s * 0.22);
+    }
+    return;
+  }
+  const { ox, oy, a1, sweep, r } = curveGeom(cx, cy, s, mask);
+  g.lineStyle(w, COLOR.road);
+  arc(g, ox, oy, r, a1, sweep);
+  g.lineStyle(6, COLOR.roadLine);
+  arc(g, ox, oy, r, a1 + sweep * 0.1, sweep * 0.28);
+  arc(g, ox, oy, r, a1 + sweep * 0.6, sweep * 0.28);
+}
+
+export function drawRailPiece(g: G, cx: number, cy: number, s: number, mask: number): void {
+  const half = s / 2;
+  const gauge = s * 0.13;
+  if (isStraightMask(mask)) {
+    const horiz = mask === STRAIGHT_H;
+    g.fillStyle(COLOR.tie);
+    for (let k = 0; k < 6; k++) {
+      // マスの境目をまたいでも枕木が等間隔に並ぶ位置
+      const o = ((k + 0.5) * s) / 6 - half;
+      if (horiz) g.fillRect(cx + o - 4, cy - gauge - 9, 8, gauge * 2 + 18);
+      else g.fillRect(cx - gauge - 9, cy + o - 4, gauge * 2 + 18, 8);
+    }
+    g.fillStyle(COLOR.rail);
+    if (horiz) g.fillRect(cx - half, cy - gauge - 3, s, 6).fillRect(cx - half, cy + gauge - 3, s, 6);
+    else g.fillRect(cx - gauge - 3, cy - half, 6, s).fillRect(cx + gauge - 3, cy - half, 6, s);
+    return;
+  }
+  const { ox, oy, a1, sweep, r } = curveGeom(cx, cy, s, mask);
+  g.lineStyle(8, COLOR.tie);
+  for (let k = 0; k < 4; k++) {
+    const a = a1 + (sweep * (k + 0.5)) / 4;
+    const r0 = r - gauge - 9;
+    const r1 = r + gauge + 9;
+    g.lineBetween(ox + Math.cos(a) * r0, oy + Math.sin(a) * r0, ox + Math.cos(a) * r1, oy + Math.sin(a) * r1);
+  }
+  g.lineStyle(6, COLOR.rail);
+  arc(g, ox, oy, r - gauge, a1, sweep);
+  arc(g, ox, oy, r + gauge, a1, sweep);
+}
+
+/** 川の上の橋（まっすぐだけ） */
+export function drawBridgePiece(g: G, cx: number, cy: number, s: number, mask: number): void {
+  const half = s / 2;
+  const w = s * 0.72;
+  const horiz = mask === STRAIGHT_H;
+  g.fillStyle(COLOR.bridgeEdge);
+  if (horiz) g.fillRect(cx - half, cy - w / 2 - 4, s, w + 8);
+  else g.fillRect(cx - w / 2 - 4, cy - half, w + 8, s);
+  g.fillStyle(COLOR.bridge);
+  if (horiz) g.fillRect(cx - half, cy - w / 2, s, w);
+  else g.fillRect(cx - w / 2, cy - half, w, s);
+}
+
 export function iconKey(kind: string): string {
-  return kind === 'road' || kind === 'rail' ? `icon-${kind}` : kind;
+  return ['road', 'roadCurve', 'rail', 'railCurve'].includes(kind) ? `icon-${kind}` : kind;
 }

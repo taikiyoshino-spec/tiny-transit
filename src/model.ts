@@ -8,16 +8,40 @@ export const MAX_VEHICLES = 14;
 export type Ground = 'grass' | 'water';
 export type Building = 'house' | 'tree' | 'station' | null;
 export type Layer = 'road' | 'rail';
+export type Shape = 'straight' | 'curve';
+
+// 方向。DIRS の並びと同じ番号。道や線路は「どの辺に出口があるか」をビットで持つ
+export const E = 0;
+export const W = 1;
+export const S = 2;
+export const N = 3;
+export const DIRS: ReadonlyArray<readonly [number, number]> = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+export const bit = (d: number) => 1 << d;
+export const opp = (d: number) => d ^ 1;
+export const dirsOf = (mask: number) => [E, W, S, N].filter((d) => mask & bit(d));
+
+// 向きの一覧。タップするとこの順に時計回りに回る
+export const SHAPES: Record<Shape, number[]> = {
+  straight: [bit(E) | bit(W), bit(N) | bit(S)],
+  curve: [bit(E) | bit(S), bit(S) | bit(W), bit(W) | bit(N), bit(N) | bit(E)],
+};
+export const isStraight = (mask: number) => SHAPES.straight.includes(mask);
 
 export interface Tile {
   ground: Ground;
-  road: boolean;
-  rail: boolean;
+  road: number; // 出口のビット。0 なら道なし
+  rail: number;
   building: Building;
 }
 
 export type VehicleKind = 'car' | 'bus' | 'train' | 'fire' | 'ambulance';
-export type CardKind = 'road' | 'rail' | 'station' | 'house' | 'tree' | VehicleKind;
+export type TrackKind = 'road' | 'roadCurve' | 'rail' | 'railCurve';
+export type CardKind = TrackKind | 'station' | 'house' | 'tree' | VehicleKind;
 export type Category = 'track' | 'building' | 'vehicle';
 
 export interface HandCard {
@@ -32,7 +56,7 @@ export interface SavedVehicle {
 }
 
 export interface SaveData {
-  version: 1;
+  version: 2;
   tiles: Tile[];
   vehicles: SavedVehicle[];
   hand: HandCard[];
@@ -40,8 +64,10 @@ export interface SaveData {
 }
 
 export const CARD_INFO: Record<CardKind, { name: string; uses: number; category: Category }> = {
-  road: { name: 'どうろ', uses: 3, category: 'track' },
-  rail: { name: 'せんろ', uses: 3, category: 'track' },
+  road: { name: 'まっすぐの どうろ', uses: 3, category: 'track' },
+  roadCurve: { name: 'まがる どうろ', uses: 2, category: 'track' },
+  rail: { name: 'まっすぐの せんろ', uses: 3, category: 'track' },
+  railCurve: { name: 'まがる せんろ', uses: 2, category: 'track' },
   station: { name: 'えき', uses: 1, category: 'building' },
   house: { name: 'おうち', uses: 1, category: 'building' },
   tree: { name: 'き', uses: 1, category: 'building' },
@@ -52,15 +78,20 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   ambulance: { name: 'きゅうきゅうしゃ', uses: 1, category: 'vehicle' },
 };
 
-export const DIRS: ReadonlyArray<readonly [number, number]> = [
-  [1, 0],
-  [-1, 0],
-  [0, 1],
-  [0, -1],
-];
+const TRACK: Record<TrackKind, { layer: Layer; shape: Shape }> = {
+  road: { layer: 'road', shape: 'straight' },
+  roadCurve: { layer: 'road', shape: 'curve' },
+  rail: { layer: 'rail', shape: 'straight' },
+  railCurve: { layer: 'rail', shape: 'curve' },
+};
 
 export const idx = (x: number, y: number) => y * COLS + x;
 export const inBounds = (x: number, y: number) => x >= 0 && y >= 0 && x < COLS && y < ROWS;
+export const otherLayer = (l: Layer): Layer => (l === 'road' ? 'rail' : 'road');
+
+export function trackOf(kind: CardKind): { layer: Layer; shape: Shape } | null {
+  return kind in TRACK ? TRACK[kind as TrackKind] : null;
+}
 
 export function isVehicle(kind: CardKind): kind is VehicleKind {
   return CARD_INFO[kind].category === 'vehicle';
@@ -74,43 +105,82 @@ export function createMap(): Tile[] {
   const tiles: Tile[] = [];
   for (let y = 0; y < ROWS; y++) {
     for (let x = 0; x < COLS; x++) {
-      tiles.push({ ground: x === RIVER_COL ? 'water' : 'grass', road: false, rail: false, building: null });
+      tiles.push({ ground: x === RIVER_COL ? 'water' : 'grass', road: 0, rail: 0, building: null });
     }
   }
   return tiles;
 }
 
 export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number): boolean {
+  const track = trackOf(kind);
+  if (track) {
+    const other = tile[otherLayer(track.layer)];
+    if (tile[track.layer] || tile.building) return false;
+    // 川の上（橋）と踏切は、まっすぐだけ
+    if (tile.ground === 'water' && track.shape !== 'straight') return false;
+    if (other && (track.shape !== 'straight' || !isStraight(other))) return false;
+    return true;
+  }
   switch (kind) {
-    case 'road':
-      // 線路の上に置くと踏切、川の上に置くと橋になる
-      return !tile.road && tile.building === null;
-    case 'rail':
-      return !tile.rail && tile.building === null;
     case 'station':
-      return tile.rail && !tile.road && tile.ground === 'grass' && tile.building === null;
+      return isStraight(tile.rail) && !tile.road && tile.ground === 'grass' && tile.building === null;
     case 'house':
     case 'tree':
       return tile.ground === 'grass' && !tile.road && !tile.rail && tile.building === null;
     default:
-      return vehicleCount < MAX_VEHICLES && tile[layerOf(kind)];
+      return vehicleCount < MAX_VEHICLES && tile[layerOf(kind as VehicleKind)] !== 0;
   }
 }
 
-/** 乗り物以外のカードを地図に反映する */
-export function applyPlace(kind: CardKind, tile: Tile): void {
-  if (kind === 'road') tile.road = true;
-  else if (kind === 'rail') tile.rail = true;
-  else if (kind === 'station' || kind === 'house' || kind === 'tree') tile.building = kind;
+/** d の方向へ、となりのマスと本当につながっているか（両方に出口があるか） */
+export function linked(tiles: Tile[], x: number, y: number, layer: Layer, d: number): boolean {
+  if (!(tiles[idx(x, y)][layer] & bit(d))) return false;
+  const nx = x + DIRS[d][0];
+  const ny = y + DIRS[d][1];
+  return inBounds(nx, ny) && (tiles[idx(nx, ny)][layer] & bit(opp(d))) !== 0;
 }
 
-/** そのマスから同じ種類の道（線路）がつながっている方向 */
-export function connections(tiles: Tile[], x: number, y: number, layer: Layer): Array<readonly [number, number]> {
-  return DIRS.filter(([dx, dy]) => {
-    const nx = x + dx;
-    const ny = y + dy;
-    return inBounds(nx, ny) && tiles[idx(nx, ny)][layer];
-  });
+/**
+ * 置くときの向きを決める。となりの道に向いている出口が多い向きを選ぶ。
+ * fromDir はなぞって置いたときの、ひとつ前のマスの方向。
+ */
+export function chooseMask(kind: TrackKind, tiles: Tile[], x: number, y: number, fromDir?: number): number {
+  const { layer, shape } = TRACK[kind];
+  const other = tiles[idx(x, y)][otherLayer(layer)];
+  const candidates = SHAPES[shape].filter((m) => !other || (m & other) === 0);
+  let best = candidates[0];
+  let bestScore = -Infinity;
+  for (const m of candidates) {
+    let score = 0;
+    for (const d of dirsOf(m)) {
+      const nx = x + DIRS[d][0];
+      const ny = y + DIRS[d][1];
+      if (!inBounds(nx, ny)) {
+        score -= 1;
+        continue;
+      }
+      const n = tiles[idx(nx, ny)][layer];
+      if (n & bit(opp(d))) score += 3;
+      else if (n) score += 1;
+      if (d === fromDir) score += 5;
+    }
+    if (score > bestScore) {
+      best = m;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/** マスの道か線路を時計回りに90度回す。踏切は回さない */
+export function rotateTile(tile: Tile): boolean {
+  if (tile.road && tile.rail) return false;
+  const layer: Layer | null = tile.road ? 'road' : tile.rail ? 'rail' : null;
+  if (!layer) return false;
+  const list = isStraight(tile[layer]) ? SHAPES.straight : SHAPES.curve;
+  const i = list.indexOf(tile[layer]);
+  tile[layer] = list[(i + 1) % list.length];
+  return true;
 }
 
 /** なぜ置けないかを音声で伝えるためのヒント */
@@ -119,19 +189,20 @@ export function hintFor(kind: CardKind, tiles: Tile[], vehicleCount: number): st
   if (kind === 'station' || kind === 'train') {
     if (!tiles.some((t) => t.rail)) return 'さきに せんろを おいてね';
   }
+  if (kind === 'station') return 'まっすぐの せんろに おいてね';
   if (isVehicle(kind) && kind !== 'train' && !tiles.some((t) => t.road)) return 'さきに どうろを おいてね';
   return null;
 }
 
 // 試作では、置いたぶんだけ山札から自動で補充する（本番ではミッションの報酬になる）
-const FIRST_HAND: CardKind[] = ['road', 'road', 'house', 'car'];
+const FIRST_HAND: CardKind[] = ['road', 'roadCurve', 'house', 'car'];
 const SEQUENCE: CardKind[] = [
-  'road', 'car', 'rail', 'rail', 'station', 'train', 'tree', 'bus',
-  'rail', 'road', 'fire', 'house', 'ambulance', 'rail', 'tree', 'road',
+  'road', 'roadCurve', 'car', 'rail', 'railCurve', 'rail', 'station', 'train', 'railCurve', 'tree',
+  'bus', 'road', 'fire', 'house', 'roadCurve', 'ambulance', 'rail', 'tree',
 ];
 const WEIGHTS: Array<[CardKind, number]> = [
-  ['road', 3], ['rail', 3], ['station', 1], ['house', 2], ['tree', 2],
-  ['car', 2], ['bus', 1], ['train', 2], ['fire', 1], ['ambulance', 1],
+  ['road', 3], ['roadCurve', 2], ['rail', 3], ['railCurve', 2], ['station', 1], ['house', 2],
+  ['tree', 2], ['car', 2], ['bus', 1], ['train', 2], ['fire', 1], ['ambulance', 1],
 ];
 
 export function makeCard(kind: CardKind): HandCard {
@@ -157,10 +228,11 @@ export function drawCard(deckIndex: number, hand: HandCard[]): { card: HandCard;
   return { card: makeCard('road'), deckIndex };
 }
 
-const SAVE_KEY = 'tiny-transit-v1';
+const SAVE_KEY = 'tiny-transit-v2';
 
 export function loadSave(): SaveData | null {
   try {
+    localStorage.removeItem('tiny-transit-v1'); // 試作1版の保存は形が違うので捨てる
     if (new URLSearchParams(location.search).has('reset')) {
       localStorage.removeItem(SAVE_KEY);
       // 再読み込みのたびに消えないよう、URL から外しておく
@@ -170,7 +242,7 @@ export function loadSave(): SaveData | null {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw) as SaveData;
-    if (data.version !== 1 || data.tiles.length !== COLS * ROWS || data.hand.length !== 4) return null;
+    if (data.version !== 2 || data.tiles.length !== COLS * ROWS || data.hand.length !== 4) return null;
     return data;
   } catch {
     return null;

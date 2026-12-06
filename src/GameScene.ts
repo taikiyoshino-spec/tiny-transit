@@ -4,27 +4,34 @@ import {
   ROWS,
   CARD_INFO,
   DIRS,
-  applyPlace,
+  bit,
   canPlace,
-  connections,
+  chooseMask,
   createMap,
+  dirsOf,
   drawCard,
   firstHand,
   hintFor,
   idx,
   inBounds,
+  isStraight,
   isVehicle,
   layerOf,
+  linked,
   loadSave,
+  opp,
+  rotateTile,
+  trackOf,
   writeSave,
   type CardKind,
   type HandCard,
   type Layer,
   type SaveData,
   type Tile,
+  type TrackKind,
   type VehicleKind,
 } from './model';
-import { COLOR, TILE, iconKey, makeTextures } from './textures';
+import { COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
 import { say, sfx } from './sound';
 
 // 画面の配置（1280×720 を基準に端末へ合わせて拡大縮小する）
@@ -40,16 +47,20 @@ const DRAG_START = 18;
 const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fire: 1.5, ambulance: 1.5 };
 const CATEGORY_COLOR = { track: 0x94a3b8, building: 0xf59e0b, vehicle: 0x3b82f6 };
 
+/**
+ * 乗り物は「いまいるマス」と「入ってきた辺 → 出ていく辺」を持ち、
+ * t（0→1）でピースの形（まっすぐ／カーブ）に沿って進む。
+ */
 interface Vehicle {
   kind: VehicleKind;
   sprite: Phaser.GameObjects.Image;
-  fx: number; // 出発したマス
-  fy: number;
-  tx: number; // 向かっているマス
-  ty: number;
-  t: number; // 0→1 で fx→tx
+  x: number;
+  y: number;
+  ent: number;
+  ex: number;
+  t: number;
   wait: number;
-  stopped: boolean; // 駅で止まった直後か
+  stopped: boolean; // このマスの駅にもう止まったか
 }
 
 interface Press {
@@ -78,11 +89,12 @@ export class GameScene extends Phaser.Scene {
   private press: Press | null = null;
   private dragging = false;
   private ghost: Phaser.GameObjects.Image | null = null;
-  private strokeSaved = false;
-  private lastPainted = -1;
-  private lastMove: { x: number; y: number } | null = null;
   private painting = false;
   private paintedCount = 0;
+  private strokeSaved = false;
+  private lastPainted: { x: number; y: number } | null = null;
+  private lastMove: { x: number; y: number } | null = null;
+  private rotateHintSaid = false;
 
   constructor() {
     super('game');
@@ -119,15 +131,7 @@ export class GameScene extends Phaser.Scene {
 
   update(_time: number, deltaMs: number): void {
     const dt = Math.min(deltaMs, 100) / 1000;
-    for (const v of this.vehicles) {
-      if (v.wait > 0) {
-        v.wait -= dt;
-        continue;
-      }
-      v.t = Math.min(1, v.t + SPEED[v.kind] * dt);
-      this.positionVehicle(v);
-      if (v.t >= 1) this.arrive(v);
-    }
+    for (const v of this.vehicles) this.stepVehicle(v, dt);
   }
 
   // ───────────────────────── 入力
@@ -135,6 +139,7 @@ export class GameScene extends Phaser.Scene {
   private onDown(p: Phaser.Input.Pointer): void {
     this.dragging = false;
     this.painting = false;
+    this.paintedCount = 0;
     const slot = this.cardAt(p.x, p.y);
     if (slot !== null) {
       this.press = { kind: 'card', slot, x: p.x, y: p.y };
@@ -144,11 +149,10 @@ export class GameScene extends Phaser.Scene {
       this.press = { kind: 'map', slot: -1, x: p.x, y: p.y };
       // 道・線路のカードを選んでいるときは、地図をなぞると続けて置ける
       const tile = this.tileAt(p.x, p.y);
-      if (this.selected !== null && tile && CARD_INFO[this.hand[this.selected].kind].category === 'track') {
+      if (this.selected !== null && tile && trackOf(this.hand[this.selected].kind)) {
         this.painting = true;
         this.strokeSaved = false;
-        this.paintedCount = 0;
-        this.lastPainted = -1;
+        this.lastPainted = null;
         this.lastMove = { x: p.x, y: p.y };
         this.paintAt(p.x, p.y);
       }
@@ -192,8 +196,15 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     const tile = this.tileAt(px, py);
-    if (tile && tile.i !== this.lastPainted && this.placeAt(this.selected, tile.x, tile.y)) {
-      this.lastPainted = tile.i;
+    if (!tile || (this.lastPainted && this.lastPainted.x === tile.x && this.lastPainted.y === tile.y)) return;
+    // ひとつ前に置いたマスの方向へ向けて置く
+    let fromDir: number | undefined;
+    if (this.lastPainted) {
+      const d = DIRS.findIndex(([dx, dy]) => tile.x + dx === this.lastPainted!.x && tile.y + dy === this.lastPainted!.y);
+      if (d >= 0) fromDir = d;
+    }
+    if (this.placeAt(this.selected, tile.x, tile.y, fromDir)) {
+      this.lastPainted = { x: tile.x, y: tile.y };
       this.paintedCount++;
     }
   }
@@ -204,9 +215,13 @@ export class GameScene extends Phaser.Scene {
     if (!press) return;
 
     if (this.painting || this.paintedCount > 0) {
-      if (this.painting && this.paintedCount === 0) sfx.soft();
+      const placedNothing = this.paintedCount === 0;
+      const wasTap = Phaser.Math.Distance.Between(p.x, p.y, press.x, press.y) < DRAG_START;
       this.painting = false;
       this.paintedCount = 0;
+      // 置けないマスをタップしたときは、そのマスのピースを回す
+      if (placedNothing && wasTap) this.onMapTap(p.x, p.y);
+      else if (placedNothing) sfx.soft();
       return;
     }
 
@@ -250,10 +265,9 @@ export class GameScene extends Phaser.Scene {
     const tile = this.tileAt(px, py);
     if (this.selected !== null && tile) {
       this.strokeSaved = false;
-      if (!this.placeAt(this.selected, tile.x, tile.y)) sfx.soft();
-      return;
+      if (this.placeAt(this.selected, tile.x, tile.y)) return;
     }
-    // カードを持っていないときは、乗り物や建物をさわって遊べる
+    // 乗り物をさわると、音と名前
     const v = this.vehicleAt(px, py);
     if (v) {
       this.bounce(v.sprite);
@@ -263,20 +277,23 @@ export class GameScene extends Phaser.Scene {
       say(CARD_INFO[v.kind].name);
       return;
     }
-    if (tile) {
-      const sprite = this.buildingSprites.get(tile.i);
-      const b = this.tiles[tile.i].building;
-      if (sprite && b) {
-        this.bounce(sprite);
-        sfx.pop();
-        say(CARD_INFO[b].name);
-      }
+    if (!tile) return;
+    const t = this.tiles[tile.i];
+    const sprite = this.buildingSprites.get(tile.i);
+    if (sprite && t.building) {
+      this.bounce(sprite);
+      if (t.building === 'station') sfx.chime();
+      else sfx.pop();
+      say(CARD_INFO[t.building].name);
+      return;
     }
+    // 道や線路のピースをさわると、くるっと回る
+    if (!this.rotateAt(tile.x, tile.y)) sfx.soft();
   }
 
-  // ───────────────────────── 置く・もどす
+  // ───────────────────────── 置く・回す・もどす
 
-  private placeAt(slot: number, x: number, y: number): boolean {
+  private placeAt(slot: number, x: number, y: number, fromDir?: number): boolean {
     const card = this.hand[slot];
     const tile = this.tiles[idx(x, y)];
     if (!canPlace(card.kind, tile, this.vehicles.length)) return false;
@@ -287,15 +304,19 @@ export class GameScene extends Phaser.Scene {
       this.strokeSaved = true;
     }
 
+    const track = trackOf(card.kind);
     if (isVehicle(card.kind)) {
       this.spawnVehicle(card.kind, x, y, true);
       say(CARD_INFO[card.kind].name);
     } else {
-      applyPlace(card.kind, tile);
+      if (track) tile[track.layer] = chooseMask(card.kind as TrackKind, this.tiles, x, y, fromDir);
+      else tile.building = card.kind as Tile['building'];
       this.redrawMap();
       const sprite = this.buildingSprites.get(idx(x, y));
       if (sprite) this.popIn(sprite);
       this.sparkle(x, y);
+      // タップで置いたピースには「まわせるよ」の印を少し出す
+      if (track && !this.painting) this.showRotateHint(x, y);
     }
     sfx.pop();
 
@@ -317,11 +338,26 @@ export class GameScene extends Phaser.Scene {
     return true;
   }
 
+  private rotateAt(x: number, y: number): boolean {
+    const tile = this.tiles[idx(x, y)];
+    const before = JSON.stringify(this.snapshot());
+    if (!rotateTile(tile)) return false;
+    this.history.push(before);
+    if (this.history.length > 30) this.history.shift();
+    this.undoBtn.setAlpha(1);
+    this.redrawMap();
+    this.spinEffect(x, y);
+    sfx.rotate();
+    this.refreshCards();
+    this.save();
+    return true;
+  }
+
   private snapshot(): SaveData {
     return {
-      version: 1,
+      version: 2,
       tiles: this.tiles,
-      vehicles: this.vehicles.map((v) => ({ kind: v.kind, x: v.tx, y: v.ty })),
+      vehicles: this.vehicles.map((v) => ({ kind: v.kind, x: v.x, y: v.y })),
       hand: this.hand,
       deckIndex: this.deckIndex,
     };
@@ -364,58 +400,85 @@ export class GameScene extends Phaser.Scene {
 
   private spawnVehicle(kind: VehicleKind, x: number, y: number, animate: boolean): void {
     const sprite = this.add.image(0, 0, kind).setOrigin(0.5, 0.85);
-    const v: Vehicle = { kind, sprite, fx: x, fy: y, tx: x, ty: y, t: 1, wait: animate ? 0.4 : 0, stopped: false };
+    const v: Vehicle = { kind, sprite, x, y, ent: 0, ex: 1, t: 0.5, wait: animate ? 0.4 : 0, stopped: false };
+    this.pickPath(v, Math.random() < 0.5);
     this.vehicles.push(v);
     this.positionVehicle(v);
     if (animate) this.popIn(sprite);
   }
 
-  private positionVehicle(v: Vehicle): void {
-    const a = center(v.fx, v.fy);
-    const b = center(v.tx, v.ty);
-    const x = Phaser.Math.Linear(a.x, b.x, v.t);
-    const y = Phaser.Math.Linear(a.y, b.y, v.t) + 22;
-    v.sprite.setPosition(x, y).setDepth(10 + y);
+  /** いまのマスのピースに合わせて、入る辺と出る辺を決め直す */
+  private pickPath(v: Vehicle, flip: boolean): void {
+    const ds = dirsOf(this.tiles[idx(v.x, v.y)][layerOf(v.kind)]);
+    if (ds.length < 2) return;
+    [v.ent, v.ex] = flip ? [ds[1], ds[0]] : [ds[0], ds[1]];
   }
 
-  private arrive(v: Vehicle): void {
+  private stepVehicle(v: Vehicle, dt: number): void {
+    if (v.wait > 0) {
+      v.wait -= dt;
+      return;
+    }
     const layer: Layer = layerOf(v.kind);
-    const here = this.tiles[idx(v.tx, v.ty)];
+    const here = this.tiles[idx(v.x, v.y)];
+    // ピースが回されたら、新しい形に合わせて走り直す
+    if (!(here[layer] & bit(v.ent)) || !(here[layer] & bit(v.ex))) this.pickPath(v, false);
 
-    if (v.kind === 'train' && here.building === 'station' && !v.stopped) {
+    const before = v.t;
+    v.t += SPEED[v.kind] * dt;
+
+    // 電車は駅のまんなかで止まる
+    if (v.kind === 'train' && here.building === 'station' && !v.stopped && before < 0.5 && v.t >= 0.5) {
+      v.t = 0.5;
       v.stopped = true;
       v.wait = 1.6;
       sfx.chime();
-      return;
     }
-    v.stopped = false;
 
-    const options = connections(this.tiles, v.tx, v.ty, layer).filter(
-      ([dx, dy]) => !(v.tx + dx === v.fx && v.ty + dy === v.fy),
-    );
-    let nx: number;
-    let ny: number;
-    if (options.length) {
-      const [dx, dy] = Phaser.Utils.Array.GetRandom(options as Array<readonly [number, number]>);
-      nx = v.tx + dx;
-      ny = v.ty + dy;
-    } else if ((v.fx !== v.tx || v.fy !== v.ty) && this.tiles[idx(v.fx, v.fy)][layer]) {
-      // 行き止まりでは折り返す
-      nx = v.fx;
-      ny = v.fy;
-    } else {
-      // 1マスだけの道では、その場で待つ
-      v.fx = v.tx;
-      v.fy = v.ty;
-      v.wait = 0.6;
-      return;
+    if (v.t >= 1) {
+      v.t -= 1;
+      if (linked(this.tiles, v.x, v.y, layer, v.ex)) {
+        v.x += DIRS[v.ex][0];
+        v.y += DIRS[v.ex][1];
+        v.ent = opp(v.ex);
+        const exits = dirsOf(this.tiles[idx(v.x, v.y)][layer]).filter((d) => d !== v.ent);
+        v.ex = exits.length ? Phaser.Utils.Array.GetRandom(exits) : v.ent;
+      } else {
+        // 行き止まりでは折り返す
+        [v.ent, v.ex] = [v.ex, v.ent];
+        v.t = 0;
+      }
+      v.stopped = false;
     }
-    v.fx = v.tx;
-    v.fy = v.ty;
-    v.tx = nx;
-    v.ty = ny;
-    v.t = 0;
-    if (nx !== v.fx) v.sprite.setFlipX(nx < v.fx);
+    this.positionVehicle(v);
+  }
+
+  private pathPoint(v: Vehicle): { x: number; y: number } {
+    const c = center(v.x, v.y);
+    const half = TILE / 2;
+    const [ex1, ey1] = DIRS[v.ent];
+    const [ex2, ey2] = DIRS[v.ex];
+    if (v.ent === opp(v.ex) || v.ent === v.ex) {
+      return {
+        x: Phaser.Math.Linear(c.x + ex1 * half, c.x + ex2 * half, v.t),
+        y: Phaser.Math.Linear(c.y + ey1 * half, c.y + ey2 * half, v.t),
+      };
+    }
+    // カーブ：マスの角を中心に、半径 half の弧の上を進む
+    const ox = c.x + (ex1 + ex2) * half;
+    const oy = c.y + (ey1 + ey2) * half;
+    const a1 = Math.atan2(c.y + ey1 * half - oy, c.x + ex1 * half - ox);
+    const a2 = Math.atan2(c.y + ey2 * half - oy, c.x + ex2 * half - ox);
+    const a = a1 + Phaser.Math.Angle.Wrap(a2 - a1) * v.t;
+    return { x: ox + Math.cos(a) * half, y: oy + Math.sin(a) * half };
+  }
+
+  private positionVehicle(v: Vehicle): void {
+    const pt = this.pathPoint(v);
+    const y = pt.y + 22;
+    const dx = pt.x - v.sprite.x;
+    if (Math.abs(dx) > 0.05) v.sprite.setFlipX(dx < 0);
+    v.sprite.setPosition(pt.x, y).setDepth(10 + y);
   }
 
   private vehicleAt(px: number, py: number): Vehicle | null {
@@ -441,16 +504,17 @@ export class GameScene extends Phaser.Scene {
         const t = this.tiles[idx(x, y)];
         const px = MAP_X + x * TILE;
         const py = MAP_Y + y * TILE;
+        const c = center(x, y);
         if (t.ground === 'water') {
           g.fillStyle(COLOR.water).fillRect(px, py, TILE, TILE);
           g.fillStyle(COLOR.wave);
           g.fillRoundedRect(px + 14, py + 24, 30, 6, 3).fillRoundedRect(px + 56, py + 64, 30, 6, 3);
+          if (t.road || t.rail) drawBridgePiece(g, c.x, c.y, TILE, t.road || t.rail);
         } else {
           g.fillStyle((x + y) % 2 ? COLOR.grassAlt : COLOR.grass).fillRect(px, py, TILE, TILE);
         }
-        if (t.ground === 'water' && (t.road || t.rail)) this.drawBridge(g, x, y, t);
-        if (t.road) this.drawRoad(g, x, y);
-        if (t.rail) this.drawRail(g, x, y);
+        if (t.road) drawRoadPiece(g, c.x, c.y, TILE, t.road);
+        if (t.rail) drawRailPiece(g, c.x, c.y, TILE, t.rail);
       }
     }
     g.lineStyle(6, 0x6aa84f).strokeRoundedRect(MAP_X - 3, MAP_Y - 3, COLS * TILE + 6, ROWS * TILE + 6, 10);
@@ -461,76 +525,10 @@ export class GameScene extends Phaser.Scene {
     this.tiles.forEach((t, i) => {
       if (!t.building) return;
       const c = center(i % COLS, Math.floor(i / COLS));
-      const s = this.add.image(c.x, c.y, t.building).setDepth(t.building === 'station' ? 5 : 10 + c.y + 30);
+      const key = t.building === 'station' ? (isStraight(t.rail) && t.rail & bit(0) ? 'station-h' : 'station-v') : t.building;
+      const s = this.add.image(c.x, c.y, key).setDepth(t.building === 'station' ? 5 : 10 + c.y + 30);
       this.buildingSprites.set(i, s);
     });
-  }
-
-  /** つながっている方向。どこともつながっていなければ横向きに描く */
-  private armsOf(x: number, y: number, layer: Layer): Array<readonly [number, number]> {
-    const arms = connections(this.tiles, x, y, layer);
-    return arms.length ? arms : [DIRS[0], DIRS[1]];
-  }
-
-  private drawBridge(g: Phaser.GameObjects.Graphics, x: number, y: number, t: Tile): void {
-    const c = center(x, y);
-    const half = TILE / 2;
-    const w = TILE * 0.72;
-    const arms = [...this.armsOf(x, y, t.road ? 'road' : 'rail'), ...(t.rail && t.road ? this.armsOf(x, y, 'rail') : [])];
-    for (const [dx, dy] of arms) {
-      const rx = dx === 0 ? c.x - w / 2 : dx > 0 ? c.x : c.x - half;
-      const ry = dy === 0 ? c.y - w / 2 : dy > 0 ? c.y : c.y - half;
-      const rw = dx === 0 ? w : half;
-      const rh = dy === 0 ? w : half;
-      g.fillStyle(COLOR.bridgeEdge).fillRect(rx - 3, ry - 3, rw + 6, rh + 6);
-      g.fillStyle(COLOR.bridge).fillRect(rx, ry, rw, rh);
-    }
-    g.fillStyle(COLOR.bridge).fillRect(c.x - w / 2, c.y - w / 2, w, w);
-  }
-
-  private drawRoad(g: Phaser.GameObjects.Graphics, x: number, y: number): void {
-    const c = center(x, y);
-    const half = TILE / 2;
-    const w = TILE * 0.5;
-    g.fillStyle(COLOR.road);
-    g.fillRect(c.x - w / 2, c.y - w / 2, w, w);
-    const arms = this.armsOf(x, y, 'road');
-    for (const [dx, dy] of arms) {
-      if (dx !== 0) g.fillRect(dx > 0 ? c.x : c.x - half, c.y - w / 2, half, w);
-      else g.fillRect(c.x - w / 2, dy > 0 ? c.y : c.y - half, w, half);
-    }
-    // 白い破線
-    g.fillStyle(COLOR.roadLine);
-    for (const [dx, dy] of arms) {
-      if (dx !== 0) g.fillRect(dx > 0 ? c.x + 12 : c.x - half + 8, c.y - 3, 24, 6);
-      else g.fillRect(c.x - 3, dy > 0 ? c.y + 12 : c.y - half + 8, 6, 24);
-    }
-  }
-
-  private drawRail(g: Phaser.GameObjects.Graphics, x: number, y: number): void {
-    const c = center(x, y);
-    const half = TILE / 2;
-    const gauge = TILE * 0.13;
-    const arms = this.armsOf(x, y, 'rail');
-    g.fillStyle(COLOR.tie);
-    for (const [dx, dy] of arms) {
-      for (let k = 0; k < 3; k++) {
-        // マスの境目をまたいでも枕木が等間隔に並ぶ位置
-        const o = ((k + 0.5) * TILE) / 6;
-        if (dx !== 0) g.fillRect(c.x + dx * o - 4, c.y - gauge - 9, 8, gauge * 2 + 18);
-        else g.fillRect(c.x - gauge - 9, c.y + dy * o - 4, gauge * 2 + 18, 8);
-      }
-    }
-    g.fillStyle(COLOR.rail);
-    for (const [dx, dy] of arms) {
-      if (dx !== 0) {
-        const rx = dx > 0 ? c.x - gauge : c.x - half;
-        g.fillRect(rx, c.y - gauge - 3, half + gauge, 6).fillRect(rx, c.y + gauge - 3, half + gauge, 6);
-      } else {
-        const ry = dy > 0 ? c.y - gauge : c.y - half;
-        g.fillRect(c.x - gauge - 3, ry, 6, half + gauge).fillRect(c.x + gauge - 3, ry, 6, half + gauge);
-      }
-    }
   }
 
   // ───────────────────────── カード
@@ -645,6 +643,31 @@ export class GameScene extends Phaser.Scene {
     const x = Math.floor((px - MAP_X) / TILE);
     const y = Math.floor((py - MAP_Y) / TILE);
     return inBounds(x, y) ? { x, y, i: idx(x, y) } : null;
+  }
+
+  private showRotateHint(x: number, y: number): void {
+    const c = center(x, y);
+    const badge = this.add.image(c.x + TILE * 0.3, c.y - TILE * 0.3, 'rotate').setDepth(1500).setScale(0.2);
+    this.tweens.add({ targets: badge, scale: 0.75, duration: 250, ease: 'Back.easeOut' });
+    this.tweens.add({ targets: badge, angle: 360, duration: 900, delay: 250 });
+    this.tweens.add({ targets: badge, alpha: 0, duration: 300, delay: 1300, onComplete: () => badge.destroy() });
+    if (!this.rotateHintSaid) {
+      this.rotateHintSaid = true;
+      this.time.delayedCall(900, () => say('さわると まわるよ'));
+    }
+  }
+
+  private spinEffect(x: number, y: number): void {
+    const c = center(x, y);
+    const badge = this.add.image(c.x, c.y, 'rotate').setDepth(1500).setScale(0.6).setAlpha(0.9);
+    this.tweens.add({
+      targets: badge,
+      angle: 90,
+      scale: 0.9,
+      alpha: 0,
+      duration: 380,
+      onComplete: () => badge.destroy(),
+    });
   }
 
   private popIn(obj: Phaser.GameObjects.Image | Phaser.GameObjects.Container): void {

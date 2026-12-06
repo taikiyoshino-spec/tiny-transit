@@ -64,6 +64,10 @@ export const sfx = {
     tone(784, 0, 0.35, 'sine', 0.2);
     tone(659, 0.3, 0.5, 'sine', 0.2);
   },
+  rotate: () => {
+    tone(520, 0, 0.08, 'triangle', 0.18);
+    tone(780, 0.07, 0.12, 'triangle', 0.18);
+  },
   undo: () => tone(700, 0, 0.18, 'sine', 0.2, 300),
   soft: () => tone(300, 0, 0.12, 'sine', 0.12),
 };
