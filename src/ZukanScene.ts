@@ -73,6 +73,10 @@ export class ZukanScene extends Phaser.Scene {
       const mark = this.add
         .text(w / 2 - 14, -h / 2 + 12, v.checked ? 'OK' : 'かくにん', { fontFamily: 'sans-serif', fontSize: '18px', color: v.checked ? '#16a34a' : '#d97706', fontStyle: 'bold' })
         .setOrigin(1, 0);
+      // 長い名前や説明は、カードからはみ出さないように小さくする
+      if (name.width > w - 20) name.setScale((w - 20) / name.width);
+      if (reading.width > w - 20) reading.setScale((w - 20) / reading.width);
+      for (let size = 14; look.height > h / 2 - 82 && size >= 11; size--) look.setFontSize(size);
       c.add([img, num, name, reading, look, mark]);
       c.setSize(w, h).setInteractive({ useHandCursor: true });
       c.on('pointerup', () => {

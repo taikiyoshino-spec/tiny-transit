@@ -90,6 +90,32 @@ export const VARIANTS: Variant[] = [
   { key: 'v-riotbus', name: 'きどうたいバス', label: '機動隊バス', family: 'police', look: '紺色の大きなバス、白い帯、窓に金あみ', checked: false },
   { key: 'v-watercannon', name: 'ほうすいしゃ', label: '放水車', family: 'police', look: '紺色のトラック。屋根の放水銃から水、窓に金あみ', checked: false },
   { key: 'v-policeheli', name: 'けいさつヘリコプター', label: '警察ヘリコプター', family: 'police', look: '白いヘリコプターに青い帯、おなかにサーチライト', checked: false },
+
+  // ── 高速道路のなかま（黄色い車体、黄色い回転灯）
+  { key: 'v-roadpatrol', name: 'どうろパトロールカー', label: '道路パトロールカー', family: 'highway', look: '黄色いワゴン。屋根に黒い表示板と、両はしに黄色いランプ', checked: false },
+  { key: 'v-signcar', name: 'ひょうしきしゃ', label: '標識車', family: 'highway', look: '小さなトラックの荷台に、黄色い矢印の大きな板', checked: false },
+  { key: 'v-tunnel', name: 'トンネルてんけんしゃ', label: 'トンネル点検車', family: 'highway', look: '荷台の上の作業床が、はさみのような脚で上がる。床に手すり', checked: false },
+  { key: 'v-aerial', name: 'こうしょさぎょうしゃ', label: '高所作業車', family: 'highway', look: 'ななめの長い腕の先に、人が乗るかご', checked: false },
+  { key: 'v-sweeper', name: 'ろめんせいそうしゃ', label: '路面清掃車', family: 'highway', look: '丸っこい箱の車体。下に回るブラシ', checked: false },
+  { key: 'v-sprinkler', name: 'さんすいしゃ', label: '散水車', family: 'highway', look: '丸いタンクを積み、後ろから水をまく', checked: false },
+  { key: 'v-roadtiger', name: 'ロードタイガー', label: 'ロードタイガー', family: 'highway', look: '大きな箱形の車。後ろに張り出したカメラから、道路へ赤い光の線（路面を測る）', checked: false },
+  {
+    key: 'v-transformer',
+    name: 'ハイウェイ・トランスフォーマー',
+    label: 'ハイウェイ・トランスフォーマー',
+    family: 'highway',
+    look: 'トラクターが、とても長くて低い黄色い防護ビームを引く。いちばん後ろに赤白しまの箱',
+    checked: false,
+  },
+  { key: 'v-snowplow', name: 'じょせつしゃ', label: '除雪車', family: 'highway', look: '前に大きなオレンジの雪かき板。雪をはね上げる', checked: false },
+  {
+    key: 'v-antifreeze',
+    name: 'とうけつぼうしざい さんぷしゃ',
+    label: '凍結防止剤散布車',
+    family: 'highway',
+    look: 'V字の箱に雪のしるし。後ろの回る円盤から白いつぶをまく',
+    checked: false,
+  },
 ];
 
 function bake(scene: Phaser.Scene, key: string, w: number, h: number, draw: (g: G) => void): void {
@@ -730,5 +756,255 @@ export function makeVariantTextures(scene: Phaser.Scene): void {
     g.lineStyle(3, 0x6b7280);
     g.lineBetween(70, 52, 66, 62).lineBetween(94, 52, 98, 62);
     g.lineBetween(58, 62, 112, 62);
+  });
+
+  // ───── 高速道路のなかま（黄色い車体、黄色い回転灯）
+  const hy = 0xfacc15;
+  const hyLine = (gg: G) => gg.lineStyle(2, 0xca8a04);
+  const amber = (gg: G, x: number, y: number, w = 12) => {
+    gg.fillStyle(0xf59e0b).fillRoundedRect(x, y, w, 6, 3);
+    gg.fillStyle(0xfef3c7).fillRoundedRect(x + 2, y + 1, 3, 2, 1);
+  };
+  /** トラックの運転席（右向き）。x, y は左上 */
+  const cab = (gg: G, x: number, y: number, w = 32, h = 28) => {
+    gg.fillStyle(hy).fillRoundedRect(x, y, w, h, { tl: 4, tr: 12, bl: 0, br: 0 });
+    hyLine(gg);
+    gg.strokeRoundedRect(x, y, w, h, { tl: 4, tr: 12, bl: 0, br: 0 });
+    gg.fillStyle(0xbfe9ff).fillRoundedRect(x + 8, y + 4, w - 12, 12, { tl: 3, tr: 8, bl: 3, br: 3 });
+    gg.fillStyle(0xfef9c3).fillCircle(x + w - 3, y + h - 5, 3);
+    amber(gg, x + 8, y - 6, 14);
+  };
+  /** 赤白のしま（たて） */
+  const hazard = (gg: G, x: number, y: number, w: number, h: number) => {
+    for (let k = 0; k * 4 < w; k++) gg.fillStyle(k % 2 ? 0xffffff : 0xef4444).fillRect(x + k * 4, y, Math.min(4, w - k * 4), h);
+  };
+
+  // 道路パトロールカー：黄色いワゴン。屋根に黒い表示板と黄色いランプ
+  bake(scene, 'v-roadpatrol', 100, 64, (g) => {
+    // 乗用車（ワゴン）の形：前の窓をななめにして、バスに見えないようにする
+    const cabin = [
+      { x: 10, y: 30 },
+      { x: 12, y: 14 },
+      { x: 62, y: 14 },
+      { x: 78, y: 30 },
+    ];
+    g.fillStyle(hy).fillPoints(cabin, true);
+    g.fillStyle(hy).fillRoundedRect(4, 28, 92, 22, 7);
+    hyLine(g);
+    g.strokePoints(cabin, true);
+    g.strokeRoundedRect(4, 28, 92, 22, 7);
+    g.fillStyle(0xbfe9ff).fillRoundedRect(16, 17, 18, 11, 3).fillRoundedRect(38, 17, 18, 11, 3);
+    g.fillPoints(
+      [
+        { x: 60, y: 17 },
+        { x: 63, y: 17 },
+        { x: 74, y: 28 },
+        { x: 60, y: 28 },
+      ],
+      true,
+    );
+    g.fillStyle(0x6b7280).fillRect(5, 38, 90, 3);
+    g.fillStyle(0x111827).fillRoundedRect(24, 3, 28, 11, 2);
+    g.fillStyle(0xfacc15);
+    for (let x = 28; x <= 48; x += 5) g.fillCircle(x, 8.5, 1.6);
+    amber(g, 13, 8, 9);
+    amber(g, 54, 8, 9);
+    g.fillStyle(0xfef9c3).fillCircle(93, 34, 3);
+    wheels(g, [24, 74], 51);
+  });
+
+  // 標識車：小さなトラックの荷台に、黄色い矢印の大きな板
+  bake(scene, 'v-signcar', 110, 80, (g) => {
+    g.fillStyle(0x6b7280).fillRect(24, 38, 4, 10).fillRect(46, 38, 4, 10);
+    g.fillStyle(0x111827).fillRoundedRect(8, 2, 60, 38, 4);
+    g.lineStyle(2, hy).strokeRoundedRect(8, 2, 60, 38, 4);
+    g.fillStyle(hy).fillTriangle(16, 21, 32, 8, 32, 34).fillRect(32, 16, 26, 10);
+    g.fillStyle(0xf59e0b).fillCircle(14, 35, 3).fillCircle(62, 35, 3).fillCircle(62, 7, 3);
+    g.fillStyle(hy).fillRect(6, 46, 66, 6);
+    hazard(g, 6, 46, 12, 6);
+    cab(g, 72, 26, 34, 26);
+    g.fillStyle(0x1f2937).fillRect(6, 52, 100, 5);
+    wheels(g, [28, 88], 62, 10);
+  });
+
+  // トンネル点検車：荷台の作業床が、はさみのような脚で上がる
+  bake(scene, 'v-tunnel', 130, 84, (g) => {
+    // 作業床と手すり
+    g.lineStyle(2, 0xca8a04).strokeRect(8, 6, 76, 14);
+    g.lineBetween(27, 6, 27, 20).lineBetween(46, 6, 46, 20).lineBetween(65, 6, 65, 20);
+    g.fillStyle(hy).fillRect(6, 20, 80, 6);
+    hyLine(g);
+    g.strokeRect(6, 20, 80, 6);
+    g.fillStyle(0xfef9c3).fillCircle(12, 4, 3).fillCircle(80, 4, 3);
+    // はさみの脚
+    g.lineStyle(4, 0x6b7280);
+    g.lineBetween(14, 48, 46, 26).lineBetween(14, 26, 46, 48).lineBetween(46, 48, 78, 26).lineBetween(46, 26, 78, 48);
+    // 荷台と運転席
+    g.fillStyle(hy).fillRect(6, 46, 84, 10);
+    hyLine(g);
+    g.strokeRect(6, 46, 84, 10);
+    hazard(g, 6, 46, 12, 10);
+    cab(g, 92, 30, 34, 28);
+    g.fillStyle(0x1f2937).fillRect(6, 56, 120, 5);
+    wheels(g, [26, 106], 66, 10);
+  });
+
+  // 高所作業車：ななめの長い腕の先に、人が乗るかご
+  bake(scene, 'v-aerial', 130, 84, (g) => {
+    g.fillStyle(0x6b7280).fillRect(18, 38, 18, 9);
+    g.lineStyle(9, 0xca8a04).lineBetween(28, 42, 72, 14);
+    g.lineStyle(6, hy).lineBetween(28, 42, 72, 14);
+    g.fillStyle(0x6b7280).fillCircle(28, 42, 4);
+    // かご
+    g.fillStyle(0xffffff).fillRoundedRect(64, 2, 26, 14, 3);
+    g.lineStyle(2, 0x94a3b8).strokeRoundedRect(64, 2, 26, 14, 3);
+    g.fillStyle(0xf97316).fillRect(64, 2, 26, 3);
+    g.fillStyle(hy).fillRect(6, 46, 84, 10);
+    hyLine(g);
+    g.strokeRect(6, 46, 84, 10);
+    hazard(g, 6, 46, 12, 10);
+    // 張り出した足
+    g.fillStyle(0x374151).fillRect(12, 56, 4, 12).fillRect(7, 67, 14, 3);
+    cab(g, 92, 30, 34, 28);
+    g.fillStyle(0x1f2937).fillRect(6, 56, 120, 5);
+    wheels(g, [34, 106], 66, 10);
+  });
+
+  // 路面清掃車：丸っこい箱の車体。下に回るブラシ
+  bake(scene, 'v-sweeper', 110, 72, (g) => {
+    g.fillStyle(hy).fillRoundedRect(6, 16, 66, 34, { tl: 16, tr: 4, bl: 4, br: 4 });
+    hyLine(g);
+    g.strokeRoundedRect(6, 16, 66, 34, { tl: 16, tr: 4, bl: 4, br: 4 });
+    g.fillStyle(0x6b7280).fillRect(6, 40, 66, 3);
+    hazard(g, 6, 44, 10, 6);
+    cab(g, 74, 22, 32, 28);
+    g.fillStyle(0x1f2937).fillRect(6, 48, 100, 5);
+    // ブラシ
+    g.fillStyle(0x92400e).fillCircle(56, 60, 9);
+    g.lineStyle(2, 0x78350f);
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      g.lineBetween(56, 60, 56 + Math.cos(a) * 9, 60 + Math.sin(a) * 9);
+    }
+    g.fillStyle(0x9ca3af).fillCircle(56, 60, 3);
+    wheels(g, [22, 92], 58, 9);
+  });
+
+  // 散水車：丸いタンクを積み、後ろから水をまく
+  bake(scene, 'v-sprinkler', 120, 76, (g) => {
+    g.fillStyle(hy).fillRoundedRect(10, 16, 74, 32, 16);
+    hyLine(g);
+    g.strokeRoundedRect(10, 16, 74, 32, 16);
+    g.lineBetween(34, 17, 34, 47).lineBetween(60, 17, 60, 47);
+    cab(g, 84, 20, 32, 28);
+    g.fillStyle(0x1f2937).fillRect(8, 48, 108, 5);
+    g.fillStyle(0x6b7280).fillRect(4, 52, 10, 3);
+    g.fillStyle(0x38bdf8).fillCircle(4, 60, 2.5).fillCircle(11, 62, 2.5).fillCircle(2, 67, 2).fillCircle(9, 69, 2).fillCircle(16, 68, 2).fillCircle(5, 74, 1.8);
+    wheels(g, [32, 100], 58, 9);
+  });
+
+  // ロードタイガー：大きな箱形の車。後ろのカメラから道路へ赤い光の線
+  bake(scene, 'v-roadtiger', 140, 80, (g) => {
+    g.fillStyle(hy).fillRoundedRect(20, 14, 114, 40, { tl: 6, tr: 16, bl: 4, br: 4 });
+    hyLine(g);
+    g.strokeRoundedRect(20, 14, 114, 40, { tl: 6, tr: 16, bl: 4, br: 4 });
+    g.fillStyle(0xbfe9ff).fillRoundedRect(112, 20, 18, 14, { tl: 3, tr: 10, bl: 3, br: 3 }).fillRoundedRect(92, 20, 16, 10, 3);
+    g.fillStyle(0x6b7280).fillRect(21, 40, 112, 3);
+    g.fillStyle(0xfef9c3).fillCircle(131, 48, 3);
+    // 後ろへ張り出したカメラ
+    g.fillStyle(0x374151).fillRect(4, 8, 30, 5).fillRect(4, 8, 9, 16);
+    g.fillStyle(0x60a5fa).fillCircle(8.5, 25, 3.5);
+    g.lineStyle(1.5, 0xef4444, 0.9).lineBetween(8, 28, 1, 68).lineBetween(9, 28, 18, 68);
+    g.fillStyle(0x9ca3af).fillRect(0, 68, 140, 2);
+    amber(g, 98, 8, 14);
+    amber(g, 44, 8, 10);
+    g.fillStyle(0x1f2937).fillRect(20, 52, 114, 4);
+    wheels(g, [46, 114], 58, 10);
+  });
+
+  // ハイウェイ・トランスフォーマー：トラクターが、長くて低い防護ビームを引く
+  bake(scene, 'v-transformer', 170, 64, (g) => {
+    g.fillStyle(hy).fillRect(10, 26, 128, 14);
+    hyLine(g);
+    g.strokeRect(10, 26, 128, 14);
+    for (let x = 22; x < 136; x += 12) g.lineBetween(x, 27, x, 39);
+    // 後ろの衝撃をやわらげる箱
+    g.fillStyle(0xffffff).fillRect(0, 22, 12, 22);
+    g.fillStyle(0xef4444);
+    for (let y = 22; y < 44; y += 8) g.fillRect(0, y, 12, 4);
+    g.lineStyle(1, 0x94a3b8).strokeRect(0, 22, 12, 22);
+    amber(g, 14, 18, 10);
+    // トラクター
+    g.fillStyle(hy).fillRoundedRect(136, 14, 30, 30, { tl: 4, tr: 12, bl: 0, br: 0 });
+    hyLine(g);
+    g.strokeRoundedRect(136, 14, 30, 30, { tl: 4, tr: 12, bl: 0, br: 0 });
+    g.fillStyle(0xbfe9ff).fillRoundedRect(144, 18, 18, 12, { tl: 3, tr: 8, bl: 3, br: 3 });
+    amber(g, 142, 8, 14);
+    g.fillStyle(0x1f2937).fillRect(128, 42, 38, 6);
+    g.fillStyle(0xfef9c3).fillCircle(163, 38, 3);
+    wheels(g, [22, 40], 50, 8);
+    wheels(g, [140, 158], 50, 8);
+  });
+
+  // 除雪車：前に大きなオレンジの雪かき板
+  bake(scene, 'v-snowplow', 124, 76, (g) => {
+    g.fillStyle(0xf8fafc).fillRect(0, 66, 124, 8);
+    g.lineStyle(1, 0xcbd5e1).lineBetween(0, 66, 124, 66);
+    g.fillStyle(hy).fillRoundedRect(6, 22, 64, 26, 4);
+    hyLine(g);
+    g.strokeRoundedRect(6, 22, 64, 26, 4);
+    hazard(g, 6, 42, 10, 6);
+    cab(g, 72, 20, 30, 28);
+    g.fillStyle(0x1f2937).fillRect(6, 48, 98, 5);
+    // 雪かき板と、はね上がる雪
+    g.fillStyle(0x6b7280).fillRect(100, 46, 8, 4);
+    const blade = [
+      { x: 104, y: 34 },
+      { x: 120, y: 26 },
+      { x: 120, y: 66 },
+      { x: 106, y: 64 },
+    ];
+    g.fillStyle(0xf97316).fillPoints(blade, true);
+    g.lineStyle(2, 0xc2410c).strokePoints(blade, true);
+    g.fillStyle(0xffffff).fillCircle(112, 20, 4).fillCircle(119, 14, 3).fillCircle(106, 12, 2.5);
+    g.lineStyle(1, 0xcbd5e1).strokeCircle(112, 20, 4).strokeCircle(119, 14, 3).strokeCircle(106, 12, 2.5);
+    wheels(g, [24, 86], 58, 9);
+  });
+
+  // 凍結防止剤散布車：V字の箱に雪のしるし。後ろの円盤から白いつぶをまく
+  bake(scene, 'v-antifreeze', 110, 72, (g) => {
+    const hopper = [
+      { x: 8, y: 16 },
+      { x: 70, y: 16 },
+      { x: 62, y: 48 },
+      { x: 16, y: 48 },
+    ];
+    g.fillStyle(hy).fillPoints(hopper, true);
+    hyLine(g);
+    g.strokePoints(hopper, true);
+    // 雪のしるし
+    g.lineStyle(2.5, 0x0284c7);
+    for (let k = 0; k < 3; k++) {
+      const a = (k * Math.PI) / 3;
+      g.lineBetween(39 - Math.cos(a) * 9, 31 - Math.sin(a) * 9, 39 + Math.cos(a) * 9, 31 + Math.sin(a) * 9);
+    }
+    cab(g, 72, 20, 32, 28);
+    g.fillStyle(0x1f2937).fillRect(8, 48, 96, 5);
+    // 回る円盤と白いつぶ
+    g.fillStyle(0x6b7280).fillRect(12, 52, 4, 6);
+    g.fillStyle(0x374151).fillEllipse(14, 59, 16, 4);
+    g.fillStyle(0xf1f5f9);
+    g.lineStyle(1, 0x64748b);
+    for (const [x, y] of [
+      [3, 55],
+      [2, 64],
+      [8, 68],
+      [20, 66],
+      [25, 61],
+      [5, 60],
+    ]) {
+      g.fillCircle(x, y, 2).strokeCircle(x, y, 2);
+    }
+    wheels(g, [36, 90], 58, 9);
   });
 }
