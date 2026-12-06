@@ -21,14 +21,34 @@ export class ZukanScene extends Phaser.Scene {
       .text(640, 40, FAMILY_NAME[family] ?? '', { fontFamily: 'sans-serif', fontSize: '40px', color: '#0f172a', fontStyle: 'bold' })
       .setOrigin(0.5);
 
-    const cols = 4;
-    const w = 290;
+    // ほかのなかまへ切りかえるボタン（右上）
+    const families = [...new Set(VARIANTS.map((v) => v.family))];
+    families.forEach((f, k) => {
+      const active = f === family;
+      const b = this.add
+        .text(1260 - (families.length - 1 - k) * 170, 40, FAMILY_NAME[f].replace(' なかま', ''), {
+          fontFamily: 'sans-serif',
+          fontSize: '18px',
+          color: active ? '#ffffff' : '#1e3a8a',
+          backgroundColor: active ? '#2563eb' : '#dbeafe',
+          padding: { x: 10, y: 6 },
+        })
+        .setOrigin(1, 0.5)
+        .setInteractive({ useHandCursor: true });
+      b.on('pointerup', () => {
+        if (!active) location.search = `?zukan=${f}`;
+      });
+    });
+
+    // 9台以上なら5列にして、2段に収める
+    const cols = list.length > 8 ? 5 : 4;
+    const w = cols === 5 ? 236 : 290;
     const h = 300;
     list.forEach((v, i) => {
       const col = i % cols;
       const row = Math.floor(i / cols);
       const inRow = Math.min(cols, list.length - row * cols);
-      const x = 640 + (col - (inRow - 1) / 2) * (w + 18);
+      const x = 640 + (col - (inRow - 1) / 2) * (w + 14);
       const y = 230 + row * (h + 18);
       const c = this.add.container(x, y);
       const bg = this.add.graphics();
@@ -36,7 +56,7 @@ export class ZukanScene extends Phaser.Scene {
       bg.lineStyle(5, v.checked ? 0x22c55e : 0xf59e0b).strokeRoundedRect(-w / 2, -h / 2, w, h, 20);
       c.add(bg);
       const img = this.add.image(0, -50, v.key);
-      img.setScale(Math.min(230 / img.width, 120 / img.height, 2.4));
+      img.setScale(Math.min((w - 40) / img.width, 120 / img.height, 2.4));
       const num = this.add
         .text(-w / 2 + 14, -h / 2 + 10, String(i + 1), { fontFamily: 'sans-serif', fontSize: '28px', color: '#64748b', fontStyle: 'bold' })
         .setOrigin(0, 0);

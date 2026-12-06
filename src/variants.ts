@@ -45,6 +45,39 @@ export const VARIANTS: Variant[] = [
   { key: 'v-ambbike', name: 'きゅうきゅうバイク', label: '救急バイク', family: 'ambulance', look: '白いバイク。後ろに道具の箱と赤いランプの棒、前に風よけ', checked: false },
   { key: 'v-doctorheli', name: 'ドクターヘリ', label: 'ドクターヘリ', family: 'ambulance', look: '白いヘリコプターに赤い帯、ハートのしるし、足はスキッド', checked: false },
   { key: 'v-bloodcar', name: 'けつえき うんぱんしゃ', label: '血液運搬車', family: 'ambulance', look: '白いワンボックス、赤い帯、赤いランプ、血のしずくのしるし', checked: false },
+
+  // ── 消防車のなかま
+  { key: 'fire', name: 'ポンプしゃ', label: 'ポンプ車', family: 'fire', look: 'いまの消防車。赤い車体、屋根にはしご、白い帯', checked: true },
+  { key: 'v-ladder', name: 'はしごしゃ', label: 'はしご車', family: 'fire', look: '長い車体の上に、まっすぐの長いはしご。先に白いかご', checked: false },
+  {
+    key: 'v-articladder',
+    name: 'くっせつはしごしゃ',
+    label: '屈折はしご車',
+    family: 'fire',
+    look: 'はしごが途中で「く」の字に曲がって、少し持ち上がっている',
+    checked: false,
+  },
+  { key: 'v-chemical', name: 'かがくしょうぼうしゃ', label: '化学消防車', family: 'fire', look: '屋根に泡を出す大きなノズル、黄色い帯、丸いタンク', checked: false },
+  {
+    key: 'v-rescue',
+    name: 'きゅうじょこうさくしゃ',
+    label: '救助工作車',
+    family: 'fire',
+    look: '背の高い箱型。横にシャッター、前にウインチ、後ろにクレーン',
+    checked: false,
+  },
+  { key: 'v-tanker', name: 'すいそうしゃ', label: '水槽車', family: 'fire', look: '運転席の後ろに、大きな丸い水のタンク', checked: false },
+  { key: 'v-command', name: 'しきしゃ', label: '指揮車', family: 'fire', look: '赤い乗用車（ワゴン）、屋根に赤いランプ、白い帯', checked: false },
+  { key: 'v-firebike', name: 'しょうぼうバイク', label: '消防バイク', family: 'fire', look: '赤いバイク。横に赤い道具の箱、後ろに赤いランプの棒', checked: false },
+  {
+    key: 'v-salamander',
+    name: 'レッドサラマンダー',
+    label: 'レッドサラマンダー',
+    family: 'fire',
+    look: '赤い車体が2つ つながっている。タイヤではなくキャタピラで走る',
+    checked: false,
+  },
+  { key: 'v-fireboat', name: 'しょうぼうてい', label: '消防艇', family: 'fire', look: '赤い船体の船。上の放水銃から水を出している', checked: false },
 ];
 
 function bake(scene: Phaser.Scene, key: string, w: number, h: number, draw: (g: G) => void): void {
@@ -78,6 +111,42 @@ function siren(g: G, x: number, y: number, w = 16): void {
 }
 
 const outline = (g: G) => g.lineStyle(2, 0x94a3b8);
+
+/** 消防車の車体（赤）と、その下の白い帯 */
+function fireBody(g: G, x: number, y: number, w: number, h: number): void {
+  g.fillStyle(0xdc2626).fillRoundedRect(x, y, w, h, 6);
+  g.fillStyle(0xffffff).fillRect(x, y + h - 12, w, 3);
+}
+
+/** 消防車の運転席（右向き）。x, y は左上 */
+function fireCab(g: G, x: number, y: number): void {
+  g.fillStyle(0xdc2626).fillRoundedRect(x, y, 32, 30, { tl: 4, tr: 12, bl: 0, br: 0 });
+  g.fillStyle(0xbfe9ff).fillRoundedRect(x + 8, y + 5, 20, 12, { tl: 3, tr: 8, bl: 3, br: 3 });
+  g.fillStyle(0xfde047).fillCircle(x + 30, y + 24, 3);
+  siren(g, x + 6, y - 6, 16);
+}
+
+/** 横に寝かせたはしご */
+function ladder(g: G, x: number, y: number, w: number, h: number): void {
+  g.fillStyle(0xd1d5db).fillRect(x, y, w, 3).fillRect(x, y + h - 3, w, 3);
+  for (let k = x + 4; k < x + w; k += 9) g.fillRect(k, y, 3, h);
+}
+
+/** (x1, y1) から (x2, y2) へ、ななめのはしご */
+function slantLadder(g: G, x1: number, y1: number, x2: number, y2: number, h: number): void {
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  const ux = (x2 - x1) / len;
+  const uy = (y2 - y1) / len;
+  const nx = -uy * h;
+  const ny = ux * h;
+  g.lineStyle(3, 0xd1d5db);
+  g.lineBetween(x1, y1, x2, y2).lineBetween(x1 + nx, y1 + ny, x2 + nx, y2 + ny);
+  for (let t = 4; t < len; t += 9) {
+    const px = x1 + ux * t;
+    const py = y1 + uy * t;
+    g.lineBetween(px, py, px + nx, py + ny);
+  }
+}
 
 export function makeVariantTextures(scene: Phaser.Scene): void {
   // スーパーアンビュランス：バスくらい長い車体。横の部屋が広がる（点線の枠と上下の矢印）
@@ -202,6 +271,171 @@ export function makeVariantTextures(scene: Phaser.Scene): void {
     g.lineStyle(3, 0x6b7280);
     g.lineBetween(70, 52, 66, 62).lineBetween(98, 52, 102, 62);
     g.lineBetween(58, 62, 112, 62);
+  });
+
+  // ───── 消防車のなかま（赤い車体。白い帯）
+
+  // はしご車：長い車体の上に、まっすぐのはしご。先に白いかご（バスケット）
+  bake(scene, 'v-ladder', 150, 72, (g) => {
+    fireBody(g, 6, 24, 138, 30);
+    fireCab(g, 112, 12);
+    // 回る台と、横に寝かせたはしご
+    g.fillStyle(0x9ca3af).fillRect(18, 16, 24, 8);
+    ladder(g, 14, 8, 112, 9);
+    g.fillStyle(0xffffff).fillRoundedRect(126, 4, 18, 13, 3);
+    outline(g);
+    g.strokeRoundedRect(126, 4, 18, 13, 3);
+    g.fillStyle(0xf3f4f6).fillRect(6, 44, 138, 3);
+    wheels(g, [26, 46, 124], 60, 9);
+  });
+
+  // 屈折はしご車：はしごが途中で「く」の字に曲がって、少し持ち上がっている
+  bake(scene, 'v-articladder', 150, 80, (g) => {
+    fireBody(g, 6, 32, 138, 30);
+    fireCab(g, 112, 20);
+    g.fillStyle(0x9ca3af).fillRect(18, 24, 24, 8);
+    // 1本目：後ろから斜め上へ。2本目：曲がり目から前へ
+    g.save();
+    slantLadder(g, 30, 24, 70, 4, 9);
+    slantLadder(g, 70, 4, 120, 14, 9);
+    g.fillStyle(0x374151).fillCircle(70, 5, 5);
+    g.fillStyle(0xffffff).fillRoundedRect(116, 6, 18, 13, 3);
+    outline(g);
+    g.strokeRoundedRect(116, 6, 18, 13, 3);
+    g.restore();
+    g.fillStyle(0xf3f4f6).fillRect(6, 52, 138, 3);
+    wheels(g, [26, 46, 124], 68, 9);
+  });
+
+  // 化学消防車：屋根に泡を出す大きなノズル、黄色い帯、丸いタンク
+  bake(scene, 'v-chemical', 110, 64, (g) => {
+    fireBody(g, 4, 20, 102, 30);
+    fireCab(g, 72, 8);
+    g.fillStyle(0xb91c1c).fillRoundedRect(10, 12, 56, 12, 6);
+    g.fillStyle(0xfacc15).fillRect(4, 38, 102, 4);
+    // ノズル（放水銃）
+    g.fillStyle(0x6b7280).fillRect(34, 4, 6, 10);
+    g.fillStyle(0xd1d5db).fillRoundedRect(36, 2, 26, 6, 3);
+    // 泡
+    g.fillStyle(0xffffff).fillCircle(66, 4, 3).fillCircle(71, 2, 2.5);
+    wheels(g, [22, 86], 51);
+  });
+
+  // 救助工作車：背の高い箱型。横にシャッター、前にウインチ、後ろにクレーン
+  bake(scene, 'v-rescue', 116, 64, (g) => {
+    g.fillStyle(0xdc2626).fillRoundedRect(4, 8, 92, 42, 5);
+    fireCab(g, 74, 8);
+    g.fillStyle(0xdc2626).fillRect(74, 30, 24, 20);
+    // シャッターの箱
+    g.fillStyle(0xb91c1c).fillRect(8, 14, 60, 22);
+    g.lineStyle(1.5, 0xfca5a5);
+    for (let y = 17; y < 36; y += 4) g.lineBetween(8, y, 68, y);
+    g.fillStyle(0xffffff).fillRect(4, 40, 100, 4);
+    // 前のウインチ
+    g.fillStyle(0x374151).fillRoundedRect(98, 36, 12, 12, 3);
+    g.fillStyle(0x9ca3af).fillCircle(104, 42, 3);
+    // 後ろのクレーン（たたんである）
+    g.fillStyle(0xfacc15).fillRect(6, 2, 40, 6);
+    g.fillStyle(0x374151).fillRect(8, 4, 6, 6);
+    siren(g, 80, 2, 14);
+    wheels(g, [22, 84], 51);
+  });
+
+  // 水槽車：運転席の後ろに、大きな丸い水のタンク
+  bake(scene, 'v-tanker', 116, 64, (g) => {
+    g.fillStyle(0xdc2626).fillRect(4, 38, 100, 12);
+    fireCab(g, 78, 12);
+    g.fillStyle(0xdc2626).fillRect(78, 34, 26, 16);
+    // タンク
+    g.fillStyle(0xef4444).fillRoundedRect(6, 12, 70, 28, 14);
+    g.lineStyle(2, 0xb91c1c);
+    for (const x of [24, 42, 60]) g.lineBetween(x, 13, x, 39);
+    g.fillStyle(0xffffff, 0.5).fillRoundedRect(12, 16, 58, 4, 2);
+    g.fillStyle(0xffffff).fillRect(4, 44, 100, 3);
+    wheels(g, [22, 42, 88], 52);
+  });
+
+  // 指揮車：赤い乗用車（ワゴン）、屋根に赤いランプ、白い帯
+  bake(scene, 'v-command', 96, 64, (g) => {
+    g.fillStyle(0xdc2626).fillRoundedRect(6, 26, 86, 24, 8);
+    g.fillStyle(0xdc2626).fillRoundedRect(12, 12, 62, 22, { tl: 6, tr: 12, bl: 0, br: 0 });
+    g.fillStyle(0xbfe9ff)
+      .fillRoundedRect(16, 16, 16, 12, 3)
+      .fillRoundedRect(36, 16, 16, 12, 3)
+      .fillRoundedRect(56, 16, 14, 12, { tl: 3, tr: 8, bl: 3, br: 3 });
+    g.fillStyle(0xffffff).fillRect(7, 37, 84, 4);
+    siren(g, 34, 6, 20);
+    g.fillStyle(0xfde047).fillCircle(89, 33, 3);
+    wheels(g, [26, 72], 51);
+  });
+
+  // 消防バイク：赤いバイク。横に赤い道具の箱、後ろに赤いランプの棒
+  bake(scene, 'v-firebike', 84, 64, (g) => {
+    g.lineStyle(4, 0x6b7280).lineBetween(66, 50, 58, 22);
+    g.fillStyle(0x9ca3af).fillRoundedRect(34, 38, 18, 9, 3);
+    const body = [
+      { x: 26, y: 32 },
+      { x: 44, y: 28 },
+      { x: 60, y: 30 },
+      { x: 56, y: 42 },
+      { x: 30, y: 42 },
+    ];
+    g.fillStyle(0xdc2626).fillPoints(body, true);
+    g.fillStyle(0xffffff).fillRect(32, 35, 22, 3);
+    g.fillStyle(0x1f2937).fillRoundedRect(24, 25, 20, 5, 2);
+    g.fillStyle(0x374151).fillRect(53, 20, 10, 3);
+    g.fillStyle(0xbfe9ff).fillTriangle(58, 22, 64, 6, 68, 22);
+    g.fillStyle(0xfde047).fillCircle(66, 27, 3);
+    g.fillStyle(0xdc2626).fillRoundedRect(4, 18, 20, 18, 3);
+    g.fillStyle(0xffffff).fillRect(4, 30, 20, 3);
+    g.fillStyle(0x6b7280).fillRect(8, 6, 3, 12);
+    g.fillStyle(0xef4444).fillRoundedRect(4, 2, 11, 6, 3);
+    g.lineStyle(1.5, 0x7f1d1d).strokeRoundedRect(4, 2, 11, 6, 3);
+    wheels(g, [16, 66], 50, 10);
+  });
+
+  // レッドサラマンダー：赤い車体が2つ つながっている。タイヤではなくキャタピラ
+  bake(scene, 'v-salamander', 170, 72, (g) => {
+    const track = (x: number, w: number) => {
+      g.fillStyle(0x1f2937).fillRoundedRect(x, 46, w, 20, 10);
+      g.fillStyle(0x6b7280);
+      for (let k = x + 10; k < x + w - 4; k += 14) g.fillCircle(k, 56, 5);
+    };
+    // うしろの車体
+    g.fillStyle(0xdc2626).fillRoundedRect(4, 18, 70, 30, 6);
+    g.fillStyle(0xbfe9ff).fillRoundedRect(12, 24, 14, 10, 3).fillRoundedRect(30, 24, 14, 10, 3).fillRoundedRect(48, 24, 14, 10, 3);
+    g.fillStyle(0xffffff).fillRect(4, 38, 70, 3);
+    track(6, 66);
+    // つなぎ目
+    g.fillStyle(0x374151).fillRect(72, 30, 16, 10);
+    g.fillStyle(0x9ca3af).fillCircle(80, 35, 4);
+    // まえの車体（運転席）
+    g.fillStyle(0xdc2626).fillRoundedRect(86, 14, 78, 34, { tl: 6, tr: 18, bl: 6, br: 6 });
+    g.fillStyle(0xbfe9ff).fillRoundedRect(140, 20, 20, 14, { tl: 3, tr: 10, bl: 3, br: 3 }).fillRoundedRect(118, 20, 18, 14, 3);
+    g.fillStyle(0xffffff).fillRect(86, 38, 78, 3);
+    siren(g, 120, 8, 22);
+    track(88, 74);
+  });
+
+  // 消防艇：赤い船体、白い船室、上の放水銃から水
+  bake(scene, 'v-fireboat', 116, 72, (g) => {
+    const hull = [
+      { x: 4, y: 42 },
+      { x: 112, y: 42 },
+      { x: 100, y: 66 },
+      { x: 14, y: 66 },
+    ];
+    g.fillStyle(0xdc2626).fillPoints(hull, true);
+    g.fillStyle(0xffffff).fillRect(8, 50, 98, 4);
+    g.fillStyle(0xffffff).fillRoundedRect(36, 24, 46, 20, { tl: 6, tr: 6, bl: 0, br: 0 });
+    g.lineStyle(2, 0x94a3b8).strokeRoundedRect(36, 24, 46, 20, { tl: 6, tr: 6, bl: 0, br: 0 });
+    g.fillStyle(0xbfe9ff).fillRoundedRect(42, 28, 12, 9, 2).fillRoundedRect(60, 28, 16, 9, 2);
+    // 放水銃と水
+    g.fillStyle(0x6b7280).fillRect(90, 30, 5, 12);
+    g.fillStyle(0xd1d5db).fillRoundedRect(90, 26, 16, 5, 2);
+    g.fillStyle(0x7dd3fc).fillCircle(108, 20, 4).fillCircle(112, 12, 3).fillCircle(106, 6, 2.5);
+    siren(g, 52, 18, 14);
+    g.fillStyle(0xffffff, 0.8).fillCircle(8, 66, 4).fillCircle(16, 68, 3);
   });
 
   // 血液運搬車：白いワンボックス、赤い帯、赤いランプ、血のしずくのしるし
