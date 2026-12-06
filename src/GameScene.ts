@@ -46,7 +46,7 @@ import {
   type Tile,
   type VehicleKind,
 } from './model';
-import { COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
+import { RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
 import { say, sfx } from './sound';
 import { defaultProgress, nextMissionType, recordAnswer, type MissionType, type Progresses } from './missions';
 import type { MissionStart } from './MissionScene';
@@ -114,7 +114,23 @@ interface Vehicle {
   wait: number;
   stopped: boolean; // このマスの駅にもう止まったか
   noPark?: number; // 消防署から出たばかりの消防車が、すぐ入り直さないための秒数
+  riders?: Rider[]; // 乗っているお客さん（バス・電車）
 }
+
+/** 乗っているお客さん。dest のマスの駅・バス停で降りる */
+interface Rider {
+  color: number;
+  dest: number;
+  stops: number; // 乗ってから止まった回数（同じ駅にもどって降りるときに使う）
+}
+
+// バス・電車に乗れる人数と、窓から見える顔の位置（乗り物のまんなか下からのずれ）
+const SEATS: Partial<Record<VehicleKind, Array<[number, number]>>> = {
+  bus: [[-31, -33], [-13, -33], [5, -33], [23, -33]],
+  train: [[-29, -31], [-9, -31], [11, -31]],
+};
+// 駅・バス停で、その乗り物が止まる
+const STOP_FOR: Partial<Record<VehicleKind, Tile['building']>> = { train: 'station', bus: 'busstop' };
 
 interface Press {
   kind: 'card' | 'map' | 'undo' | 'mission' | 'pageUp' | 'pageDown';
@@ -157,6 +173,11 @@ export class GameScene extends Phaser.Scene {
   // 踏切の遮断機。down は 0（あいている）〜1（しまっている）
   private gates = new Map<number, { view: Phaser.GameObjects.Container; bars: Phaser.GameObjects.Image[]; lights: Phaser.GameObjects.Arc[]; down: number }>();
   private dingTimer = 0;
+  // 駅・バス停で待っているお客さん（マス → 人）。保存はしない
+  private waiting = new Map<number, Array<{ color: number; img: Phaser.GameObjects.Image }>>();
+  private riderTimer = 3;
+  private heads = new Map<Vehicle, Phaser.GameObjects.Container>();
+  private arrivedSaidAt = 0;
   private parkedSprites = new Map<string, Phaser.GameObjects.Image>(); // 車庫に見える乗り物（"マス:種類"）
   private garageDoors: Phaser.GameObjects.Rectangle[] = []; // 開いた車庫の扉
   private cards: Phaser.GameObjects.Container[] = [];
@@ -220,6 +241,8 @@ export class GameScene extends Phaser.Scene {
     const dt = Math.min(deltaMs, 100) / 1000;
     this.updateGates(dt);
     for (const v of this.vehicles) this.stepVehicle(v, dt);
+    this.tickRiders(dt);
+    this.syncHeads();
     this.tickIncident(dt);
   }
 
@@ -417,7 +440,7 @@ export class GameScene extends Phaser.Scene {
         this.onStationTap(tile.x, tile.y, rs);
         return;
       }
-      if (t.building === 'station') sfx.chime();
+      if (t.building === 'station' || t.building === 'busstop') sfx.chime();
       else sfx.pop();
       const inc = this.incidents.get(tile.i);
       if (inc) say(this.advice(inc.type));
@@ -784,11 +807,12 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // 電車は駅のまんなかで止まる
-    if (v.kind === 'train' && here.building === 'station' && !v.stopped && before < 0.5 && v.t >= 0.5) {
+    // 電車は駅、バスはバス停のまんなかで止まって、お客さんを乗せたりおろしたりする
+    const stopAt = STOP_FOR[v.kind];
+    if (stopAt && here.building === stopAt && !v.stopped && before < 0.5 && v.t >= 0.5) {
       v.t = 0.5;
       v.stopped = true;
-      v.wait = 1.6;
+      v.wait = Math.max(1.6, this.serveStop(v, idx(v.x, v.y)));
       sfx.chime();
     }
 
@@ -887,11 +911,17 @@ export class GameScene extends Phaser.Scene {
           ? isStraight(t.rail) && t.rail & bit(0)
             ? 'station-h'
             : 'station-v'
-          : t.building;
-      const s = this.add.image(c.x, c.y, key).setDepth(t.building === 'station' ? 5 : 10 + c.y + 30);
+          : t.building === 'busstop'
+            ? t.road & bit(0)
+              ? 'busstop-h'
+              : 'busstop-v'
+            : t.building;
+      const flat = t.building === 'station' || t.building === 'busstop';
+      const s = this.add.image(c.x, c.y, key).setDepth(flat ? 5 : 10 + c.y + 30);
       this.buildingSprites.set(i, s);
     });
     this.rebuildGates();
+    this.placeWaiting();
     for (const s of this.parkedSprites.values()) s.destroy();
     this.parkedSprites.clear();
     for (const d of this.garageDoors) d.destroy();
@@ -1076,6 +1106,150 @@ export class GameScene extends Phaser.Scene {
     });
     this.drawGlow();
     this.updateMissionButton();
+  }
+
+  // ───────────────────────── お客さん（駅・バス停）
+
+  /** 駅・バス停のマスで、お客さんが立つ場所（3人ぶん） */
+  private waitSpots(i: number): Array<{ x: number; y: number }> {
+    const t = this.tiles[i];
+    const c = center(i % COLS, Math.floor(i / COLS));
+    if (t.building === 'busstop') {
+      return t.road & bit(0)
+        ? [-14, 12, 38].map((dx) => ({ x: c.x + dx, y: c.y - 30 }))
+        : [12, 32, 52].map((dy) => ({ x: c.x + 40, y: c.y + dy }));
+    }
+    return isStraight(t.rail) && t.rail & bit(0)
+      ? [-26, 0, 26].map((dx) => ({ x: c.x + dx, y: c.y + 46 }))
+      : [-26, 0, 26].map((dy) => ({ x: c.x + 36, y: c.y + dy + 10 }));
+  }
+
+  private isStop(i: number): boolean {
+    const b = this.tiles[i].building;
+    return b === 'station' || b === 'busstop';
+  }
+
+  /** 駅・バス停がなくなったら待っている人も帰る。あれば立つ場所に並べ直す */
+  private placeWaiting(): void {
+    for (const [i, list] of this.waiting) {
+      if (!this.isStop(i)) {
+        list.forEach((r) => r.img.destroy());
+        this.waiting.delete(i);
+        continue;
+      }
+      const spots = this.waitSpots(i);
+      list.forEach((r, k) => r.img.setPosition(spots[k].x, spots[k].y).setDepth(10 + spots[k].y));
+    }
+  }
+
+  /** ときどき、どこかの駅・バス停にお客さんが来る（1か所3人まで） */
+  private tickRiders(dt: number): void {
+    this.riderTimer -= dt;
+    if (this.riderTimer > 0) return;
+    this.riderTimer = 3 + Math.random() * 3;
+    const stops = this.tiles.map((_, i) => i).filter((i) => this.isStop(i) && (this.waiting.get(i)?.length ?? 0) < 3);
+    if (!stops.length) return;
+    const i = Phaser.Utils.Array.GetRandom(stops);
+    const list = this.waiting.get(i) ?? [];
+    const color = Phaser.Utils.Array.GetRandom(RIDER_COLORS);
+    const spot = this.waitSpots(i)[list.length];
+    const img = this.add.image(spot.x, spot.y, `rider-${color.toString(16)}`).setOrigin(0.5, 1).setScale(0).setDepth(10 + spot.y);
+    this.tweens.add({ targets: img, scale: 0.5, duration: 300, ease: 'Back.easeOut' });
+    list.push({ color, img });
+    this.waiting.set(i, list);
+  }
+
+  /**
+   * バス・電車が駅・バス停 i に止まったとき。降りる人をおろしてから、待っている人を乗せる。
+   * 止まっている秒数（乗り降りが見えるだけの長さ）を返す。
+   */
+  private serveStop(v: Vehicle, i: number): number {
+    const seats = SEATS[v.kind]?.length ?? 0;
+    const riders = (v.riders ??= []);
+    for (const r of riders) r.stops += 1;
+    // 行き先に着いた人が降りる。乗った駅にもどってきたときも降りる
+    const off = riders.filter((r) => r.dest === i && r.stops >= 1);
+    v.riders = riders.filter((r) => !off.includes(r));
+    const spots = this.waitSpots(i);
+    off.forEach((r, k) => {
+      const p = this.add.image(v.sprite.x, v.sprite.y - 30, `rider-${r.color.toString(16)}`).setOrigin(0.5, 1).setScale(0.2).setDepth(1990);
+      const to = spots[k % spots.length];
+      this.tweens.add({ targets: p, x: to.x, y: to.y, scale: 0.5, duration: 450, delay: k * 250, ease: 'Back.easeOut' });
+      // ぴょんとはねて、にこにこで帰っていく
+      this.tweens.add({ targets: p, y: to.y - 14, duration: 150, yoyo: true, repeat: 1, delay: k * 250 + 500 });
+      this.tweens.add({ targets: p, alpha: 0, y: to.y - 30, duration: 500, delay: k * 250 + 1300, onComplete: () => p.destroy() });
+      this.time.delayedCall(k * 250 + 500, () => this.sparkle(i % COLS, Math.floor(i / COLS)));
+    });
+    if (off.length) {
+      sfx.correct();
+      // 「ついたよ」は言いすぎないように、ときどき
+      const now = this.time.now;
+      if (now - this.arrivedSaidAt > 8000) {
+        this.arrivedSaidAt = now;
+        this.time.delayedCall(400, () => say(`${this.tiles[i].building === 'station' ? 'えき' : 'バスてい'}に ついたよ。ありがとう`));
+      }
+    }
+
+    // 待っている人が乗る。行き先は、同じ種類のほかの駅・バス停（なければ、ぐるっと回ってこの駅）
+    const list = this.waiting.get(i) ?? [];
+    const room = Math.max(0, seats - (v.riders?.length ?? 0));
+    const on = list.splice(0, room);
+    const others = this.tiles.map((_, k) => k).filter((k) => k !== i && this.tiles[k].building === this.tiles[i].building);
+    on.forEach((w, k) => {
+      const delay = off.length * 250 + 300 + k * 250;
+      const sx = w.img.x;
+      const sy = w.img.y;
+      const p = { t: 0 };
+      this.tweens.add({
+        targets: p,
+        t: 1,
+        duration: 450,
+        delay,
+        onUpdate: () => {
+          w.img.x = sx + (v.sprite.x - sx) * p.t;
+          w.img.y = sy + (v.sprite.y - 20 - sy) * p.t - Math.sin(p.t * Math.PI) * 40;
+          w.img.setScale(0.5 - 0.3 * p.t).setDepth(1990);
+        },
+        onComplete: () => {
+          w.img.destroy();
+          (v.riders ??= []).push({ color: w.color, dest: others.length ? Phaser.Utils.Array.GetRandom(others) : i, stops: 0 });
+          sfx.pop();
+        },
+      });
+    });
+    this.placeWaiting();
+    return off.length || on.length ? 1 + (off.length + on.length) * 0.3 + 0.6 : 0;
+  }
+
+  /** 乗っている人の顔を、乗り物の窓に合わせて動かす */
+  private syncHeads(): void {
+    for (const [v, c] of this.heads) {
+      if (!this.vehicles.includes(v)) {
+        c.destroy();
+        this.heads.delete(v);
+      }
+    }
+    for (const v of this.vehicles) {
+      const seats = SEATS[v.kind];
+      if (!seats) continue;
+      const riders = v.riders ?? [];
+      let c = this.heads.get(v);
+      if (!riders.length) {
+        c?.destroy();
+        this.heads.delete(v);
+        continue;
+      }
+      if (!c || c.getData('sig') !== riders.map((r) => r.color).join(',')) {
+        c?.destroy();
+        c = this.add.container(0, 0);
+        c.setData('sig', riders.map((r) => r.color).join(','));
+        riders.forEach((r, k) => c!.add(this.add.image(seats[k][0], seats[k][1], `head-${r.color.toString(16)}`)));
+        this.heads.set(v, c);
+      }
+      const flip = v.sprite.flipX;
+      c.list.forEach((h, k) => (h as Phaser.GameObjects.Image).setX(flip ? -seats[k][0] : seats[k][0]));
+      c.setPosition(v.sprite.x, v.sprite.y).setDepth(v.sprite.depth + 0.1).setVisible(v.sprite.visible).setScale(v.sprite.scaleX, v.sprite.scaleY);
+    }
   }
 
   // ───────────────────────── 踏切
@@ -1534,10 +1708,14 @@ export class GameScene extends Phaser.Scene {
     const startI = idx(sx, sy);
     const s0 = this.tiles[startI];
     const starts =
-      s0.road && !s0.building
+      s0.road && (!s0.building || s0.building === 'busstop')
         ? [startI]
         : DIRS.map(([dx, dy]) => ({ x: sx + dx, y: sy + dy }))
-            .filter((p) => inBounds(p.x, p.y) && this.tiles[idx(p.x, p.y)].road !== 0 && !this.tiles[idx(p.x, p.y)].building)
+            .filter((p) => {
+              if (!inBounds(p.x, p.y)) return false;
+              const t = this.tiles[idx(p.x, p.y)];
+              return t.road !== 0 && (!t.building || t.building === 'busstop');
+            })
             .map((p) => idx(p.x, p.y));
     const isGoal = (i: number) => Math.abs((i % COLS) - tx) + Math.abs(Math.floor(i / COLS) - ty) === 1;
     const prev = new Map<number, number>();

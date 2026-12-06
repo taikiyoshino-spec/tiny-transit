@@ -7,7 +7,7 @@ export const RIVER_COL = 5;
 export const MAX_VEHICLES = 14;
 
 export type Ground = 'grass' | 'water';
-export type Building = 'house' | 'tree' | 'station' | 'firestation' | 'policestation' | 'hospital' | null;
+export type Building = 'house' | 'tree' | 'station' | 'busstop' | 'firestation' | 'policestation' | 'hospital' | null;
 export type Layer = 'road' | 'rail';
 export type Shape = 'straight' | 'curve';
 
@@ -48,6 +48,7 @@ export type TrackKind = 'road' | 'roadCurve' | 'rail' | 'railCurve' | 'roadBridg
 export type CardKind =
   | TrackKind
   | 'station'
+  | 'busstop'
   | 'house'
   | 'tree'
   | 'firestation'
@@ -86,6 +87,7 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   roadBridge: { name: 'どうろの はし', uses: 2, category: 'track' },
   railBridge: { name: 'せんろの はし', uses: 2, category: 'track' },
   station: { name: 'えき', uses: 1, category: 'building' },
+  busstop: { name: 'バスてい', uses: 1, category: 'building' },
   house: { name: 'おうち', uses: 1, category: 'building' },
   tree: { name: 'き', uses: 1, category: 'building' },
   firestation: { name: 'しょうぼうしょ', uses: 1, category: 'building' },
@@ -179,6 +181,9 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
   switch (kind) {
     case 'station':
       return isStraight(tile.rail) && !tile.road && tile.ground === 'grass' && tile.building === null;
+    case 'busstop':
+      // まっすぐの道の上（ふちに看板が立つ）
+      return isStraight(tile.road) && !tile.rail && tile.ground === 'grass' && tile.building === null;
     case 'crossing':
       // 道と線路が十字に交わっているところだけ
       return tile.road !== 0 && tile.rail !== 0 && !tile.gate;
@@ -256,6 +261,7 @@ export function hintFor(kind: CardKind, tiles: Tile[], vehicleCount: number): st
     if (!tiles.some((t) => t.rail)) return 'さきに せんろを おいてね';
   }
   if (kind === 'station') return 'まっすぐの せんろに おいてね';
+  if (kind === 'busstop') return tiles.some((t) => t.road) ? 'まっすぐの どうろに おいてね' : 'さきに どうろを おいてね';
   if (trackOf(kind)?.bridge) return 'かわの うえに おいてね';
   if (isVehicle(kind) && kind !== 'train' && !tiles.some((t) => t.road)) return 'さきに どうろを おいてね';
   return null;
@@ -266,7 +272,7 @@ const FIRST_HAND: CardKind[] = ['road', 'roadCurve', 'house', 'car'];
 const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 const OTHER_WEIGHTS: Array<[CardKind, number]> = [
   ['station', 2], ['house', 2], ['tree', 2], ['car', 2], ['bus', 2], ['train', 2], ['fire', 1], ['ambulance', 1], ['firestation', 1],
-  ['police', 1], ['policestation', 1], ['crossing', 2], ['hospital', 1],
+  ['police', 1], ['policestation', 1], ['crossing', 2], ['hospital', 1], ['busstop', 2],
 ];
 
 export function makeCard(kind: CardKind): HandCard {
@@ -310,6 +316,7 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
   if (hasHospital(tiles)) skip.add('hospital');
   // 踏切は、道と線路がどちらもできてから
   if (!tiles.some((t) => t.rail) || !tiles.some((t) => t.road)) skip.add('crossing');
+  if (!tiles.some((t) => t.road)) skip.add('busstop');
   for (const r of RESPONDERS) {
     if (hasStation(tiles, r)) skip.add(STATION_OF[r]);
     else {

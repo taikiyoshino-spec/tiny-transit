@@ -241,6 +241,53 @@ export function makeTextures(scene: Phaser.Scene): void {
     g.fillStyle(0xfde047).fillCircle(30, 52, 12).fillTriangle(20, 50, 30, 24, 40, 50);
   });
 
+  // バス停（オリジナルの絵）。道の向きに合わせて2種類。道のふちに看板とベンチ
+  const busSign = (g: G, x: number, y: number) => {
+    g.fillStyle(0x6b7280).fillRect(x - 2, y, 5, 30);
+    g.fillStyle(0xffffff).fillCircle(x, y, 14);
+    g.fillStyle(0x16a34a).fillCircle(x, y, 11);
+    // 白いバスの形
+    g.fillStyle(0xffffff).fillRoundedRect(x - 7, y - 5, 14, 9, 2);
+    g.fillStyle(0x16a34a).fillRect(x - 5, y - 3, 4, 3).fillRect(x + 1, y - 3, 4, 3);
+    g.fillStyle(0xffffff).fillCircle(x - 4, y + 5, 2).fillCircle(x + 4, y + 5, 2);
+  };
+  bake(scene, 'busstop-h', TILE, TILE, (g) => {
+    g.fillStyle(0x92400e).fillRoundedRect(34, 16, 56, 7, 3);
+    busSign(g, 16, 15);
+  });
+  bake(scene, 'busstop-v', TILE, TILE, (g) => {
+    g.fillStyle(0x92400e).fillRoundedRect(84, 34, 7, 56, 3);
+    busSign(g, 90, 15);
+  });
+  // カード用の絵（看板とベンチと道）
+  bake(scene, 'busstop', 100, 100, (g) => {
+    g.fillStyle(COLOR.road).fillRect(0, 60, 100, 34);
+    g.fillStyle(0x92400e).fillRoundedRect(36, 44, 52, 8, 3);
+    g.fillStyle(0x6b7280).fillRect(16, 30, 6, 32);
+    g.fillStyle(0xffffff).fillCircle(19, 24, 16);
+    g.fillStyle(0x16a34a).fillCircle(19, 24, 12);
+    g.fillStyle(0xffffff).fillRect(13, 20, 12, 8);
+  });
+
+  // お客さん（服の色ちがい）と、乗り物の窓から見える顔
+  for (const color of RIDER_COLORS) {
+    bake(scene, `rider-${color.toString(16)}`, 64, 80, (g) => {
+      g.fillStyle(color).fillRoundedRect(16, 42, 32, 30, 8);
+      g.fillStyle(0x374151).fillRect(20, 70, 9, 8).fillRect(35, 70, 9, 8);
+      g.fillStyle(0xfcd9b6).fillCircle(32, 26, 16);
+      g.fillStyle(0x7c2d12).fillRoundedRect(16, 8, 32, 12, { tl: 10, tr: 10, bl: 2, br: 2 });
+      g.fillStyle(0x111827).fillCircle(26, 27, 2.5).fillCircle(38, 27, 2.5);
+      g.lineStyle(2, 0x111827);
+      g.beginPath();
+      g.arc(32, 31, 5, 0.3, Math.PI - 0.3);
+      g.strokePath();
+    });
+    bake(scene, `head-${color.toString(16)}`, 16, 16, (g) => {
+      g.fillStyle(0xfcd9b6).fillCircle(8, 9, 6);
+      g.fillStyle(color).fillRoundedRect(2, 1, 12, 5, { tl: 4, tr: 4, bl: 0, br: 0 });
+    });
+  }
+
   // 駅は線路の向きに合わせて2種類
   bake(scene, 'station-h', TILE, TILE, (g) => {
     g.fillStyle(0xd1d5db).fillRect(2, 72, TILE - 4, 22);
@@ -403,6 +450,9 @@ export function drawBridgePiece(g: G, cx: number, cy: number, s: number, mask: n
   if (horiz) g.fillRect(cx - half, cy - w / 2, s, w);
   else g.fillRect(cx - w / 2, cy - half, w, s);
 }
+
+/** お客さんの服の色 */
+export const RIDER_COLORS = [0xef4444, 0x3b82f6, 0x22c55e, 0xf59e0b, 0xa855f7];
 
 export function iconKey(kind: string): string {
   if (kind === 'station') return 'station-h'; // 駅のカードは横向きの絵
