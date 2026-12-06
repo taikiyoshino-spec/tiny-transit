@@ -22,6 +22,8 @@ import {
   opp,
   rotateCard,
   rotateTile,
+  SHAPES,
+  trackKindOf,
   trackOf,
   writeSave,
   type CardKind,
@@ -70,6 +72,16 @@ interface Press {
   y: number;
 }
 
+/** 地図から持ち上げて動かしている物 */
+interface Moving {
+  from: { x: number; y: number };
+  before: string; // 持ち上げる前の状態（もどす用）
+  vehicle?: Vehicle;
+  building?: Exclude<Tile['building'], null>;
+  track?: { layer: Layer; mask: number; carried: Vehicle[] };
+  ghost?: Phaser.GameObjects.Image;
+}
+
 const center = (x: number, y: number) => ({ x: MAP_X + x * TILE + TILE / 2, y: MAP_Y + y * TILE + TILE / 2 });
 
 export class GameScene extends Phaser.Scene {
@@ -95,6 +107,8 @@ export class GameScene extends Phaser.Scene {
   private lastPainted: { x: number; y: number } | null = null;
   private lastMove: { x: number; y: number } | null = null;
   private rotateHintSaid = false;
+  private moveCandidate = false;
+  private moving: Moving | null = null;
 
   constructor() {
     super('game');
@@ -147,9 +161,17 @@ export class GameScene extends Phaser.Scene {
       this.press = { kind: 'undo', slot: -1, x: p.x, y: p.y };
     } else {
       this.press = { kind: 'map', slot: -1, x: p.x, y: p.y };
-      // 道・線路のカードを選んでいるときは、地図をなぞると続けて置ける
       const tile = this.tileAt(p.x, p.y);
-      if (this.selected !== null && tile && trackOf(this.hand[this.selected].kind)) {
+      const card = this.selected !== null ? this.hand[this.selected] : null;
+      const canPaintHere =
+        !!card && !!tile && !!trackOf(card.kind) && canPlace(card.kind, this.tiles[tile.i], this.vehicles.length, cardMask(card));
+      // 置いてある物の上を押したときは、引っぱると動かせる（タップなら今までどおり回す・鳴らす）
+      if (tile && !canPaintHere && this.movableAt(p.x, p.y)) {
+        this.moveCandidate = true;
+        return;
+      }
+      // 道・線路のカードを選んでいるときは、地図をなぞると続けて置ける
+      if (card && tile && trackOf(card.kind)) {
         this.painting = true;
         this.strokeSaved = false;
         this.lastPainted = null;
@@ -173,6 +195,20 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
+    // 置いてある物を持ち上げて動かす
+    if (this.moving) {
+      this.dragMoving(p.x, p.y);
+      return;
+    }
+    if (this.moveCandidate) {
+      if (Phaser.Math.Distance.Between(p.x, p.y, this.press.x, this.press.y) >= DRAG_START) {
+        this.moveCandidate = false;
+        this.startMove(this.press.x, this.press.y);
+        this.dragMoving(p.x, p.y);
+      }
+      return;
+    }
+
     // カードを地図へ引っぱって置く
     if (this.press.kind !== 'card') return;
     const slot = this.press.slot;
@@ -186,6 +222,7 @@ export class GameScene extends Phaser.Scene {
         .setDepth(2000)
         .setAlpha(0.85)
         .setScale(0.9);
+      if (trackOf(this.hand[slot].kind)) this.ghost.angle = this.hand[slot].rot * 90;
     }
     this.ghost?.setPosition(p.x, p.y - 30);
   }
@@ -206,7 +243,13 @@ export class GameScene extends Phaser.Scene {
   private onUp(p: Phaser.Input.Pointer): void {
     const press = this.press;
     this.press = null;
+    this.moveCandidate = false;
     if (!press) return;
+
+    if (this.moving) {
+      this.finishMove(p.x, p.y);
+      return;
+    }
 
     if (this.painting || this.paintedCount > 0) {
       const placedNothing = this.paintedCount === 0;
@@ -348,6 +391,113 @@ export class GameScene extends Phaser.Scene {
     this.refreshCards();
     this.save();
     return true;
+  }
+
+  // ───────────────────────── 置いた物を動かす
+
+  private movableAt(px: number, py: number): boolean {
+    if (this.vehicleAt(px, py)) return true;
+    const tile = this.tileAt(px, py);
+    if (!tile) return false;
+    const t = this.tiles[tile.i];
+    return !!(t.building || t.road || t.rail);
+  }
+
+  private startMove(px: number, py: number): void {
+    const before = JSON.stringify(this.snapshot());
+    const v = this.vehicleAt(px, py);
+    const tile = this.tileAt(px, py);
+    if (v) {
+      v.wait = Infinity;
+      this.moving = { from: { x: v.x, y: v.y }, before, vehicle: v };
+    } else if (tile) {
+      const t = this.tiles[tile.i];
+      const from = { x: tile.x, y: tile.y };
+      const c = center(tile.x, tile.y);
+      if (t.building) {
+        const key = this.buildingSprites.get(tile.i)?.texture.key ?? t.building;
+        this.moving = { from, before, building: t.building, ghost: this.add.image(c.x, c.y, key) };
+        t.building = null;
+      } else {
+        // 踏切のときは線路のほうを持ち上げる
+        const layer: Layer = t.rail ? 'rail' : 'road';
+        const mask = t[layer];
+        t[layer] = 0;
+        // そのピースの上を走っていた乗り物も一緒に運ぶ
+        const carried = this.vehicles.filter((w) => w.x === tile.x && w.y === tile.y && layerOf(w.kind) === layer);
+        for (const w of carried) {
+          w.wait = Infinity;
+          w.sprite.setVisible(false);
+        }
+        const ghost = this.add.image(c.x, c.y, iconKey(trackKindOf(layer, mask)));
+        ghost.angle = (isStraight(mask) ? SHAPES.straight : SHAPES.curve).indexOf(mask) * 90;
+        this.moving = { from, before, track: { layer, mask, carried }, ghost };
+      }
+      this.redrawMap();
+    } else {
+      return;
+    }
+    this.moving.ghost?.setDepth(2000).setAlpha(0.9).setScale(1.1);
+    sfx.select();
+    this.drawGlow();
+  }
+
+  private dragMoving(px: number, py: number): void {
+    const m = this.moving;
+    if (!m) return;
+    if (m.vehicle) m.vehicle.sprite.setPosition(px, py + 20).setDepth(2000);
+    m.ghost?.setPosition(px, py - 20);
+  }
+
+  private canDrop(m: Moving, x: number, y: number): boolean {
+    const tile = this.tiles[idx(x, y)];
+    if (m.vehicle) return canPlace(m.vehicle.kind, tile, 0);
+    if (m.building) return canPlace(m.building, tile, 0);
+    if (m.track) return canPlace(trackKindOf(m.track.layer, m.track.mask), tile, 0, m.track.mask);
+    return false;
+  }
+
+  private finishMove(px: number, py: number): void {
+    const m = this.moving;
+    if (!m) return;
+    this.moving = null;
+    const tile = this.tileAt(px, py);
+    const ok = !!tile && this.canDrop(m, tile.x, tile.y);
+    // 置けないところで離したら、元の場所に戻す
+    const dest = ok && tile ? { x: tile.x, y: tile.y } : m.from;
+    const settle = (w: Vehicle) => {
+      w.x = dest.x;
+      w.y = dest.y;
+      this.pickPath(w, Math.random() < 0.5);
+      w.t = 0.5;
+      w.wait = 0.3;
+      w.stopped = false;
+      w.sprite.setVisible(true);
+      this.positionVehicle(w);
+    };
+    if (m.vehicle) settle(m.vehicle);
+    if (m.building) this.tiles[idx(dest.x, dest.y)].building = m.building;
+    if (m.track) {
+      this.tiles[idx(dest.x, dest.y)][m.track.layer] = m.track.mask;
+      m.track.carried.forEach(settle);
+    }
+    m.ghost?.destroy();
+    this.redrawMap();
+
+    const moved = dest.x !== m.from.x || dest.y !== m.from.y;
+    if (moved) {
+      this.history.push(m.before);
+      if (this.history.length > 30) this.history.shift();
+      this.undoBtn.setAlpha(1);
+      const sprite = this.buildingSprites.get(idx(dest.x, dest.y));
+      if (sprite) this.popIn(sprite);
+      this.sparkle(dest.x, dest.y);
+      sfx.pop();
+    } else {
+      sfx.soft();
+    }
+    this.refreshCards();
+    this.save();
   }
 
   private snapshot(): SaveData {
@@ -631,11 +781,20 @@ export class GameScene extends Phaser.Scene {
   private drawGlow(): void {
     const g = this.glowGfx;
     g.clear();
-    if (this.selected === null) return;
-    const card = this.hand[this.selected];
-    const mask = cardMask(card);
+    const moving = this.moving;
+    let ok: (t: Tile, i: number) => boolean;
+    if (moving) {
+      // 動かしている物を置けるマス
+      ok = (_t, i) => this.canDrop(moving, i % COLS, Math.floor(i / COLS));
+    } else if (this.selected !== null) {
+      const card = this.hand[this.selected];
+      const mask = cardMask(card);
+      ok = (t) => canPlace(card.kind, t, this.vehicles.length, mask);
+    } else {
+      return;
+    }
     this.tiles.forEach((t, i) => {
-      if (!canPlace(card.kind, t, this.vehicles.length, mask)) return;
+      if (!ok(t, i)) return;
       const px = MAP_X + (i % COLS) * TILE;
       const py = MAP_Y + Math.floor(i / COLS) * TILE;
       g.fillStyle(0xfff59d, 0.45).fillRoundedRect(px + 6, py + 6, TILE - 12, TILE - 12, 14);

@@ -90,6 +90,13 @@ export const idx = (x: number, y: number) => y * COLS + x;
 export const inBounds = (x: number, y: number) => x >= 0 && y >= 0 && x < COLS && y < ROWS;
 export const otherLayer = (l: Layer): Layer => (l === 'road' ? 'rail' : 'road');
 
+/** 地図のピース（層と形）から、それにあたるカードの種類を返す */
+export function trackKindOf(layer: Layer, mask: number): TrackKind {
+  const straight = isStraight(mask);
+  if (layer === 'road') return straight ? 'road' : 'roadCurve';
+  return straight ? 'rail' : 'railCurve';
+}
+
 export function trackOf(kind: CardKind): { layer: Layer; shape: Shape } | null {
   return kind in TRACK ? TRACK[kind as TrackKind] : null;
 }
