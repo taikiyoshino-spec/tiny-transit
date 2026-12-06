@@ -418,7 +418,7 @@ export function respondersOf(building: Building): Responder[] {
 }
 /** なかまの車（絵のキー）が、どの はたらく車として走るか */
 export function kindOfSkin(skin: string): VehicleKind {
-  if (skin === 'v-fireboat') return 'boat';
+  if (skin === 'v-fireboat' || skin === 'v-keibitei') return 'boat';
   const v = VARIANTS.find((x) => x.key === skin);
   if (v?.family === 'fire' || v?.family === 'ambulance' || v?.family === 'police' || v?.family === 'bus') return v.family;
   return (CARD_INFO as Record<string, unknown>)[skin] ? (skin as VehicleKind) : 'car';

@@ -83,13 +83,13 @@ export const VARIANTS: Variant[] = [
   // ── パトカーのなかま
   { key: 'police', name: 'パトカー', label: 'パトカー', family: 'police', look: 'いまのパトカー。上が白、下が黒、屋根に赤いランプ', checked: true },
   { key: 'v-unmarked', name: 'ふくめんパトカー', label: '覆面パトカー', family: 'police', look: 'ふつうの色の車。屋根から赤いランプが飛び出す', checked: true },
-  { key: 'v-shirobai', name: 'しろバイ', label: '白バイ', family: 'police', look: '白い大きなバイク。前に風よけと赤いランプ、横に白い箱', checked: false },
-  { key: 'v-minipato', name: 'ミニパトカー', label: 'ミニパトカー', family: 'police', look: '小さくて背の高い白黒の車、屋根に赤いランプ', checked: false },
-  { key: 'v-accident', name: 'じこしょりしゃ', label: '事故処理車', family: 'police', look: '白黒のトラック。屋根の上に大きな表示板（黄色い矢印）', checked: false },
-  { key: 'v-forensic', name: 'かんしきしゃ', label: '鑑識車', family: 'police', look: '白いワンボックスに青い帯、横に虫めがねのしるし', checked: false },
-  { key: 'v-koban', name: 'いどうこうばんしゃ', label: '移動交番車', family: 'police', look: '白黒のマイクロバス。横にひさし（青と白のしま）と交番の赤い丸ランプ', checked: false },
-  { key: 'v-riotbus', name: 'きどうたいバス', label: '機動隊バス', family: 'police', look: '紺色の大きなバス、白い帯、窓に金あみ', checked: false },
-  { key: 'v-watercannon', name: 'ほうすいしゃ', label: '放水車', family: 'police', look: '紺色のトラック。屋根の放水銃から水、窓に金あみ', checked: false },
+  { key: 'v-shirobai', name: 'しろバイ', label: '白バイ', family: 'police', look: '白い大きなバイク。前に風よけと赤いランプ、横に白い箱', checked: true },
+  { key: 'v-minipato', name: 'ミニパトカー', label: 'ミニパトカー', family: 'police', look: '小さくて背の高い白黒の車、屋根に赤いランプ', checked: true },
+  { key: 'v-keirabike', name: 'けいらよう じてんしゃ', label: '警ら用自転車', family: 'police', look: '白い自転車に、おまわりさん（紺の制服と帽子）。前にかご、後ろに白い箱', checked: false },
+  { key: 'v-k9', name: 'けいさつけん ゆそうしゃ', label: '警察犬輸送車', family: 'police', look: '白黒のワゴン。後ろの窓から警察犬の顔、横に足あとのしるし、屋根に赤いランプ', checked: false },
+  { key: 'v-riotbus', name: 'おおがた ゆそうしゃ', label: '大型輸送車', family: 'police', look: '警察官をたくさん運ぶ紺色の大きなバス、白い帯、窓に金あみ', checked: true },
+  { key: 'v-policetow', name: 'けいさつの レッカーしゃ', label: '警察のレッカー車', family: 'police', look: '白黒のトラック。後ろのクレーンのフックで車をつって運ぶ。屋根に赤いランプ', checked: false },
+  { key: 'v-keibitei', name: 'けいびてい', label: '警備艇', family: 'police', look: '白い船に紺の帯。操舵室の上に赤いランプ。川を走る警察の船', checked: false },
   { key: 'v-policeheli', name: 'けいさつヘリコプター', label: '警察ヘリコプター', family: 'police', look: '白いヘリコプターに青い帯、おなかにサーチライト', checked: false },
 
   // ── バスのなかま（会社の色やマークはまねず、オリジナルの色にする）
@@ -657,66 +657,7 @@ export function makeVariantTextures(scene: Phaser.Scene): void {
     wheels(g, [34, 68], 51, 8);
   });
 
-  // 事故処理車：白黒のトラック。屋根の上に大きな表示板（黄色い矢印）
-  bake(scene, 'v-accident', 112, 80, (g) => {
-    // 表示板と支え
-    g.fillStyle(0x6b7280).fillRect(26, 22, 4, 8).fillRect(54, 22, 4, 8);
-    g.fillStyle(0x111827).fillRoundedRect(10, 2, 64, 22, 3);
-    g.fillStyle(0xfacc15);
-    for (let x = 20; x <= 52; x += 6) g.fillCircle(x, 13, 2);
-    g.fillTriangle(54, 5, 54, 21, 66, 13);
-    // 荷台の箱と運転席
-    g.fillStyle(0xffffff).fillRoundedRect(4, 30, 74, 22, 4);
-    g.fillStyle(0xffffff).fillRoundedRect(80, 32, 28, 20, { tl: 4, tr: 10, bl: 0, br: 0 });
-    outline(g);
-    g.strokeRoundedRect(4, 30, 74, 22, 4);
-    g.strokeRoundedRect(80, 32, 28, 20, { tl: 4, tr: 10, bl: 0, br: 0 });
-    g.fillStyle(0x1f2937).fillRoundedRect(4, 50, 104, 12, 4);
-    g.fillStyle(0xbfe9ff).fillRoundedRect(88, 35, 16, 11, { tl: 3, tr: 7, bl: 3, br: 3 });
-    g.fillStyle(0xef4444).fillRoundedRect(84, 26, 16, 7, 3);
-    g.fillStyle(0xfde047).fillCircle(106, 55, 3);
-    wheels(g, [24, 90], 64, 10);
-  });
-
-  // 鑑識車：白いワンボックスに青い帯、横に虫めがねのしるし
-  bake(scene, 'v-forensic', 100, 64, (g) => {
-    g.fillStyle(0xffffff).fillRoundedRect(6, 14, 88, 36, { tl: 6, tr: 20, bl: 6, br: 6 });
-    outline(g);
-    g.strokeRoundedRect(6, 14, 88, 36, { tl: 6, tr: 20, bl: 6, br: 6 });
-    g.fillStyle(0xbfe9ff).fillRoundedRect(70, 19, 18, 12, { tl: 3, tr: 10, bl: 3, br: 3 });
-    g.fillRoundedRect(52, 19, 14, 12, 3);
-    g.fillStyle(0x1d4ed8).fillRect(7, 38, 86, 5);
-    // 虫めがね
-    g.fillStyle(0xe0f2fe).fillCircle(26, 25, 7);
-    g.lineStyle(3, 0x1d4ed8).strokeCircle(26, 25, 7);
-    g.lineStyle(4, 0x1d4ed8).lineBetween(31, 30, 38, 36);
-    siren(g, 56, 8, 18);
-    g.fillStyle(0xfde047).fillCircle(91, 44, 3);
-    wheels(g, [26, 74], 51);
-  });
-
-  // 移動交番車：白黒のマイクロバス。横にひさしと、交番の赤い丸ランプ
-  bake(scene, 'v-koban', 112, 70, (g) => {
-    g.fillStyle(0xffffff).fillRoundedRect(6, 14, 100, 26, { tl: 8, tr: 18, bl: 0, br: 0 });
-    g.fillStyle(0x1f2937).fillRoundedRect(6, 38, 100, 16, { tl: 0, tr: 0, bl: 6, br: 6 });
-    outline(g);
-    g.strokeRoundedRect(6, 14, 100, 26, { tl: 8, tr: 18, bl: 0, br: 0 });
-    g.fillStyle(0xbfe9ff).fillRoundedRect(84, 18, 18, 14, { tl: 3, tr: 10, bl: 3, br: 3 });
-    g.fillRoundedRect(46, 20, 26, 12, 3);
-    // ひさし（青と白のしま）
-    for (let k = 0; k < 6; k++) {
-      g.fillStyle(k % 2 ? 0xffffff : 0x2563eb).fillRect(10 + k * 6, 16, 6, 7);
-    }
-    g.lineStyle(1, 0x1e3a8a).strokeRect(10, 16, 36, 7);
-    // 交番の赤い丸ランプ
-    g.fillStyle(0xef4444).fillCircle(28, 31, 5);
-    g.fillStyle(0xfecaca).fillCircle(26.5, 29.5, 1.6);
-    siren(g, 80, 8, 18);
-    g.fillStyle(0xfde047).fillCircle(104, 44, 3);
-    wheels(g, [28, 86], 55);
-  });
-
-  // 機動隊バス：紺色の大きなバス、白い帯、窓に金あみ
+  // 大型輸送車：警察官をたくさん運ぶ紺色の大きなバス、白い帯、窓に金あみ
   bake(scene, 'v-riotbus', 150, 76, (g) => {
     g.fillStyle(navy).fillRoundedRect(4, 12, 142, 46, { tl: 8, tr: 14, bl: 6, br: 6 });
     g.fillStyle(0xffffff).fillRect(4, 44, 142, 4);
@@ -734,22 +675,120 @@ export function makeVariantTextures(scene: Phaser.Scene): void {
     wheels(g, [30, 120], 60, 11);
   });
 
-  // 放水車：紺色のトラック。屋根の放水銃から水、窓に金あみ
-  bake(scene, 'v-watercannon', 140, 80, (g) => {
-    g.fillStyle(navy).fillRoundedRect(4, 26, 92, 34, 5);
-    g.fillStyle(navy).fillRoundedRect(98, 28, 30, 32, { tl: 4, tr: 12, bl: 0, br: 0 });
-    g.fillStyle(0xffffff).fillRect(4, 48, 124, 3);
-    g.fillStyle(0xbfe9ff).fillRoundedRect(106, 32, 18, 12, { tl: 3, tr: 8, bl: 3, br: 3 });
-    g.lineStyle(1, 0x475569);
-    for (let k = 3; k < 18; k += 4) g.lineBetween(106 + k, 32, 106 + k, 44);
-    g.lineBetween(106, 38, 124, 38);
-    // 放水銃と水
-    g.fillStyle(0x6b7280).fillRoundedRect(62, 16, 16, 10, 3);
-    g.lineStyle(5, 0x9ca3af).lineBetween(72, 18, 100, 8);
-    g.fillStyle(0x7dd3fc).fillCircle(108, 6, 4).fillCircle(117, 9, 3.5).fillCircle(125, 6, 3).fillCircle(132, 10, 2.5);
-    g.fillStyle(0xef4444).fillRoundedRect(104, 22, 18, 7, 3);
-    g.fillStyle(0xfde047).fillCircle(126, 54, 3);
-    wheels(g, [24, 60, 112], 64, 10);
+  // 警ら用自転車：白い自転車に乗った、おまわりさん。前にかご、後ろに白い箱
+  bake(scene, 'v-keirabike', 84, 72, (g) => {
+    // 車輪（細いタイヤとスポーク）
+    for (const x of [18, 64]) {
+      g.lineStyle(4, 0x1f2937).strokeCircle(x, 58, 11);
+      g.lineStyle(1, 0x9ca3af);
+      for (let k = 0; k < 4; k++) {
+        const t = (k / 4) * Math.PI;
+        g.lineBetween(x - Math.cos(t) * 10, 58 - Math.sin(t) * 10, x + Math.cos(t) * 10, 58 + Math.sin(t) * 10);
+      }
+    }
+    // 白いフレーム
+    g.lineStyle(4, 0xf8fafc);
+    g.lineBetween(18, 58, 36, 58).lineBetween(36, 58, 30, 40).lineBetween(30, 40, 56, 40).lineBetween(56, 40, 64, 58).lineBetween(36, 58, 56, 40);
+    g.lineStyle(1.5, 0x94a3b8);
+    g.lineBetween(18, 58, 36, 58).lineBetween(36, 58, 30, 40).lineBetween(30, 40, 56, 40).lineBetween(56, 40, 64, 58);
+    g.lineStyle(3, 0x6b7280).lineBetween(56, 40, 54, 30);
+    // 前のかご
+    g.fillStyle(0xe5e7eb).fillRect(60, 30, 14, 10);
+    g.lineStyle(1, 0x6b7280).strokeRect(60, 30, 14, 10);
+    g.lineBetween(65, 30, 65, 40).lineBetween(70, 30, 70, 40);
+    // 後ろの白い箱
+    g.fillStyle(0xffffff).fillRoundedRect(4, 28, 20, 14, 3);
+    g.lineStyle(1.5, 0x94a3b8).strokeRoundedRect(4, 28, 20, 14, 3);
+    g.fillStyle(0xef4444).fillCircle(8, 26, 3);
+    // おまわりさん（紺の制服と帽子）
+    g.fillStyle(0x1e3a6e).fillRoundedRect(28, 18, 16, 22, 5);
+    g.lineStyle(5, 0x1e3a6e).lineBetween(38, 24, 54, 31).lineBetween(34, 38, 42, 52);
+    g.fillStyle(0x111827).fillCircle(42, 53, 3);
+    g.fillStyle(0xfcd9b8).fillCircle(37, 11, 7);
+    g.fillStyle(0x1e3a6e).fillRoundedRect(29, 2, 16, 6, 2);
+    g.fillStyle(0x111827).fillRect(36, 7, 12, 2);
+    g.fillStyle(0xfacc15).fillCircle(37, 5, 1.6);
+  });
+
+  // 警察犬輸送車：白黒のワゴン。後ろの窓から警察犬の顔、横に足あとのしるし
+  bake(scene, 'v-k9', 100, 64, (g) => {
+    g.fillStyle(0x1f2937).fillRoundedRect(4, 32, 92, 18, 7);
+    g.fillStyle(0xffffff).fillRoundedRect(4, 12, 90, 24, { tl: 6, tr: 18, bl: 0, br: 0 });
+    g.lineStyle(2, 0x9ca3af).strokeRoundedRect(4, 12, 90, 24, { tl: 6, tr: 18, bl: 0, br: 0 });
+    g.fillStyle(0xbfe9ff).fillRoundedRect(70, 16, 18, 13, { tl: 3, tr: 10, bl: 3, br: 3 });
+    g.fillRoundedRect(50, 16, 16, 13, 3);
+    // 後ろの窓と、犬の顔（茶色、立った耳）
+    g.fillStyle(0xbfe9ff).fillRoundedRect(8, 15, 26, 16, 3);
+    g.fillStyle(0x92400e).fillTriangle(13, 22, 16, 13, 19, 21).fillTriangle(23, 21, 26, 13, 29, 22);
+    g.fillStyle(0xb45309).fillCircle(21, 24, 7);
+    g.fillStyle(0xfde68a).fillEllipse(21, 27, 7, 5);
+    g.fillStyle(0x111827).fillCircle(18, 22, 1.4).fillCircle(24, 22, 1.4).fillCircle(21, 26, 1.6);
+    // 足あとのしるし
+    g.fillStyle(0xffffff).fillCircle(42, 42, 6);
+    g.fillStyle(0x1e3a6e).fillCircle(42, 44, 2.4);
+    for (const [dx, dy] of [[-3, -2], [-1, -4], [1.5, -4], [3.5, -2]]) g.fillCircle(42 + dx, 42 + dy, 1.1);
+    siren(g, 58, 6, 18);
+    g.fillStyle(0xfde047).fillCircle(93, 42, 3);
+    wheels(g, [26, 76], 51);
+  });
+
+  // 警察のレッカー車：白黒のトラック。後ろのクレーンのフックで車をつる
+  bake(scene, 'v-policetow', 124, 72, (g) => {
+    // 運転席（右）
+    g.fillStyle(0x1f2937).fillRoundedRect(82, 40, 34, 16, { tl: 0, tr: 0, bl: 0, br: 6 });
+    g.fillStyle(0xffffff).fillRoundedRect(82, 18, 34, 24, { tl: 4, tr: 12, bl: 0, br: 0 });
+    g.lineStyle(2, 0x9ca3af).strokeRoundedRect(82, 18, 34, 24, { tl: 4, tr: 12, bl: 0, br: 0 });
+    g.fillStyle(0xbfe9ff).fillRoundedRect(92, 22, 20, 12, { tl: 3, tr: 8, bl: 3, br: 3 });
+    siren(g, 88, 12, 18);
+    g.fillStyle(0xfde047).fillCircle(114, 50, 3);
+    // 荷台
+    g.fillStyle(0x374151).fillRect(26, 44, 58, 10);
+    // クレーンの腕とフック
+    g.lineStyle(7, 0xffffff).lineBetween(72, 44, 30, 16);
+    g.lineStyle(1.5, 0x9ca3af).lineBetween(72, 44, 30, 16);
+    g.fillStyle(0x1f2937).fillCircle(72, 44, 4);
+    g.lineStyle(2, 0x374151).lineBetween(30, 16, 22, 34);
+    g.lineStyle(3, 0x374151);
+    g.beginPath();
+    g.arc(22, 38, 4, -Math.PI / 2, Math.PI, false);
+    g.strokePath();
+    g.fillStyle(0xf59e0b).fillRect(20, 30, 6, 3);
+    wheels(g, [40, 98], 57, 10);
+  });
+
+  // 警備艇：白い船に紺の帯。操舵室の上に赤いランプ
+  bake(scene, 'v-keibitei', 116, 72, (g) => {
+    g.fillStyle(0xffffff).fillPoints(
+      [
+        { x: 6, y: 34 },
+        { x: 100, y: 34 },
+        { x: 114, y: 26 },
+        { x: 104, y: 54 },
+        { x: 14, y: 54 },
+      ],
+      true,
+    );
+    g.lineStyle(2, 0x94a3b8).strokePoints(
+      [
+        { x: 6, y: 34 },
+        { x: 100, y: 34 },
+        { x: 114, y: 26 },
+        { x: 104, y: 54 },
+        { x: 14, y: 54 },
+      ],
+      true,
+    );
+    g.fillStyle(0x1e3a6e).fillRect(10, 42, 96, 5);
+    // 操舵室
+    g.fillStyle(0xffffff).fillRoundedRect(42, 14, 42, 22, { tl: 4, tr: 12, bl: 0, br: 0 });
+    g.lineStyle(2, 0x94a3b8).strokeRoundedRect(42, 14, 42, 22, { tl: 4, tr: 12, bl: 0, br: 0 });
+    g.fillStyle(0xbfe9ff).fillRoundedRect(48, 18, 12, 10, 2).fillRoundedRect(64, 18, 16, 10, { tl: 2, tr: 8, bl: 2, br: 2 });
+    g.lineStyle(2, 0x6b7280).lineBetween(54, 14, 54, 6);
+    siren(g, 46, 2, 16);
+    // 波
+    g.fillStyle(0x7dd3fc);
+    g.fillEllipse(30, 60, 40, 8).fillEllipse(80, 61, 46, 8);
+    g.fillStyle(0xffffff).fillCircle(110, 50, 3).fillCircle(113, 44, 2);
   });
 
   // 警察ヘリコプター：白い機体に青い帯、おなかにサーチライト
