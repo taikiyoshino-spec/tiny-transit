@@ -1,6 +1,6 @@
 // ミッションの画面。街の画面の上に重ねて開き、3問クリアしたらカードを1枚選んでもらう。
 import Phaser from 'phaser';
-import { CARD_INFO, type Reward } from './model';
+import { CARD_INFO, type CardKind, type Reward } from './model';
 import {
   PRAISE,
   makeQuestion,
@@ -26,6 +26,15 @@ export interface MissionStart {
   /** まちを広げるための、ちょっと難しい問題。クリアするとカードの代わりに onGrow を呼ぶ */
   harder?: boolean;
   onGrow?: () => void;
+  /** その日のプレゼント。あるときは、カードを選ぶ代わりに箱をあけてもらう */
+  present?: Present;
+  onPresent?: () => void;
+}
+
+/** プレゼントの中身。tex は見せる絵のキー */
+export interface Present {
+  items: Array<{ kind: CardKind; skin?: string; tex: string; name: string }>;
+  words: string;
 }
 
 const CATEGORY_COLOR = { track: 0x94a3b8, building: 0xf59e0b, vehicle: 0x3b82f6 };
@@ -600,6 +609,19 @@ export class MissionScene extends Phaser.Scene {
     this.tweens.add({ targets: big, scale: 2.2, angle: 360, duration: 700, ease: 'Back.easeOut' });
     this.burst(640, 230, 0xfacc15, 14);
     sfx.fanfare();
+    if (this.start.present) {
+      // その日のプレゼント（まちを広げる問題なら、もらったあとに広がる）
+      say('クリア！ きょうの プレゼントだよ！ さわって あけてね', true);
+      this.time.delayedCall(1500, () => {
+        this.tweens.add({ targets: big, y: 110, scale: 1, duration: 400 });
+        this.showPresent(() => {
+          if (this.start.harder) this.start.onGrow?.();
+          else this.start.onPresent?.();
+          this.scene.stop();
+        });
+      });
+      return;
+    }
     if (this.start.harder) {
       // まちを広げる問題：カードの代わりに、まちが広がる
       say('クリア！ まちが ひろがるよ', true);
@@ -658,6 +680,66 @@ export class MissionScene extends Phaser.Scene {
         this.start.onReward(kinds);
         this.scene.stop();
       });
+    });
+  }
+
+  /** プレゼントの箱。さわるとあいて、中の車や建物が出てくる。もう一度さわると（しばらくたつと）カード置き場へ飛んでいく */
+  private showPresent(done: () => void): void {
+    const present = this.start.present!;
+    const box = this.add.container(640, 900);
+    const g = this.add.graphics();
+    g.fillStyle(0x000000, 0.12).fillRoundedRect(-120 + 6, -100 + 8, 240, 200, 20);
+    g.fillStyle(0xef4444).fillRoundedRect(-120, -70, 240, 170, 18);
+    g.fillStyle(0xf87171).fillRoundedRect(-136, -110, 272, 56, 16);
+    g.fillStyle(0xfacc15).fillRect(-18, -110, 36, 210);
+    g.fillStyle(0xfacc15).fillEllipse(-40, -122, 70, 40).fillEllipse(40, -122, 70, 40);
+    g.fillStyle(0xeab308).fillCircle(0, -118, 16);
+    box.add(g);
+    box.setSize(300, 260).setInteractive({ useHandCursor: true });
+    this.layer.add(box);
+    this.tweens.add({ targets: box, y: 440, duration: 500, ease: 'Back.easeOut' });
+    this.tweens.add({ targets: box, angle: 6, duration: 160, yoyo: true, repeat: -1, repeatDelay: 900, delay: 700 });
+    let opened = false;
+    let flown = false;
+    const items: Phaser.GameObjects.Container[] = [];
+    const fly = () => {
+      if (flown) return;
+      flown = true;
+      sfx.pop();
+      items.forEach((c, i) =>
+        this.tweens.add({ targets: c, x: 1125, y: 135, scale: 0.3, alpha: 0.6, duration: 550, delay: i * 120, ease: 'Cubic.easeIn' }),
+      );
+      this.time.delayedCall(700 + items.length * 120, done);
+    };
+    box.on('pointerup', () => {
+      if (opened) return;
+      opened = true;
+      this.tweens.killTweensOf(box);
+      sfx.fanfare();
+      this.tweens.add({ targets: box, scale: 1.3, alpha: 0, duration: 350, onComplete: () => box.destroy() });
+      this.burst(640, 440, 0xfacc15, 16);
+      const n = present.items.length;
+      present.items.forEach((it, i) => {
+        const x = 640 + (i - (n - 1) / 2) * 330;
+        const c = this.add.container(640, 440).setScale(0.2);
+        const bg = this.add.graphics();
+        bg.fillStyle(0xffffff).fillRoundedRect(-150, -130, 300, 260, 26);
+        bg.lineStyle(10, 0xfacc15).strokeRoundedRect(-150, -130, 300, 260, 26);
+        const img = this.add.image(0, -20, it.tex);
+        img.setScale(Math.min(240 / img.width, 160 / img.height, 2.2));
+        const name = this.add
+          .text(0, 92, it.name, { fontFamily: 'sans-serif', fontSize: '28px', color: '#0f172a', fontStyle: 'bold' })
+          .setOrigin(0.5);
+        if (name.width > 280) name.setScale(280 / name.width);
+        c.add([bg, img, name]);
+        c.setSize(300, 260).setInteractive({ useHandCursor: true });
+        c.on('pointerup', fly);
+        this.layer.add(c);
+        items.push(c);
+        this.tweens.add({ targets: c, x, y: 450, scale: 1, duration: 500, delay: 200 + i * 150, ease: 'Back.easeOut' });
+      });
+      this.time.delayedCall(600, () => say(present.words, true));
+      this.time.delayedCall(6000, fly);
     });
   }
 

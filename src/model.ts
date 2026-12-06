@@ -1,5 +1,6 @@
 // 地図・カード・山札のデータとルール。描画には依存しない。
 import type { MissionType, Progresses } from './missions';
+import { VARIANTS, type Family } from './variants';
 
 // 地図は広い「世界」。はじめは まんなかの 8×6 マスだけが使えて、問題をクリアすると広がる
 export const COLS = 24;
@@ -70,7 +71,7 @@ export interface Tile {
   homeCar?: boolean; // おうちの車（出かけていても、このおうちの車）
   deck?: { layer: Layer; mask: number }; // 立体交差の橋（上の段）。下の道・線路を十字にまたぐ
   over?: Layer; // 古い保存データの名残（上を通るほうの種類）。読みこむときに deck に直す
-  garage?: Responder[]; // 消防署・警察署の中に入っている乗り物（消防署には消防車と救急車が1台ずつ入る）
+  garage?: string[]; // 消防署・警察署の中に入っている乗り物の絵のキー（なかまの車も入る。消防署には救急車も入る）
   parked?: boolean; // 古い保存データの名残。読みこむときに garage に直す
   dug?: boolean; // 川のカードで足した川（カードに戻せる）
 }
@@ -98,10 +99,13 @@ export interface HandCard {
   kind: CardKind;
   uses: number;
   rot: number; // 道・線路のピースの向き（SHAPES の何番目か）。カードをタップすると回る
+  skin?: string; // なかまの車の絵のキー（はしご車など）。ないときは kind の絵
+  gift?: boolean; // その日のプレゼント。置き終わったら夜になる
 }
 
 export interface SavedVehicle {
   kind: VehicleKind;
+  skin?: string;
   x: number;
   y: number;
   up?: boolean; // 立体交差の橋の上を走っている
@@ -117,6 +121,8 @@ export interface SaveData {
   graduated?: MissionType[]; // まちを広げる問題で、いちばん上の段をクリアした種類（もう広げる問題には出ない）
   view?: { x: number; y: number }; // 見えている場所の左上のマス
   day?: { date: string; done: number; asleep?: boolean }; // きょう（朝4時で切りかわる）クリアした問題の回数と、まちが眠ったか
+  families?: Partial<Record<Family, string>>; // 手に入れた なかま と、その日付（事件は次の日から起きる）
+  owned?: string[]; // プレゼントでもらった なかまの車（絵のキー）
 }
 
 export const CARD_INFO: Record<CardKind, { name: string; uses: number; category: Category }> = {
@@ -410,11 +416,30 @@ export const isResponder = (kind: CardKind): kind is Responder => (RESPONDERS as
 export function respondersOf(building: Building): Responder[] {
   return RESPONDERS.filter((r) => STATION_OF[r] === building);
 }
+/** なかまの車（絵のキー）が、どの はたらく車として走るか */
+export function kindOfSkin(skin: string): VehicleKind {
+  if (skin === 'v-fireboat') return 'boat';
+  const v = VARIANTS.find((x) => x.key === skin);
+  if (v?.family === 'fire' || v?.family === 'ambulance' || v?.family === 'police') return v.family;
+  return (CARD_INFO as Record<string, unknown>)[skin] ? (skin as VehicleKind) : 'car';
+}
+/** 車庫に入っている車（絵のキー）が、どの出動に使えるか */
+export function responderOfSkin(skin: string): Responder | null {
+  const k = kindOfSkin(skin);
+  return isResponder(k) ? k : null;
+}
+/** なかまの車の、子どもに読む名前 */
+export function skinName(skin: string): string {
+  if ((CARD_INFO as Record<string, unknown>)[skin]) return CARD_INFO[skin as CardKind].name;
+  return VARIANTS.find((x) => x.key === skin)?.name ?? '';
+}
+/** 1つの建物に入れられる車の数 */
+export const GARAGE_MAX = 10;
 /** その乗り物が建物の中にいるか */
-export const inGarage = (tile: Tile, kind: Responder) => !!tile.garage?.includes(kind);
+export const inGarage = (tile: Tile, kind: Responder) => !!tile.garage?.some((s) => responderOfSkin(s) === kind);
 
-/** 乗り物 kind を入れられる（その乗り物の場所が空いている）建物か */
-export const canPark = (tile: Tile, kind: Responder) => tile.building === STATION_OF[kind] && !inGarage(tile, kind);
+/** 乗り物 kind を入れられる（まだ入れられる）建物か */
+export const canPark = (tile: Tile, kind: Responder) => tile.building === STATION_OF[kind] && (tile.garage?.length ?? 0) < GARAGE_MAX;
 
 export const hasHospital = (tiles: Tile[]) => tiles.some((t) => t.building === 'hospital');
 
@@ -467,13 +492,15 @@ export function hintFor(kind: CardKind, tiles: Tile[], vehicleCount: number): st
 }
 
 // 最初の手札。使い切ったら、ミッションをクリアしてカードをもらう
-const FIRST_HAND: CardKind[] = ['road', 'roadCurve', 'house', 'car'];
+// 車と電車は1台ずつ。おうちもある。はたらく車は、プレゼントでもらう
+const FIRST_HAND: CardKind[] = ['road', 'roadCurve', 'rail', 'house', 'car', 'train'];
 const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
+// 問題のごほうびは、まちを作るものだけ。乗り物や、事件に使う建物は プレゼントや まちを広げたときにもらう
 const OTHER_WEIGHTS: Array<[CardKind, number]> = [
-  ['station', 2], ['house', 2], ['tree', 2], ['car', 2], ['bus', 2], ['train', 2], ['fire', 1], ['ambulance', 1], ['firestation', 1],
-  ['police', 1], ['policestation', 1], ['crossing', 2], ['hospital', 1], ['busstop', 2],
-  ['shop', 2], ['parking', 2], ['pier', 1], ['boat', 1],
+  ['station', 2], ['house', 2], ['tree', 2], ['crossing', 2], ['shop', 2], ['parking', 2],
 ];
+/** ごほうびに出るカードか */
+export const isRewardKind = (kind: CardKind) => !!trackOf(kind) || kind === 'river' || OTHER_WEIGHTS.some(([k]) => k === kind);
 
 export function makeCard(kind: CardKind): HandCard {
   return { kind, uses: CARD_INFO[kind].uses, rot: 0 };
@@ -514,24 +541,15 @@ export const REWARD_COUNT = 5;
 
 export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Reward[] {
   const hasRail = tiles.some((t) => t.rail);
-  // 建物がまだない乗り物は出さず、建物を出やすくする。建物が建ったら、乗り物を出す
   const skip = new Set<CardKind>();
   const boost = new Set<CardKind>();
-  if (hasHospital(tiles)) skip.add('hospital');
   // 踏切は、道と線路がどちらもできてから
   if (!tiles.some((t) => t.rail) || !tiles.some((t) => t.road)) skip.add('crossing');
   if (!tiles.some((t) => t.road)) {
-    skip.add('busstop');
     skip.add('shop');
     skip.add('parking');
   }
-  for (const r of RESPONDERS) {
-    if (hasStation(tiles, r)) skip.add(STATION_OF[r]);
-    else {
-      skip.add(r);
-      boost.add(STATION_OF[r]);
-    }
-  }
+  if (need && !isRewardKind(need)) need = null;
   const trackPool: Array<[CardKind, number]> = hasRail
     ? [['road', 2], ['roadCurve', 2], ['roadTee', 1], ['roadCross', 1], ['rail', 2], ['railCurve', 2], ['railTee', 1], ['roadBridge', 1], ['railBridge', 1], ['river', 1]]
     : [['road', 2], ['roadTee', 1], ['roadCross', 1], ['rail', 3], ['roadBridge', 1], ['river', 1]];
@@ -550,7 +568,8 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
     .sort(() => Math.random() - 0.5);
 }
 
-const SAVE_KEY = 'tiny-transit-v2';
+// 遊び方を大きく変えたので、前の版（tiny-transit-v2）の街は読まずに、最初から始める
+const SAVE_KEY = 'tiny-transit-v3';
 
 /**
  * 手札（ストック）を整える。空き(null)を除き、同じ種類のカードは1つにまとめて残り回数を足す。
@@ -560,26 +579,35 @@ export function normalizeStock(hand: Array<HandCard | null>): HandCard[] {
   const out: HandCard[] = [];
   for (const c of hand) {
     if (!c || c.uses <= 0) continue;
-    const same = out.find((o) => o.kind === c.kind);
-    if (same) same.uses += c.uses;
-    else out.push({ kind: c.kind, uses: c.uses, rot: c.rot ?? 0 });
+    const same = out.find((o) => sameCard(o, c));
+    if (same) {
+      same.uses += c.uses;
+      if (c.gift) same.gift = true;
+    } else out.push({ kind: c.kind, uses: c.uses, rot: c.rot ?? 0, skin: c.skin, gift: c.gift });
   }
   return out;
 }
 
+/** 同じカードか（なかまの車は、絵のキーまで同じとき） */
+const sameCard = (a: { kind: CardKind; skin?: string }, b: { kind: CardKind; skin?: string }) =>
+  a.kind === b.kind && (a.skin ?? null) === (b.skin ?? null);
+
 /** もらったカードをストックに足す。同じ種類があれば重ね、いちばん上（先頭）に出す */
-export function addToStock(stock: HandCard[], kind: CardKind): HandCard[] {
-  const same = stock.find((c) => c.kind === kind);
+export function addToStock(stock: HandCard[], kind: CardKind, opt: { skin?: string; gift?: boolean } = {}): HandCard[] {
+  const key = { kind, skin: opt.skin };
+  const same = stock.find((c) => sameCard(c, key));
   const rest = stock.filter((c) => c !== same);
-  const card = same ? { ...same, uses: same.uses + CARD_INFO[kind].uses } : makeCard(kind);
+  const card: HandCard = same ? { ...same, uses: same.uses + CARD_INFO[kind].uses } : { ...makeCard(kind), skin: opt.skin };
+  if (opt.gift) card.gift = true;
   return [card, ...rest];
 }
 
 /** 地図から回収したものを、1回ぶんのカードとしてストックに戻す。いちばん上に出す */
-export function returnToStock(stock: HandCard[], kind: CardKind, rot = 0): HandCard[] {
-  const same = stock.find((c) => c.kind === kind);
+export function returnToStock(stock: HandCard[], kind: CardKind, rot = 0, skin?: string): HandCard[] {
+  const key = { kind, skin };
+  const same = stock.find((c) => sameCard(c, key));
   const rest = stock.filter((c) => c !== same);
-  const card = same ? { ...same, uses: same.uses + 1 } : { kind, uses: 1, rot };
+  const card: HandCard = same ? { ...same, uses: same.uses + 1 } : { kind, uses: 1, rot, skin };
   return [card, ...rest];
 }
 
@@ -607,12 +635,7 @@ export function loadSave(): SaveData | null {
       data.vehicles = data.vehicles.map((v) => ({ ...v, x: v.x + START.x, y: v.y + START.y }));
     }
     if (data.version !== 2 || data.tiles.length !== COLS * ROWS || !Array.isArray(data.hand)) return null;
-    // 古い版の「消防署・警察署に1台入っている」を、入っている乗り物の一覧に直す
     for (const t of data.tiles) {
-      if (t.parked) {
-        const r = respondersOf(t.building)[0];
-        if (r) t.garage = [r];
-      }
       delete t.parked;
       // 前の版の立体交差（上を通るほうを over で覚えていた）を、上の段に移す
       if (t.over) {
