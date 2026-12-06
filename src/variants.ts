@@ -57,7 +57,7 @@ export const VARIANTS: Variant[] = [
     look: 'はしごが途中で「く」の字に曲がって、少し持ち上がっている',
     checked: false,
   },
-  { key: 'v-chemical', name: 'かがくしょうぼうしゃ', label: '化学消防車', family: 'fire', look: '空港の大きな化学消防車の形。前に大きく傾いた窓、屋根の長い放水銃、銀色のシャッター、大きなタイヤ3列', checked: false },
+  { key: 'v-chemical', name: 'かがくしょうぼうしゃ', label: '化学消防車', family: 'fire', look: '空港の大きな化学消防車の形。前に大きく傾いた黒い窓、屋根の長い放水銃、銀色のシャッター、大きなタイヤ3列', checked: false },
   {
     key: 'v-rescue',
     name: 'きゅうじょこうさくしゃ',
@@ -351,7 +351,7 @@ export function makeVariantTextures(scene: Phaser.Scene): void {
       ],
       true,
     );
-    g.fillStyle(0x7dd3fc).fillPoints(
+    g.fillStyle(0x334155).fillPoints(
       [
         { x: 102, y: 26 },
         { x: 110, y: 26 },
@@ -360,7 +360,7 @@ export function makeVariantTextures(scene: Phaser.Scene): void {
       ],
       true,
     );
-    g.fillStyle(0xffffff, 0.6).fillTriangle(104, 28, 110, 28, 104, 36);
+    g.fillStyle(0xffffff, 0.35).fillTriangle(104, 28, 110, 28, 104, 36);
     g.lineStyle(2, 0x111827).lineBetween(108, 26, 108, 43); // 窓のわく
     // ミラー
     g.fillStyle(0x111827).fillRect(126, 30, 3, 12).fillRect(124, 30, 6, 2);
