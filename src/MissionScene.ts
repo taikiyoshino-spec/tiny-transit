@@ -176,6 +176,18 @@ export class MissionScene extends Phaser.Scene {
       img.on('pointerup', () => this.countTap(img));
       this.layer.add(img);
     }
+    // 枠の下に、それぞれの台数を数字で出す（「3 ＋ 2」のように読める）。来た分の数字は、車が来てから出す
+    const digit = (x: number, text: string, color: string) =>
+      this.add
+        .text(x, y + 112, text, { fontFamily: 'sans-serif', fontSize: '60px', color, fontStyle: 'bold', stroke: '#ffffff', strokeThickness: 8 })
+        .setOrigin(0.5);
+    const plus2 = this.add.graphics();
+    plus2.fillStyle(0x16a34a).fillRoundedRect(px - 18, y + 106, 36, 12, 5).fillRoundedRect(px - 6, y + 94, 12, 36, 5);
+    this.layer.add([digit(left + boxA / 2, String(before), '#2563eb'), plus2]);
+    const lateDigit = digit(bx + boxB / 2, String(late), '#d97706').setScale(0);
+    this.layer.add(lateDigit);
+    this.tweens.add({ targets: lateDigit, scale: 1, duration: 350, delay: 2600 + (late - 1) * 500 + 1000, ease: 'Back.easeOut' });
+
     // あとから来る車は、1台ずつ順に黄色い枠に走りこむ
     const bx0 = bx + 20 + 48;
     for (let k = 0; k < late; k++) {
