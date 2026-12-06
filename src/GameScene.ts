@@ -8,6 +8,7 @@ import {
   canPlace,
   canPlaceInTown,
   canPark,
+  canParkHome,
   MAX_VEHICLES,
   hasStation,
   isResponder,
@@ -132,6 +133,14 @@ const SEATS: Partial<Record<VehicleKind, Array<[number, number]>>> = {
   bus: [[-31, -33], [-13, -33], [5, -33], [23, -33]],
   train: [[-29, -31], [-9, -31], [11, -31]],
 };
+// おうちの車の止める場所と、お店・駐車場の止める場所（マスのまんなかからのずれ）
+const HOME_SLOT = { dx: 34, dy: 40, scale: 0.36 };
+const LOT_SLOTS: Record<'shop' | 'parking', Array<[number, number]>> = {
+  shop: [[-23, 31], [23, 31]],
+  parking: [[-23, -20], [23, -20], [-23, 23], [23, 23]],
+};
+const isLot = (b: Tile['building']): b is 'shop' | 'parking' => b === 'shop' || b === 'parking';
+
 // 立体交差の橋を、下をくぐる乗り物より手前に描くための深さ
 const OVER_DEPTH = 60;
 // 駅・バス停で、その乗り物が止まる
@@ -151,6 +160,7 @@ interface Moving {
   vehicle?: Vehicle;
   building?: Exclude<Tile['building'], null>;
   garage?: Responder[]; // 動かしている消防署・警察署に入っていた乗り物
+  homeCar?: boolean; // 動かしている おうちの車
   gate?: boolean; // 踏切（遮断機）を動かしている
   track?: { kind: CardKind; layer: Layer; mask: number; carried: Vehicle[]; deck: boolean };
   ghost?: Phaser.GameObjects.Image;
@@ -184,6 +194,12 @@ export class GameScene extends Phaser.Scene {
   private riderTimer = 3;
   private heads = new Map<Vehicle, Phaser.GameObjects.Container>();
   private arrivedSaidAt = 0;
+  // おうちの車のお出かけ
+  private away = new Set<number>(); // 出かけている車の おうち
+  private lotUse = new Map<number, Set<number>>(); // お店・駐車場の、ふさがっている場所
+  private tripTimer = 6;
+  private tripCount = 0;
+  private shopSaidAt = 0;
   private parkedSprites = new Map<string, Phaser.GameObjects.Image>(); // 車庫に見える乗り物（"マス:種類"）
   private garageDoors: Phaser.GameObjects.Rectangle[] = []; // 開いた車庫の扉
   private cards: Phaser.GameObjects.Container[] = [];
@@ -248,6 +264,7 @@ export class GameScene extends Phaser.Scene {
     this.updateGates(dt);
     for (const v of this.vehicles) this.stepVehicle(v, dt);
     this.tickRiders(dt);
+    this.tickTrips(dt);
     this.syncHeads();
     this.tickIncident(dt);
   }
@@ -446,6 +463,8 @@ export class GameScene extends Phaser.Scene {
         this.onStationTap(tile.x, tile.y, rs);
         return;
       }
+      // 車のある おうちをさわると、お出かけする
+      if (t.building === 'house' && t.homeCar && !this.away.has(tile.i) && !this.incidents.has(tile.i) && this.startTrip(tile.i)) return;
       if (t.building === 'station' || t.building === 'busstop') sfx.chime();
       else sfx.pop();
       const inc = this.incidents.get(tile.i);
@@ -486,6 +505,8 @@ export class GameScene extends Phaser.Scene {
     const track = trackOf(card.kind);
     if (isResponder(card.kind) && canPark(tile, card.kind)) {
       this.park(x, y, card.kind);
+    } else if (card.kind === 'car' && canParkHome(tile)) {
+      this.parkHome(x, y);
     } else if (isVehicle(card.kind)) {
       this.spawnVehicle(card.kind, x, y, true);
       say(CARD_INFO[card.kind].name);
@@ -568,9 +589,12 @@ export class GameScene extends Phaser.Scene {
         t.gate = false;
       } else if (t.building) {
         const key = this.buildingSprites.get(tile.i)?.texture.key ?? t.building;
-        this.moving = { from, before, building: t.building, garage: t.garage, ghost: this.add.image(c.x, c.y, key) };
+        this.moving = { from, before, building: t.building, garage: t.garage, homeCar: t.homeCar, ghost: this.add.image(c.x, c.y, key) };
         t.building = null;
         t.garage = undefined;
+        t.homeCar = undefined;
+        // お出かけ中の車は、帰ってきても おうちがないので消える
+        this.away.delete(tile.i);
       } else {
         // 立体交差では上の橋を、踏切では線路のほうを持ち上げる
         const deck = t.deck;
@@ -611,6 +635,7 @@ export class GameScene extends Phaser.Scene {
   private canDrop(m: Moving, x: number, y: number): boolean {
     const tile = this.tiles[idx(x, y)];
     if (m.vehicle && isResponder(m.vehicle.kind) && canPark(tile, m.vehicle.kind)) return true;
+    if (m.vehicle?.kind === 'car' && canParkHome(tile)) return true;
     if (m.vehicle) return canPlace(m.vehicle.kind, tile, 0);
     if (m.gate) return canPlace('crossing', tile, 0);
     if (m.building) return canPlace(m.building, tile, 0);
@@ -647,10 +672,15 @@ export class GameScene extends Phaser.Scene {
       // 消防署・警察署の上で離したら、中に入る
       this.removeVehicle(m.vehicle);
       destTile.garage = [...(destTile.garage ?? []), m.vehicle.kind];
+    } else if (m.vehicle && m.vehicle.kind === 'car' && ok && canParkHome(destTile)) {
+      // おうちの上で離したら、おうちの車になる
+      this.removeVehicle(m.vehicle);
+      destTile.homeCar = true;
     } else if (m.vehicle) settle(m.vehicle);
     if (m.building) {
       destTile.building = m.building;
       destTile.garage = m.garage;
+      destTile.homeCar = m.homeCar;
     }
     if (m.gate) destTile.gate = true;
     if (m.track) {
@@ -692,6 +722,7 @@ export class GameScene extends Phaser.Scene {
     if (m.building) {
       back.push({ kind: m.building, rot: 0 });
       for (const r of m.garage ?? []) back.push({ kind: r, rot: 0 });
+      if (m.homeCar) back.push({ kind: 'car', rot: 0 });
     }
     if (m.track) {
       const shapes = isStraight(m.track.mask) ? SHAPES.straight : SHAPES.curve;
@@ -978,6 +1009,10 @@ export class GameScene extends Phaser.Scene {
     this.garageDoors = [];
     this.tiles.forEach((t, i) => {
       const c = center(i % COLS, Math.floor(i / COLS));
+      if (t.building === 'house' && t.homeCar && !this.away.has(i)) {
+        const img = this.add.image(c.x + HOME_SLOT.dx, c.y + HOME_SLOT.dy, 'car').setScale(HOME_SLOT.scale).setDepth(10 + c.y + 31);
+        this.parkedSprites.set(`${i}:home`, img);
+      }
       for (const r of t.garage ?? []) {
         if (STATION_OF[r] !== t.building) continue;
         // 扉が開いて、中に車が見える
@@ -1300,6 +1335,198 @@ export class GameScene extends Phaser.Scene {
       c.list.forEach((h, k) => (h as Phaser.GameObjects.Image).setX(flip ? -seats[k][0] : seats[k][0]));
       c.setPosition(v.sprite.x, v.sprite.y).setDepth(v.sprite.depth + 0.1).setVisible(v.sprite.visible).setScale(v.sprite.scaleX, v.sprite.scaleY);
     }
+  }
+
+  // ───────────────────────── おうちの車のお出かけ
+
+  /** カードや、走っている車をおうちに止める */
+  private parkHome(x: number, y: number): void {
+    this.tiles[idx(x, y)].homeCar = true;
+    this.redrawMap();
+    const s = this.parkedSprites.get(`${idx(x, y)}:home`);
+    if (s) this.tweens.add({ targets: s, scale: { from: 0.1, to: HOME_SLOT.scale }, duration: 300, ease: 'Back.easeOut' });
+    sfx.honk();
+    say('おうちに くるまを とめたよ');
+    this.refreshCards();
+    this.save();
+  }
+
+  /** お店・駐車場の空いている場所。なければ -1 */
+  private freeSlot(i: number): number {
+    const b = this.tiles[i].building;
+    if (!isLot(b)) return -1;
+    const used = this.lotUse.get(i) ?? new Set<number>();
+    return LOT_SLOTS[b].findIndex((_, k) => !used.has(k));
+  }
+
+  /** ときどき、どこかの おうちの車が出かける（同時に3台まで） */
+  private tickTrips(dt: number): void {
+    this.tripTimer -= dt;
+    if (this.tripTimer > 0) return;
+    this.tripTimer = 8 + Math.random() * 10;
+    if (this.tripCount >= 3) return;
+    const homes = this.tiles
+      .map((_, i) => i)
+      .filter((i) => this.tiles[i].building === 'house' && this.tiles[i].homeCar && !this.away.has(i) && !this.incidents.has(i));
+    for (const h of Phaser.Utils.Array.Shuffle(homes)) if (this.startTrip(h)) return;
+  }
+
+  /** おうち home の車が、道でつながったお店・駐車場・駅・バス停のどれかへ出かける。行ける所がなければ false */
+  private startTrip(home: number): boolean {
+    const hx = home % COLS;
+    const hy = Math.floor(home / COLS);
+    const dests = this.tiles
+      .map((_, i) => i)
+      .filter((i) => (isLot(this.tiles[i].building) ? this.freeSlot(i) >= 0 : this.isStop(i)));
+    for (const d of Phaser.Utils.Array.Shuffle(dests)) {
+      const route = this.roadRoute(hx, hy, d % COLS, Math.floor(d / COLS));
+      if (!route || !route.length) continue;
+      this.away.add(home);
+      this.tripCount += 1;
+      this.redrawMap();
+      const c = center(hx, hy);
+      const car = this.add
+        .image(c.x + HOME_SLOT.dx, c.y + HOME_SLOT.dy + 8, 'car')
+        .setOrigin(0.5, 0.85)
+        .setScale(HOME_SLOT.scale)
+        .setDepth(10 + c.y + 31);
+      sfx.honk();
+      this.tweens.add({ targets: car, scale: 1, duration: 300 });
+      const last = route[route.length - 1];
+      this.time.delayedCall(300, () => this.driveAlong(car, route, () => this.arrive(home, d, car, last)));
+      return true;
+    }
+    return false;
+  }
+
+  /** 行き先に着いた。お店・駐車場では止まって待ち、駅・バス停では人を降ろすか乗せる */
+  private arrive(home: number, dest: number, car: Phaser.GameObjects.Image, last: { x: number; y: number }): void {
+    const t = this.tiles[dest];
+    const dc = center(dest % COLS, Math.floor(dest / COLS));
+    if (isLot(t.building)) {
+      const slot = this.freeSlot(dest);
+      if (slot < 0) return this.goHome(home, car, last, null);
+      const used = this.lotUse.get(dest) ?? new Set<number>();
+      used.add(slot);
+      this.lotUse.set(dest, used);
+      const [dx, dy] = LOT_SLOTS[t.building][slot];
+      if (Math.abs(dc.x + dx - car.x) > 1) car.setFlipX(dc.x + dx < car.x);
+      this.tweens.add({
+        targets: car,
+        x: dc.x + dx,
+        y: dc.y + dy + 8,
+        scale: HOME_SLOT.scale,
+        duration: 400,
+        onComplete: () => car.setDepth(10 + dc.y + 31 + dy * 0.01),
+      });
+      if (t.building === 'shop') {
+        this.time.delayedCall(450, () => this.sparkle(dest % COLS, Math.floor(dest / COLS)));
+        if (this.time.now - this.shopSaidAt > 15000) {
+          this.shopSaidAt = this.time.now;
+          this.time.delayedCall(500, () => say('おみせで おかいもの'));
+        }
+      }
+      // しばらく止めてから帰る
+      this.time.delayedCall(7000 + Math.random() * 5000, () => {
+        this.lotUse.get(dest)?.delete(slot);
+        const lc = center(last.x, last.y);
+        if (Math.abs(lc.x - car.x) > 1) car.setFlipX(lc.x < car.x);
+        this.tweens.add({
+          targets: car,
+          x: lc.x,
+          y: lc.y + 22,
+          scale: 1,
+          duration: 400,
+          onUpdate: () => car.setDepth(1000 + car.y),
+          onComplete: () => this.goHome(home, car, last, null),
+        });
+      });
+      return;
+    }
+    if (!this.isStop(dest)) return this.goHome(home, car, last, null);
+
+    // 駅・バス停：待っている人がいれば半分くらいは迎えに来た人を乗せる。そうでなければ1人降ろす
+    sfx.pop();
+    const list = this.waiting.get(dest) ?? [];
+    this.waiting.set(dest, list);
+    let passenger: number | null = null;
+    if (list.length && Math.random() < 0.5) {
+      const w = list.shift()!;
+      passenger = w.color;
+      this.placeWaiting();
+      this.tweens.add({
+        targets: w.img,
+        x: car.x,
+        y: car.y - 10,
+        scale: 0.15,
+        duration: 450,
+        ease: 'Cubic.easeIn',
+        onComplete: () => w.img.destroy(),
+      });
+    } else {
+      const color = Phaser.Utils.Array.GetRandom(RIDER_COLORS);
+      const img = this.add.image(car.x, car.y - 10, `rider-${color.toString(16)}`).setOrigin(0.5, 1).setScale(0.15).setDepth(1990);
+      const spot = this.waitSpots(dest)[Math.min(list.length, 2)];
+      this.tweens.add({
+        targets: img,
+        x: spot.x,
+        y: spot.y,
+        scale: 0.5,
+        duration: 450,
+        ease: 'Back.easeOut',
+        onComplete: () => {
+          // 並べるなら列に入る。いっぱいなら、手をふって帰っていく
+          const now = this.waiting.get(dest);
+          if (this.isStop(dest) && now && now.length < 3) {
+            now.push({ color, img });
+            this.placeWaiting();
+          } else {
+            this.tweens.add({ targets: img, alpha: 0, y: img.y - 20, duration: 400, onComplete: () => img.destroy() });
+          }
+        },
+      });
+    }
+    this.time.delayedCall(1300, () => this.goHome(home, car, last, passenger));
+  }
+
+  /** おうちに帰って止まる。迎えに行った人は おうちに入る */
+  private goHome(home: number, car: Phaser.GameObjects.Image, from: { x: number; y: number }, passenger: number | null): void {
+    const hx = home % COLS;
+    const hy = Math.floor(home / COLS);
+    const route = this.roadRoute(from.x, from.y, hx, hy) ?? this.routeTo(from.x, from.y, hx, hy);
+    const finish = () => {
+      car.destroy();
+      this.tripCount -= 1;
+      this.away.delete(home);
+      this.redrawMap();
+    };
+    this.driveAlong(car, route, () => {
+      const h = this.tiles[home];
+      if (h.building !== 'house' || !h.homeCar || !this.away.has(home)) {
+        // おうちが動いたり なくなったりしていたら、そのまま消える
+        this.tweens.add({ targets: car, alpha: 0, scale: 0.3, duration: 300, onComplete: finish });
+        return;
+      }
+      const c = center(hx, hy);
+      if (Math.abs(c.x + HOME_SLOT.dx - car.x) > 1) car.setFlipX(c.x + HOME_SLOT.dx < car.x);
+      this.tweens.add({
+        targets: car,
+        x: c.x + HOME_SLOT.dx,
+        y: c.y + HOME_SLOT.dy + 8,
+        scale: HOME_SLOT.scale,
+        duration: 400,
+        onComplete: () => {
+          if (passenger !== null) {
+            const p = this.add.image(car.x, car.y - 6, `rider-${passenger.toString(16)}`).setOrigin(0.5, 1).setScale(0.2).setDepth(1990);
+            this.tweens.add({ targets: p, x: c.x, y: c.y + 30, scale: 0.45, duration: 400, ease: 'Back.easeOut' });
+            this.tweens.add({ targets: p, alpha: 0, duration: 300, delay: 700, onComplete: () => p.destroy() });
+            this.time.delayedCall(500, () => this.sparkle(hx, hy));
+            sfx.pop();
+          }
+          finish();
+        },
+      });
+    });
   }
 
   // ───────────────────────── 踏切

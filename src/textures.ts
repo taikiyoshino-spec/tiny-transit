@@ -109,6 +109,31 @@ export function makeTextures(scene: Phaser.Scene): void {
     g.fillStyle(0xbfe9ff).fillRect(26, 56, 13, 12).fillRect(62, 56, 13, 12);
   });
 
+  // お店（オリジナルの絵）。しましまの屋根、窓に品物。下に車を2台止められる
+  bake(scene, 'shop', 100, 100, (g) => {
+    g.fillStyle(0x9ca3af).fillRect(4, 66, 92, 30);
+    g.fillStyle(0xffffff).fillRect(48, 70, 4, 22);
+    g.fillStyle(0xfef3c7).fillRect(12, 24, 76, 42);
+    for (let k = 0; k < 6; k++) {
+      g.fillStyle(k % 2 ? 0xffffff : 0x22c55e).fillRect(8 + k * 14, 14, 14, 14);
+      g.fillCircle(15 + k * 14, 28, 7);
+    }
+    g.fillStyle(0xbfe9ff).fillRect(18, 40, 28, 18);
+    g.fillStyle(0xef4444).fillCircle(25, 52, 4);
+    g.fillStyle(0xf59e0b).fillCircle(35, 52, 4);
+    g.fillStyle(0x22c55e).fillCircle(42, 51, 3);
+    g.fillStyle(0x92400e).fillRoundedRect(58, 40, 20, 26, { tl: 5, tr: 5, bl: 0, br: 0 });
+  });
+
+  // 駐車場。白い線で4台分に分け、左上に青い看板
+  bake(scene, 'parking', 100, 100, (g) => {
+    g.fillStyle(0x9ca3af).fillRoundedRect(4, 10, 92, 86, 8);
+    g.fillStyle(0xffffff).fillRect(48, 16, 4, 74).fillRect(10, 52, 80, 3);
+    g.fillStyle(0x2563eb).fillRoundedRect(2, 0, 24, 24, 6);
+    g.fillStyle(0xffffff).fillRect(9, 5, 4, 15).fillRoundedRect(9, 5, 12, 9, 4);
+    g.fillStyle(0x2563eb).fillRect(13, 8, 4, 3);
+  });
+
   bake(scene, 'tree', 100, 100, (g) => {
     g.fillStyle(0x92400e).fillRect(45, 58, 10, 32);
     g.fillStyle(0x16a34a).fillCircle(36, 54, 17).fillCircle(64, 54, 17);

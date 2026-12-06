@@ -7,7 +7,7 @@ export const RIVER_COL = 5;
 export const MAX_VEHICLES = 14;
 
 export type Ground = 'grass' | 'water';
-export type Building = 'house' | 'tree' | 'station' | 'busstop' | 'firestation' | 'policestation' | 'hospital' | null;
+export type Building = 'house' | 'tree' | 'station' | 'busstop' | 'shop' | 'parking' | 'firestation' | 'policestation' | 'hospital' | null;
 export type Layer = 'road' | 'rail';
 export type Shape = 'straight' | 'curve';
 
@@ -39,6 +39,7 @@ export interface Tile {
   rail: number;
   building: Building;
   gate?: boolean; // 道と線路が交わるところに置いた踏切（遮断機）
+  homeCar?: boolean; // おうちの車（出かけていても、このおうちの車）
   deck?: { layer: Layer; mask: number }; // 立体交差の橋（上の段）。下の道・線路を十字にまたぐ
   over?: Layer; // 古い保存データの名残（上を通るほうの種類）。読みこむときに deck に直す
   garage?: Responder[]; // 消防署・警察署の中に入っている乗り物（消防署には消防車と救急車が1台ずつ入る）
@@ -51,6 +52,8 @@ export type CardKind =
   | TrackKind
   | 'station'
   | 'busstop'
+  | 'shop'
+  | 'parking'
   | 'house'
   | 'tree'
   | 'firestation'
@@ -91,6 +94,8 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   railBridge: { name: 'せんろの はし', uses: 2, category: 'track' },
   station: { name: 'えき', uses: 1, category: 'building' },
   busstop: { name: 'バスてい', uses: 1, category: 'building' },
+  shop: { name: 'おみせ', uses: 1, category: 'building' },
+  parking: { name: 'ちゅうしゃじょう', uses: 1, category: 'building' },
   house: { name: 'おうち', uses: 1, category: 'building' },
   tree: { name: 'き', uses: 1, category: 'building' },
   firestation: { name: 'しょうぼうしょ', uses: 1, category: 'building' },
@@ -202,6 +207,8 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
     case 'firestation':
     case 'policestation':
     case 'hospital':
+    case 'shop':
+    case 'parking':
       return tile.ground === 'grass' && !tile.road && !tile.rail && tile.building === null;
     default:
       return vehicleCount < MAX_VEHICLES && (tile[layerOf(kind as VehicleKind)] !== 0 || tile.deck?.layer === layerOf(kind as VehicleKind));
@@ -268,7 +275,11 @@ export const hasHospital = (tiles: Tile[]) => tiles.some((t) => t.building === '
 export const hasStation = (tiles: Tile[], kind: Responder) => tiles.some((t) => t.building === STATION_OF[kind]);
 
 /** canPlace に加えて、街全体の条件（消防車には消防署、パトカーには警察署がいる）も見る */
+/** 車のいない おうちには、車を止められる */
+export const canParkHome = (tile: Tile) => tile.building === 'house' && !tile.homeCar;
+
 export function canPlaceInTown(kind: CardKind, tiles: Tile[], tile: Tile, vehicleCount: number, mask?: number): boolean {
+  if (kind === 'car' && canParkHome(tile)) return true;
   if (isResponder(kind)) {
     if (!hasStation(tiles, kind)) return false;
     // 空いている消防署・警察署に、カードからじかに入れてもよい
@@ -288,6 +299,7 @@ export function hintFor(kind: CardKind, tiles: Tile[], vehicleCount: number): st
   if (kind === 'station') return 'まっすぐの せんろに おいてね';
   if (kind === 'busstop') return tiles.some((t) => t.road) ? 'まっすぐの どうろに おいてね' : 'さきに どうろを おいてね';
   if (trackOf(kind)?.bridge) return 'かわか、どうろや せんろを またぐ ところに おいてね';
+  if (kind === 'car' && tiles.some(canParkHome)) return null;
   if (isVehicle(kind) && kind !== 'train' && !tiles.some((t) => t.road)) return 'さきに どうろを おいてね';
   return null;
 }
@@ -298,6 +310,7 @@ const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 const OTHER_WEIGHTS: Array<[CardKind, number]> = [
   ['station', 2], ['house', 2], ['tree', 2], ['car', 2], ['bus', 2], ['train', 2], ['fire', 1], ['ambulance', 1], ['firestation', 1],
   ['police', 1], ['policestation', 1], ['crossing', 2], ['hospital', 1], ['busstop', 2],
+  ['shop', 2], ['parking', 2],
 ];
 
 export function makeCard(kind: CardKind): HandCard {
@@ -344,7 +357,11 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
   if (hasHospital(tiles)) skip.add('hospital');
   // 踏切は、道と線路がどちらもできてから
   if (!tiles.some((t) => t.rail) || !tiles.some((t) => t.road)) skip.add('crossing');
-  if (!tiles.some((t) => t.road)) skip.add('busstop');
+  if (!tiles.some((t) => t.road)) {
+    skip.add('busstop');
+    skip.add('shop');
+    skip.add('parking');
+  }
   for (const r of RESPONDERS) {
     if (hasStation(tiles, r)) skip.add(STATION_OF[r]);
     else {
