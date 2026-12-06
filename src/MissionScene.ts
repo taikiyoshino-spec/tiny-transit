@@ -113,10 +113,16 @@ export class MissionScene extends Phaser.Scene {
     this.time.delayedCall(300, () => this.ask());
   }
 
-  /** 問題を読む。英語の問題は、日本語のあとに英語で読む */
+  private keyWords: Phaser.GameObjects.Text[] = []; // 英語の問題で、大きく出している色と乗り物の名前
+
+  /** 問題を読む。英語の問題は、日本語のあとに英語で読む（色と乗り物の名前は、ゆっくり強く） */
   private ask(): void {
     const q = this.question;
-    if (q.en) sayParts([{ text: q.say }, { text: q.en, en: true }]);
+    if (q.en && q.enKey) {
+      const key = q.enKey.map((k) => k.text).join(' ');
+      const lead = q.en.slice(0, q.en.indexOf(key)).trim();
+      sayParts([{ text: q.say }, { text: lead, en: true }, { text: key + '?', en: true, stress: true, onStart: () => this.pulseKey() }]);
+    } else if (q.en) sayParts([{ text: q.say }, { text: q.en, en: true }]);
     else if (q.prompt.kind === 'sound') {
       // おとあて：読み終わってから音を鳴らす
       const sound = q.prompt.sound;
@@ -125,6 +131,94 @@ export class MissionScene extends Phaser.Scene {
         if (this.question === asked && this.scene.isActive()) this.playSound(sound);
       });
     } else say(q.say);
+  }
+
+  /**
+   * 英語の問題：大きなスピーカー（さわると、もういちど聞ける）と、英語の問題文。
+   * 音が出せないときにも分かるように文を出し、色と乗り物の名前は大きく色をつける
+   */
+  private listenPrompt(q: Question): void {
+    this.keyWords = [];
+    const left = 250;
+    const right = 1030;
+    const bubble = this.add.graphics();
+    bubble.fillStyle(0xffffff).fillRoundedRect(left, 122, right - left, 172, 40);
+    bubble.lineStyle(8, 0x6366f1).strokeRoundedRect(left, 122, right - left, 172, 40);
+    const big = this.add.image(left + 95, 208, 'speaker').setScale(1.5).setInteractive({ useHandCursor: true });
+    big.on('pointerup', () => {
+      this.bounce(big);
+      this.ask();
+    });
+    const tag = this.add
+      .text(left + 210, 124, 'English', {
+        fontFamily: 'sans-serif',
+        fontSize: '26px',
+        color: '#ffffff',
+        fontStyle: 'bold',
+        backgroundColor: '#6366f1',
+        padding: { x: 14, y: 4 },
+      })
+      .setOrigin(0, 0.5);
+    this.layer.add([bubble, big, tag]);
+    if (!q.en) return;
+    const key = q.enKey ?? [];
+    const keyText = key.map((k) => k.text).join(' ');
+    const lead = keyText ? q.en.slice(0, q.en.indexOf(keyText)).trim() : q.en;
+    const areaL = left + 190;
+    const areaW = right - 40 - areaL;
+    const cx = areaL + areaW / 2;
+    const leadText = this.add
+      .text(cx, keyText ? 170 : 208, lead, { fontFamily: 'sans-serif', fontSize: '38px', color: '#334155', fontStyle: 'bold' })
+      .setOrigin(0.5);
+    this.layer.add(leadText);
+    if (!keyText) return;
+    // 色と乗り物の名前：大きく、色の名前はその色で
+    const words = key.map((k, i) => {
+      const last = i === key.length - 1;
+      const t = this.add
+        .text(0, 236, k.text + (last ? '?' : ''), {
+          fontFamily: 'sans-serif',
+          fontSize: '70px',
+          fontStyle: 'bold',
+          color: k.color !== undefined ? '#' + k.color.toString(16).padStart(6, '0') : '#4f46e5',
+          stroke: k.color !== undefined ? '#1e293b' : '#ffffff',
+          strokeThickness: k.color !== undefined ? 8 : 0,
+        })
+        .setOrigin(0.5);
+      return t;
+    });
+    const gap = 24;
+    const total = words.reduce((w, t) => w + t.width, 0) + gap * (words.length - 1);
+    const k = Math.min(1, areaW / total);
+    let x = cx - (total * k) / 2;
+    for (const t of words) {
+      t.setScale(k);
+      t.x = x + (t.width * k) / 2;
+      x += (t.width + gap) * k;
+      t.setData('k', k);
+    }
+    // ことばの下に線を引いて、さらに目立たせる
+    const line = this.add.graphics();
+    line.fillStyle(0xc7d2fe).fillRoundedRect(cx - (total * k) / 2 - 8, 268, total * k + 16, 10, 5);
+    this.layer.add(line);
+    this.layer.add(words);
+    this.keyWords = words;
+  }
+
+  /** 色と乗り物の名前を読むときに、画面のことばも ぴょんと動かす */
+  private pulseKey(): void {
+    for (const t of this.keyWords) {
+      if (!t.active) continue;
+      const k = (t.getData('k') as number) ?? 1;
+      this.tweens.killTweensOf(t);
+      t.setScale(k);
+      this.tweens.add({ targets: t, scale: k * 1.18, duration: 220, yoyo: true, repeat: 1 });
+    }
+  }
+
+  /** 正解（2回まちがえたとき）に読む英語の名前。ゆっくり強く読み、画面のことばも動かす */
+  private enAnswerPart(): { text: string; en: boolean; stress: boolean; onStart: () => void } {
+    return { text: this.question.enAnswer ?? '', en: true, stress: true, onStart: () => this.pulseKey() };
   }
 
   private playSound(name: SoundName): void {
@@ -255,19 +349,7 @@ export class MissionScene extends Phaser.Scene {
       return;
     }
     if (p.kind === 'listen') {
-      // 英語の問題：大きなスピーカーをさわると、もういちど聞ける
-      const bubble = this.add.graphics();
-      bubble.fillStyle(0xffffff).fillRoundedRect(470, 130, 340, 150, 40);
-      bubble.lineStyle(8, 0x6366f1).strokeRoundedRect(470, 130, 340, 150, 40);
-      const big = this.add.image(560, 205, 'speaker').setScale(1.6).setInteractive({ useHandCursor: true });
-      big.on('pointerup', () => {
-        this.bounce(big);
-        this.ask();
-      });
-      const label = this.add
-        .text(700, 205, 'English', { fontFamily: 'sans-serif', fontSize: '40px', color: '#4f46e5', fontStyle: 'bold' })
-        .setOrigin(0.5);
-      this.layer.add([bubble, big, label]);
+      this.listenPrompt(q);
       return;
     }
     if (p.kind === 'color') {
@@ -520,7 +602,7 @@ export class MissionScene extends Phaser.Scene {
         say('おしいね。もういちど');
       } else {
         // 2回まちがえたら、正解を光らせて教える
-        if (this.question.enAnswer) sayParts([{ text: 'これだよ' }, { text: this.question.enAnswer, en: true }]);
+        if (this.question.enAnswer) sayParts([{ text: 'これだよ' }, this.enAnswerPart()]);
         else say('これだよ');
         const right = this.choiceViews[this.question.answer];
         this.tweens.add({ targets: right, scale: 1.08, duration: 380, yoyo: true, repeat: -1 });
@@ -585,7 +667,7 @@ export class MissionScene extends Phaser.Scene {
     sfx.correct();
     const praise = Phaser.Utils.Array.GetRandom(PRAISE);
     // 英語の問題は、ほめたあとに英語の名前をもう一度
-    if (this.question.enAnswer) sayParts([{ text: praise }, { text: this.question.enAnswer, en: true }]);
+    if (this.question.enAnswer) sayParts([{ text: praise }, this.enAnswerPart()]);
     else say(praise);
 
     const star = this.stars[this.qIndex];

@@ -142,6 +142,8 @@ export interface Question {
   prompt: Prompt;
   say: string;
   en?: string; // 日本語のあとに英語で読む問題文
+  // en のうち、強く・ゆっくり読んで、画面に大きく出すことば（色と乗り物の名前）。color は文字の色
+  enKey?: Array<{ text: string; color?: number }>;
   enAnswer?: string; // 正解したときに英語で読む名前（「Fire engine!」など）
   choices: Choice[];
   answer: number; // choices の何番目が正解か
@@ -216,6 +218,7 @@ function englishColorQuestion(): Question {
       prompt: { kind: 'listen' },
       say: 'えいごで きくよ',
       en: `Where is the ${EN_COLORS[target]} ${EN_VEHICLE[vehicle]}?`,
+      enKey: [{ text: EN_COLORS[target], color: COLORS[target].value }, { text: EN_VEHICLE[vehicle] }],
       enAnswer: `${EN_COLORS[target]} ${EN_VEHICLE[vehicle]}!`,
       choices: list.map((c) => ({ kind: 'vehicle', vehicle, color: COLORS[c].value })),
       answer,
@@ -234,6 +237,7 @@ function englishColorQuestion(): Question {
     prompt: { kind: 'listen' },
     say: 'えいごで きくよ',
     en: `Where is the ${EN_COLORS[target]} ${EN_VEHICLE[vehicle]}?`,
+    enKey: [{ text: EN_COLORS[target], color: COLORS[target].value }, { text: EN_VEHICLE[vehicle] }],
     enAnswer: `${EN_COLORS[target]} ${EN_VEHICLE[vehicle]}!`,
     choices: list,
     answer,
@@ -373,6 +377,7 @@ function englishQuestion(level: number): Question {
     prompt: { kind: 'listen' },
     say: target.work ? 'はたらく くるまを えいごで きくよ' : 'えいごで きくよ',
     en: `Where is the ${target.en}?`,
+    enKey: [{ text: target.en }],
     enAnswer: `${target.en}!`,
     choices: list.map((t) => ({ kind: 'thing', key: t.key })),
     answer,

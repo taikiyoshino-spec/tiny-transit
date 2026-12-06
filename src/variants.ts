@@ -85,12 +85,12 @@ export const VARIANTS: Variant[] = [
   { key: 'v-unmarked', name: 'ふくめんパトカー', label: '覆面パトカー', family: 'police', look: 'ふつうの色の車。屋根から赤いランプが飛び出す', checked: true },
   { key: 'v-shirobai', name: 'しろバイ', label: '白バイ', family: 'police', look: '白い大きなバイク。前に風よけと赤いランプ、横に白い箱', checked: true },
   { key: 'v-minipato', name: 'ミニパトカー', label: 'ミニパトカー', family: 'police', look: '小さくて背の高い白黒の車、屋根に赤いランプ', checked: true },
-  { key: 'v-keirabike', name: 'けいらよう じてんしゃ', label: '警ら用自転車', family: 'police', look: '白い自転車に、おまわりさん（紺の制服と帽子）。前にかご、後ろに白い箱', checked: false },
-  { key: 'v-k9', name: 'けいさつけん ゆそうしゃ', label: '警察犬輸送車', family: 'police', look: '白黒のワゴン。後ろの窓から警察犬の顔、横に足あとのしるし、屋根に赤いランプ', checked: false },
+  { key: 'v-keirabike', name: 'けいらよう じてんしゃ', label: '警ら用自転車', family: 'police', look: '白い自転車に、おまわりさん（紺の制服と帽子）。前にかご、後ろに白い箱', checked: true },
+  { key: 'v-k9', name: 'けいさつけん ゆそうしゃ', label: '警察犬輸送車', family: 'police', look: '白黒のワゴン。後ろの窓から警察犬の顔、横に足あとのしるし、屋根に赤いランプ', checked: true },
   { key: 'v-riotbus', name: 'おおがた ゆそうしゃ', label: '大型輸送車', family: 'police', look: '警察官をたくさん運ぶ紺色の大きなバス、白い帯、窓に金あみ', checked: true },
-  { key: 'v-policetow', name: 'けいさつの レッカーしゃ', label: '警察のレッカー車', family: 'police', look: '白黒のトラック。後ろのクレーンのフックで車をつって運ぶ。屋根に赤いランプ', checked: false },
-  { key: 'v-keibitei', name: 'けいびてい', label: '警備艇', family: 'police', look: '白い船に紺の帯。操舵室の上に赤いランプ。川を走る警察の船', checked: false },
-  { key: 'v-policeheli', name: 'けいさつヘリコプター', label: '警察ヘリコプター', family: 'police', look: '白いヘリコプターに青い帯、おなかにサーチライト', checked: false },
+  { key: 'v-policetow', name: 'けいさつの レッカーしゃ', label: '警察のレッカー車', family: 'police', look: '白黒のトラック。後ろのクレーンのフックで車をつって運ぶ。屋根に赤いランプ', checked: true },
+  { key: 'v-keibitei', name: 'けいびてい', label: '警備艇', family: 'police', look: '白い船に紺の帯。操舵室の上に赤いランプ。川を走る警察の船', checked: true },
+  { key: 'v-policeheli', name: 'けいさつヘリコプター', label: '警察ヘリコプター', family: 'police', look: '白いヘリコプターに青い帯、おなかにサーチライト', checked: true },
 
   // ── バスのなかま（会社の色やマークはまねず、オリジナルの色にする）
   { key: 'bus', name: 'ろせんバス', label: '路線バス', family: 'bus', look: 'いまのバス。前と中に扉、窓が4つ並ぶ', checked: true },

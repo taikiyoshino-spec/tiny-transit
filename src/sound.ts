@@ -144,7 +144,10 @@ let protectedUntil = 0; // この時刻までは、大事な声を、ほかの�
  * 日本語と英語をつづけて読む（「えいごで きくよ」→「Where is the bus?」）。
  * 問題文なので、ほかの声に消されないようにする
  */
-export function sayParts(parts: Array<{ text: string; en?: boolean }>, onEnd?: () => void): void {
+export function sayParts(
+  parts: Array<{ text: string; en?: boolean; stress?: boolean; onStart?: () => void }>,
+  onEnd?: () => void,
+): void {
   // 読み終わったら onEnd を1回だけ呼ぶ（合図が来ない端末のために、長さの見積もりでも呼ぶ）
   let done = false;
   const finish = () => {
@@ -164,11 +167,13 @@ export function sayParts(parts: Array<{ text: string; en?: boolean }>, onEnd?: (
   parts.forEach((p, i) => {
     const u = new SpeechSynthesisUtterance(p.text);
     u.lang = p.en ? 'en-US' : 'ja-JP';
-    u.rate = p.en ? 0.8 : 0.9;
-    u.pitch = 1.2;
+    // stress：色や乗り物の名前。ゆっくり、少し高く読んで目立たせる
+    u.rate = p.stress ? 0.6 : p.en ? 0.8 : 0.9;
+    u.pitch = p.stress ? 1.4 : 1.2;
+    if (p.onStart) u.onstart = p.onStart;
     const voice = p.en ? en : ja;
     if (voice) u.voice = voice;
-    length += p.text.length * (p.en ? 90 : 220);
+    length += p.text.length * (p.stress ? 140 : p.en ? 90 : 220) + (p.stress ? 300 : 0);
     if (i === parts.length - 1) {
       u.onend = () => {
         protectedUntil = Math.min(protectedUntil, performance.now() + 300);
