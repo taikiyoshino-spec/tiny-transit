@@ -57,7 +57,7 @@ export const VARIANTS: Variant[] = [
     look: 'はしごが途中で「く」の字に曲がって、少し持ち上がっている',
     checked: false,
   },
-  { key: 'v-chemical', name: 'かがくしょうぼうしゃ', label: '化学消防車', family: 'fire', look: '四角い赤い車体を黒い線で引きしめた形。屋根に大きな泡のノズル、黄色と黒の帯', checked: false },
+  { key: 'v-chemical', name: 'かがくしょうぼうしゃ', label: '化学消防車', family: 'fire', look: '空港の大きな化学消防車の形。前に大きく傾いた窓、屋根の長い放水銃、銀色のシャッター、大きなタイヤ3列', checked: false },
   {
     key: 'v-rescue',
     name: 'きゅうじょこうさくしゃ',
@@ -307,40 +307,93 @@ export function makeVariantTextures(scene: Phaser.Scene): void {
     wheels(g, [26, 46, 124], 68, 9);
   });
 
-  // 化学消防車：黒い線で引きしめた、四角くてかっこいい形。屋根に大きな泡のノズル、黄色と黒の帯、丸いタンク
-  bake(scene, 'v-chemical', 120, 66, (g) => {
-    // 車体（赤）と、下の黒いすそ
-    g.fillStyle(0xdc2626).fillRect(4, 18, 112, 34);
-    g.fillStyle(0x111827).fillRect(4, 44, 112, 8);
-    // 運転席：黒い窓わくと、角ばった窓
-    g.fillStyle(0xdc2626).fillRect(82, 6, 34, 30);
-    g.fillStyle(0x111827).fillRect(88, 10, 24, 14);
-    g.fillStyle(0x7dd3fc).fillRect(90, 12, 20, 10);
-    g.fillStyle(0xffffff, 0.6).fillTriangle(92, 13, 100, 13, 92, 19);
-    g.fillStyle(0x111827).fillRect(80, 18, 3, 10); // ミラー
-    g.fillStyle(0xfde047).fillCircle(114, 40, 3);
-    // 四角い箱（タンクの入れ物）と、その上の通路
-    g.fillStyle(0xb91c1c).fillRect(10, 10, 66, 14);
-    g.lineStyle(2, 0x111827).strokeRect(10, 10, 66, 14);
-    g.fillStyle(0x111827).fillRect(14, 8, 58, 2);
-    // 横の道具箱（黒いシャッターの線）
-    g.lineStyle(1.5, 0x111827, 0.8);
-    for (const x of [8, 30, 52]) g.strokeRect(x, 26, 20, 12);
-    g.lineStyle(1, 0x7f1d1d);
-    for (let y = 29; y < 38; y += 3) g.lineBetween(9, y, 27, y).lineBetween(31, y, 49, y).lineBetween(53, y, 71, y);
-    // 黄色と黒の帯
-    g.fillStyle(0xfacc15).fillRect(4, 39, 112, 4);
-    g.fillStyle(0x111827);
-    for (let x = 6; x < 114; x += 12) g.fillTriangle(x, 43, x + 5, 39, x + 8, 39).fillTriangle(x, 43, x + 8, 39, x + 3, 43);
-    // 大きな泡のノズル（放水銃）
-    g.fillStyle(0x374151).fillRect(40, 0, 7, 11);
-    g.fillStyle(0x9ca3af).fillRect(42, 0, 32, 6);
-    g.fillStyle(0x111827).fillRect(70, 0, 5, 6);
-    g.fillStyle(0xffffff).fillCircle(80, 3, 3).fillCircle(86, 5, 2.5).fillCircle(84, 0, 2);
-    siren(g, 90, 0, 18);
+  // 化学消防車（空港の大きな化学消防車のイメージ）：いちばん前に大きく傾いた窓の運転席、
+  // 屋根の長い放水銃、前のバンパーにも放水銃、横に銀色のシャッター、大きなタイヤが3列。ロゴは描かない
+  bake(scene, 'v-chemical', 136, 84, (g) => {
+    const red = 0xef3b2c;
+    // 車体の下（黒いシャーシ）
+    g.fillStyle(0x1f2937).fillRect(10, 56, 104, 8);
+    // 後ろの大きな箱（上の後ろの角だけ少し落とす）
+    g.fillStyle(red).fillPoints(
+      [
+        { x: 8, y: 22 },
+        { x: 14, y: 16 },
+        { x: 98, y: 16 },
+        { x: 98, y: 60 },
+        { x: 8, y: 60 },
+      ],
+      true,
+    );
+    // 銀色のシャッター
+    g.fillStyle(0xd1d5db).fillRect(16, 22, 30, 32).fillRect(52, 22, 22, 14).fillRect(52, 40, 22, 14).fillRect(80, 22, 12, 22);
+    g.lineStyle(1, 0x9ca3af);
+    for (let y = 25; y < 54; y += 3) g.lineBetween(16, y, 46, y);
+    for (let y = 25; y < 36; y += 3) g.lineBetween(52, y, 74, y);
+    for (let y = 43; y < 54; y += 3) g.lineBetween(52, y, 74, y);
+    for (let y = 25; y < 44; y += 3) g.lineBetween(80, y, 92, y);
+    // 運転席：前に大きく傾いた窓
+    g.fillStyle(red).fillPoints(
+      [
+        { x: 96, y: 20 },
+        { x: 112, y: 20 },
+        { x: 130, y: 46 },
+        { x: 130, y: 62 },
+        { x: 96, y: 62 },
+      ],
+      true,
+    );
+    g.fillStyle(0x111827).fillPoints(
+      [
+        { x: 100, y: 24 },
+        { x: 111, y: 24 },
+        { x: 126, y: 45 },
+        { x: 100, y: 45 },
+      ],
+      true,
+    );
+    g.fillStyle(0x7dd3fc).fillPoints(
+      [
+        { x: 102, y: 26 },
+        { x: 110, y: 26 },
+        { x: 123, y: 43 },
+        { x: 102, y: 43 },
+      ],
+      true,
+    );
+    g.fillStyle(0xffffff, 0.6).fillTriangle(104, 28, 110, 28, 104, 36);
+    g.lineStyle(2, 0x111827).lineBetween(108, 26, 108, 43); // 窓のわく
+    // ミラー
+    g.fillStyle(0x111827).fillRect(126, 30, 3, 12).fillRect(124, 30, 6, 2);
+    // 前のバンパーと、バンパーの放水銃
+    g.fillStyle(0x111827).fillRect(110, 58, 22, 6);
+    g.fillStyle(0x9ca3af).fillRect(128, 54, 7, 3);
+    g.fillStyle(0xfde047).fillRect(126, 49, 4, 3);
+    // 屋根の長い放水銃（運転席の上から、前に向かってななめ上へ）
+    g.fillStyle(red).fillRect(98, 12, 14, 8);
+    g.lineStyle(5, red).lineBetween(106, 13, 128, 2);
+    g.lineStyle(2, 0x111827).lineBetween(106, 13, 128, 2);
+    g.fillStyle(0x374151).fillRect(126, 0, 6, 5);
+    // 赤いランプ
+    g.fillStyle(0xef4444).fillRect(84, 11, 10, 5);
+    g.fillStyle(0xfecaca).fillRect(86, 12, 3, 2);
     // 輪郭
-    g.lineStyle(2, 0x111827, 0.7).strokeRect(4, 18, 112, 34).strokeRect(82, 6, 34, 12);
-    wheels(g, [24, 48, 98], 53, 10);
+    g.lineStyle(2, 0x7f1d1d, 0.8);
+    g.strokePoints(
+      [
+        { x: 8, y: 22 },
+        { x: 14, y: 16 },
+        { x: 98, y: 16 },
+        { x: 98, y: 60 },
+        { x: 8, y: 60 },
+      ],
+      true,
+    );
+    // 大きなタイヤ3列（後ろの2本は並ぶ）
+    for (const x of [30, 60, 112]) {
+      g.fillStyle(0x111827).fillCircle(x, 68, 14);
+      g.fillStyle(0x4b5563).fillCircle(x, 68, 6);
+      g.fillStyle(0x111827).fillCircle(x, 68, 2.5);
+    }
   });
 
   // 救助工作車：背の高い箱型。横にシャッター、前にウインチ、後ろにクレーン
