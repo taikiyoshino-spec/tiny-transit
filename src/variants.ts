@@ -57,7 +57,7 @@ export const VARIANTS: Variant[] = [
     look: 'はしごが途中で「く」の字に曲がって、少し持ち上がっている',
     checked: false,
   },
-  { key: 'v-chemical', name: 'かがくしょうぼうしゃ', label: '化学消防車', family: 'fire', look: '空港の大きな化学消防車の形。前に大きく傾いた黒い窓、屋根の長い放水銃、銀色のシャッター、大きなタイヤ3列', checked: false },
+  { key: 'v-chemical', name: 'かがくしょうぼうしゃ', label: '化学消防車', family: 'fire', look: '空港の大きな化学消防車の形。前に大きく傾いた黒い窓、屋根の長い放水銃、銀色のシャッター、大きなタイヤ3列', checked: true },
   {
     key: 'v-rescue',
     name: 'きゅうじょこうさくしゃ',
@@ -81,7 +81,7 @@ export const VARIANTS: Variant[] = [
 
   // ── パトカーのなかま
   { key: 'police', name: 'パトカー', label: 'パトカー', family: 'police', look: 'いまのパトカー。上が白、下が黒、屋根に赤いランプ', checked: true },
-  { key: 'v-unmarked', name: 'ふくめんパトカー', label: '覆面パトカー', family: 'police', look: 'ふつうの色の車。屋根から赤いランプが飛び出す', checked: false },
+  { key: 'v-unmarked', name: 'ふくめんパトカー', label: '覆面パトカー', family: 'police', look: 'ふつうの色の車。屋根から赤いランプが飛び出す', checked: true },
   { key: 'v-shirobai', name: 'しろバイ', label: '白バイ', family: 'police', look: '白い大きなバイク。前に風よけと赤いランプ、横に白い箱', checked: false },
   { key: 'v-minipato', name: 'ミニパトカー', label: 'ミニパトカー', family: 'police', look: '小さくて背の高い白黒の車、屋根に赤いランプ', checked: false },
   { key: 'v-accident', name: 'じこしょりしゃ', label: '事故処理車', family: 'police', look: '白黒のトラック。屋根の上に大きな表示板（黄色い矢印）', checked: false },
