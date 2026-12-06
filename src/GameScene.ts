@@ -124,6 +124,20 @@ const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fir
 const FIRST_INCIDENT = 20;
 const nextIncident = () => 40 + Math.random() * 30;
 
+// 1日に遊ぶ問題の回数。これだけクリアすると夕方になり、まちが眠る（次の日の朝4時まで）
+const MISSIONS_PER_DAY = 3;
+// 最後の問題のあと、カードを使い切らなくても夜になるまでの秒数
+const NIGHT_AFTER_LAST = 120;
+// 保護者が月を長押しすると、もう一度遊べる（ミリ秒）
+const WAKE_HOLD_MS = 3000;
+// もどすボタンの下（左の「ひろげる」ボタンと重ならない高さ）
+const SUN = { x: 60, y: 218 };
+/** きょうの日付。朝4時で次の日になる */
+const today = () => {
+  const d = new Date(Date.now() - 4 * 3600 * 1000);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+};
+
 // 事件ごとの、乗り物・建物・ことば
 const INCIDENT: Record<Responder, { start: string; go: string; done: string }> = {
   ambulance: {
@@ -291,6 +305,16 @@ export class GameScene extends Phaser.Scene {
   private layerMode: 'map' | 'ui' | 'top' = 'map'; // これから作る物を、どのカメラで写すか
   private view = { x: 0, y: 0 }; // 見えている場所の左上のマス
   private arrows = new Map<Dir, { state: 'move' | 'grow'; view: Phaser.GameObjects.Container }>();
+  // きょうの問題の回数と、夜（眠ったまち）
+  private dayDate = today();
+  private missionsDone = 0;
+  private nightPending = false; // 最後の問題が終わって、夜を待っているところ
+  private nightAt = 0; // この時刻（秒）を過ぎたら、カードが残っていても夜にする
+  private sleeping = false;
+  private nightObjs: Phaser.GameObjects.GameObject[] = [];
+  private sunGfx!: Phaser.GameObjects.Graphics;
+  private sleepSaidAt = -99999;
+  private wakeHold: Phaser.Time.TimerEvent | null = null;
   private growHintSaid = false;
 
   constructor() {
@@ -307,6 +331,7 @@ export class GameScene extends Phaser.Scene {
       this.hand = normalizeStock(saved.hand);
       this.progress = { ...defaultProgress(), ...saved.progress };
       this.graduated = saved.graduated ?? [];
+      if (saved.day?.date === this.dayDate) this.missionsDone = saved.day.done;
     } else {
       this.tiles = createMap();
       this.hand = firstHand();
@@ -325,6 +350,7 @@ export class GameScene extends Phaser.Scene {
         .lineStyle(6, 0x6aa84f)
         .strokeRoundedRect(MAP_X - 3, MAP_Y - 3, VIEW_W + 6, VIEW_H + 6, 10);
       this.createUndoButton();
+      this.createSunMeter();
       this.createMissionButton();
       this.createPageButtons();
     });
@@ -335,6 +361,8 @@ export class GameScene extends Phaser.Scene {
     this.renderAllCards();
     this.refreshCards();
     for (const v of saved?.vehicles ?? []) this.spawnVehicle(v.kind, v.x, v.y, false, v.up);
+    // きょうの分を遊び終わっていたら、眠ったまちから始める。最後の問題のあと夜を待っていたときも夜にする
+    if (saved?.day?.date === this.dayDate && (saved.day.asleep || this.missionsDone >= MISSIONS_PER_DAY)) this.startNight(false);
 
     this.input.on('pointerdown', this.onDown, this);
     this.input.on('pointermove', this.onMove, this);
@@ -344,6 +372,9 @@ export class GameScene extends Phaser.Scene {
 
   update(_time: number, deltaMs: number): void {
     const dt = Math.min(deltaMs, 100) / 1000;
+    // 眠ったまちでは、乗り物も事件も止まる
+    if (this.sleeping) return;
+    if (this.nightPending && this.readyForNight()) this.startNight(true);
     this.updateGates(dt);
     for (const v of this.vehicles) {
       if (v.kind === 'boat') this.stepBoat(v, dt);
@@ -358,6 +389,11 @@ export class GameScene extends Phaser.Scene {
   // ───────────────────────── 入力
 
   private onDown(p: Phaser.Input.Pointer): void {
+    if (this.sleeping) {
+      this.press = null;
+      this.onSleepingDown(p);
+      return;
+    }
     this.dragging = false;
     this.painting = false;
     this.paintedCount = 0;
@@ -496,7 +532,7 @@ export class GameScene extends Phaser.Scene {
     } else if (press.kind === 'pageUp' || press.kind === 'pageDown') {
       this.turnPage(press.kind === 'pageUp' ? -1 : 1);
     } else if (press.kind === 'mission') {
-      if (this.hitMission(p.x, p.y)) this.openMission();
+      if (this.hitMission(p.x, p.y)) this.openMissionOrNight();
     } else if (press.kind === 'arrow') {
       if (press.dir && this.arrowAt(p.x, p.y) === press.dir) this.onArrow(press.dir);
     } else {
@@ -508,7 +544,7 @@ export class GameScene extends Phaser.Scene {
     const card = this.slotCard(slot);
     // 空いている枠をさわったら、ミッションでカードをもらいに行く
     if (!card) {
-      this.openMission();
+      this.openMissionOrNight();
       return;
     }
     const kind = card.kind;
@@ -906,6 +942,7 @@ export class GameScene extends Phaser.Scene {
       progress: this.progress,
       graduated: this.graduated,
       view: { ...this.view },
+      day: { date: this.dayDate, done: this.missionsDone, asleep: this.sleeping || undefined },
     };
   }
 
@@ -1706,7 +1743,9 @@ export class GameScene extends Phaser.Scene {
       const view = this.inLayer('top', () => this.makeArrow(dir, state));
       this.arrows.set(dir, { state, view });
     }
-    if (anyGrow && !this.growHintSaid) {
+    // 眠ったまちでは、動かす・広げるボタンを出さない
+    for (const a of this.arrows.values()) a.view.setVisible(!this.sleeping);
+    if (anyGrow && !this.growHintSaid && !this.sleeping) {
       this.growHintSaid = true;
       this.time.delayedCall(800, () => say('まちが いっぱいに なってきたね。みどりの ボタンで まちを ひろげられるよ'));
     }
@@ -2139,6 +2178,7 @@ export class GameScene extends Phaser.Scene {
   /** おうちがあれば、ときどき1けん事件が起きる。ミッション中や動かしている最中は進めない */
   private tickIncident(dt: number): void {
     if (this.incidents.size || this.dispatching || this.moving || this.scene.isActive('mission')) return;
+    if (this.nightPending || this.sleeping) return;
     if (!this.tiles.some((t) => t.building === 'house')) return;
     this.incidentTimer -= dt;
     if (this.incidentTimer > 0) return;
@@ -2741,6 +2781,201 @@ export class GameScene extends Phaser.Scene {
     this.missionBtn = this.add.container(MISSION.x, MISSION.y, [g, star, label, word]).setDepth(1000);
   }
 
+  // ───────────────────────── きょうの回数と、夜（眠ったまち）
+
+  /** 左の太陽のメーター。問題をクリアするごとに太陽が沈んでいき、空が夕焼けになる */
+  private createSunMeter(): void {
+    this.sunGfx = this.add.graphics().setDepth(1000);
+    this.drawSunMeter();
+  }
+
+  private drawSunMeter(): void {
+    const g = this.sunGfx;
+    const k = Math.min(this.missionsDone, MISSIONS_PER_DAY) / MISSIONS_PER_DAY;
+    const { x, y } = SUN;
+    const sky = Phaser.Display.Color.Interpolate.ColorWithColor(
+      Phaser.Display.Color.ValueToColor(0x7dd3fc),
+      Phaser.Display.Color.ValueToColor(0xfb923c),
+      100,
+      k * 100,
+    );
+    g.clear();
+    g.fillStyle(0x000000, 0.1).fillRoundedRect(x - 44 + 3, y - 56 + 4, 88, 112, 18);
+    g.fillStyle(Phaser.Display.Color.GetColor(sky.r, sky.g, sky.b)).fillRoundedRect(x - 44, y - 56, 88, 112, 18);
+    // 太陽：上から、地面の線までしずんでいく
+    const sy = y - 32 + k * 52;
+    const sx = x - 16 + k * 22;
+    const sun = k < 0.5 ? 0xfde047 : k < 1 ? 0xfb923c : 0xef4444;
+    g.fillStyle(0xffffff, 0.35).fillCircle(sx, sy, 18);
+    g.fillStyle(sun).fillCircle(sx, sy, 13);
+    // 地面（太陽より手前）
+    g.fillStyle(0x86efac).fillRoundedRect(x - 44, y + 20, 88, 36, { tl: 0, tr: 0, bl: 18, br: 18 });
+    g.fillStyle(0x4ade80).fillEllipse(x - 18, y + 22, 50, 16).fillEllipse(x + 22, y + 24, 44, 12);
+    // いくつ終わったか（下の丸）
+    for (let i = 0; i < MISSIONS_PER_DAY; i++) {
+      const cx = x + (i - (MISSIONS_PER_DAY - 1) / 2) * 24;
+      g.fillStyle(0xffffff).fillCircle(cx, y + 40, 8);
+      if (i < this.missionsDone) g.fillStyle(0xf59e0b).fillCircle(cx, y + 40, 6);
+    }
+    g.lineStyle(3, 0xffffff, 0.9).strokeRoundedRect(x - 44, y - 56, 88, 112, 18);
+  }
+
+  /** 問題を1回クリアした */
+  private countMission(): void {
+    this.missionsDone++;
+    this.drawSunMeter();
+    this.save();
+    if (this.missionsDone === MISSIONS_PER_DAY - 1) {
+      this.time.delayedCall(1800, () => say('つぎの もんだいで、きょうは おしまいだよ'));
+    } else if (this.missionsDone >= MISSIONS_PER_DAY) {
+      this.nightPending = true;
+      this.nightAt = this.time.now / 1000 + NIGHT_AFTER_LAST;
+      this.time.delayedCall(1800, () => say('きょうの もんだいは おしまい。カードを おいたら、よるに なるよ'));
+    }
+  }
+
+  /** 夜を待っているときに星のボタンを押したら、問題の代わりに夜にする */
+  private openMissionOrNight(): void {
+    if (this.nightPending) {
+      if (!this.moving && !this.incidents.size && !this.dispatching) this.startNight(true);
+      return;
+    }
+    this.openMission();
+  }
+
+  /** カードを使い切ったか、しばらくたったら夜にする（何かを動かしている最中や出動中は待つ） */
+  private readyForNight(): boolean {
+    if (this.moving || this.painting || this.dragging || this.incidents.size || this.dispatching) return false;
+    if (this.scene.isActive('mission')) return false;
+    return this.hand.length === 0 || this.time.now / 1000 >= this.nightAt;
+  }
+
+  /** 夕方から夜になって、乗り物がおうちに帰り、まちが眠る。animate しないときは、すぐ夜の絵にする */
+  private startNight(animate: boolean): void {
+    if (this.sleeping) return;
+    this.sleeping = true;
+    this.nightPending = false;
+    this.select(null, false);
+    townQuiet = true;
+    this.updateArrows();
+    this.save();
+    const world = { x: MAP_X, y: MAP_Y, w: COLS * TILE, h: ROWS * TILE };
+    const keep = <T extends Phaser.GameObjects.GameObject>(o: T): T => {
+      this.nightObjs.push(o);
+      return o;
+    };
+
+    // 夕焼け → 夜。地図の上と、まわり（ボタンやカード）の両方を暗くする
+    const sunset = keep(this.add.rectangle(world.x, world.y, world.w, world.h, 0xf97316, 0).setOrigin(0).setDepth(3000));
+    const nightMap = keep(this.add.rectangle(world.x, world.y, world.w, world.h, 0x0b1640, 0).setOrigin(0).setDepth(3001));
+    const nightUi = this.inLayer('ui', () => keep(this.add.rectangle(0, 0, 1280, 720, 0x0b1640, 0).setOrigin(0).setDepth(5000)));
+    const fade = (target: Phaser.GameObjects.Rectangle, to: number, delay: number, duration: number) => {
+      if (!animate) target.setFillStyle(target.fillColor, to);
+      else this.tweens.add({ targets: target, fillAlpha: to, delay, duration });
+    };
+    fade(sunset, 0.28, 0, 1500);
+    fade(sunset, 0, 3000, 1500);
+    fade(nightMap, 0.55, 2400, 2200);
+    fade(nightUi, 0.6, 2400, 2200);
+
+    // 乗り物は、おうちに帰っていく（だんだん消える）
+    for (const v of this.vehicles) {
+      const head = this.heads.get(v);
+      const targets = head ? [v.sprite, head] : [v.sprite];
+      if (!animate) targets.forEach((t) => t.setAlpha(0));
+      else this.tweens.add({ targets, alpha: 0, delay: 1200, duration: 1600 });
+    }
+
+    // 建物の窓に明かりがつく
+    let k = 0;
+    for (const [i, sprite] of this.buildingSprites) {
+      const t = this.tiles[i];
+      if (!t || t.building === 'tree' || t.building === 'busstop') continue;
+      const glow = keep(this.add.circle(sprite.x, sprite.y, 34, 0xfde68a, 0.35).setDepth(3002).setAlpha(0));
+      const lamp = keep(this.add.rectangle(sprite.x, sprite.y - 4, 14, 12, 0xfde047).setDepth(3003).setAlpha(0));
+      if (!animate) [glow, lamp].forEach((o) => o.setAlpha(1));
+      else this.tweens.add({ targets: [glow, lamp], alpha: 1, delay: 3600 + (k++ % 12) * 180, duration: 400 });
+    }
+
+    // 星と、月の札（月を長押しすると朝になる。保護者用）
+    this.inLayer('ui', () => {
+      for (let n = 0; n < 40; n++) {
+        const star = keep(
+          this.add.circle(Phaser.Math.Between(10, 1270), Phaser.Math.Between(10, 710), Phaser.Math.Between(1, 3), 0xffffff).setDepth(5001).setAlpha(0),
+        );
+        if (!animate) star.setAlpha(0.9);
+        else this.tweens.add({ targets: star, alpha: 0.9, delay: 3800 + n * 40, duration: 500 });
+      }
+    });
+    this.inLayer('top', () => {
+      const panel = this.add.container(640, 360).setDepth(6000).setAlpha(0);
+      const g = this.add.graphics();
+      g.fillStyle(0x1e293b, 0.85).fillRoundedRect(-230, -110, 460, 220, 30);
+      g.fillStyle(0xfef08a).fillCircle(-120, 0, 52);
+      g.fillStyle(0x1e293b).fillCircle(-96, -18, 46);
+      const words = this.add
+        .text(50, -24, 'おやすみなさい', { fontFamily: 'sans-serif', fontSize: '40px', color: '#ffffff', fontStyle: 'bold' })
+        .setOrigin(0.5);
+      const sub = this.add
+        .text(50, 34, 'また あしたね', { fontFamily: 'sans-serif', fontSize: '28px', color: '#cbd5e1' })
+        .setOrigin(0.5);
+      const zzz = this.add.text(-70, -86, 'Z z z', { fontFamily: 'sans-serif', fontSize: '26px', color: '#fef08a', fontStyle: 'bold' });
+      panel.add([g, words, sub, zzz]);
+      keep(panel);
+      if (!animate) panel.setAlpha(1);
+      else this.tweens.add({ targets: panel, alpha: 1, delay: 4600, duration: 600 });
+      this.tweens.add({ targets: zzz, y: zzz.y - 8, alpha: 0.4, duration: 1200, yoyo: true, repeat: -1 });
+    });
+
+    if (animate) {
+      rawSay('ゆうがたに なったよ。みんな おうちに かえるよ', true);
+      this.time.delayedCall(5200, () => {
+        if (this.sleeping) rawSay('みんな おやすみ。また あしたね', true);
+      });
+    }
+  }
+
+  /** 眠ったまちをさわったとき。月（まんなかの札の左）を長押しすると朝になる */
+  private onSleepingDown(p: Phaser.Input.Pointer): void {
+    const onMoon = Phaser.Math.Distance.Between(p.x, p.y, 640 - 120, 360) <= 70;
+    if (onMoon) {
+      this.wakeHold?.remove();
+      this.wakeHold = this.time.delayedCall(WAKE_HOLD_MS, () => {
+        this.wakeHold = null;
+        if (p.isDown) this.wakeUp();
+      });
+      this.input.once('pointerup', () => {
+        this.wakeHold?.remove();
+        this.wakeHold = null;
+      });
+    }
+    if (this.time.now - this.sleepSaidAt > 4000) {
+      this.sleepSaidAt = this.time.now;
+      rawSay('みんな ねてるよ。また あしたね');
+    }
+  }
+
+  /** 朝になる（保護者が月を長押ししたとき） */
+  private wakeUp(): void {
+    if (!this.sleeping) return;
+    for (const o of this.nightObjs) o.destroy();
+    this.nightObjs = [];
+    for (const v of this.vehicles) {
+      v.sprite.setAlpha(1);
+      this.heads.get(v)?.setAlpha(1);
+    }
+    this.sleeping = false;
+    this.nightPending = false;
+    this.dayDate = today();
+    this.missionsDone = 0;
+    townQuiet = false;
+    this.drawSunMeter();
+    this.updateArrows();
+    this.save();
+    sfx.fanfare();
+    say('おはよう！', true);
+  }
+
   /** 星のボタンか、その下の「もんだい」の札をさわったか */
   private hitMission(px: number, py: number): boolean {
     if (Phaser.Math.Distance.Between(px, py, MISSION.x, MISSION.y) <= MISSION.r + 10) return true;
@@ -2783,6 +3018,7 @@ export class GameScene extends Phaser.Scene {
             townQuiet = false;
             this.input.enabled = true;
             this.grow(grow);
+            this.countMission();
           }
         : undefined,
       rewards: grow ? [] : rewardChoices(this.tiles, this.missingForIncident()),
@@ -2805,6 +3041,7 @@ export class GameScene extends Phaser.Scene {
         this.undoBtn.setAlpha(0.4);
         this.input.enabled = true;
         this.refreshCards();
+        this.countMission();
         this.save();
       },
       onClose: () => {

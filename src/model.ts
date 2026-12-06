@@ -116,6 +116,7 @@ export interface SaveData {
   progress?: Progresses; // ミッションの種類ごとの難しさ
   graduated?: MissionType[]; // まちを広げる問題で、いちばん上の段をクリアした種類（もう広げる問題には出ない）
   view?: { x: number; y: number }; // 見えている場所の左上のマス
+  day?: { date: string; done: number; asleep?: boolean }; // きょう（朝4時で切りかわる）クリアした問題の回数と、まちが眠ったか
 }
 
 export const CARD_INFO: Record<CardKind, { name: string; uses: number; category: Category }> = {
