@@ -93,23 +93,23 @@ export const VARIANTS: Variant[] = [
   { key: 'v-policeheli', name: 'けいさつヘリコプター', label: '警察ヘリコプター', family: 'police', look: '白いヘリコプターに青い帯、おなかにサーチライト', checked: false },
 
   // ── バスのなかま（会社の色やマークはまねず、オリジナルの色にする）
-  { key: 'bus', name: 'ろせんバス', label: '路線バス', family: 'bus', look: 'いまのバス。前と中に扉、窓が4つ並ぶ', checked: false },
-  { key: 'v-community', name: 'コミュニティバス', label: 'コミュニティバス', family: 'bus', look: '小さくて丸っこいバス。窓は2つ、前が大きな窓', checked: false },
-  { key: 'v-articulated', name: 'れんせつバス', label: '連節バス', family: 'bus', look: '2つの車体が、まんなかのじゃばらでつながった長いバス。タイヤ3つ', checked: false },
-  { key: 'v-doubledecker', name: 'にかいだてバス', label: '二階建てバス', family: 'bus', look: '背が高く、窓が上と下の2段', checked: false },
+  { key: 'bus', name: 'ろせんバス', label: '路線バス', family: 'bus', look: 'いまのバス。前と中に扉、窓が4つ並ぶ', checked: true },
+  { key: 'v-community', name: 'コミュニティバス', label: 'コミュニティバス', family: 'bus', look: '小さくて丸っこいバス。窓は2つ、前が大きな窓', checked: true },
+  { key: 'v-articulated', name: 'れんせつバス', label: '連節バス', family: 'bus', look: '2つの車体が、まんなかのじゃばらでつながった長いバス。タイヤ3つ', checked: true },
+  { key: 'v-doubledecker', name: 'にかいだてバス', label: '二階建てバス', family: 'bus', look: '背が高く、窓が上と下の2段', checked: true },
   {
     key: 'v-highwaybus',
     name: 'こうそくバス',
     label: '高速バス',
     family: 'bus',
     look: '背の高い大きなバス。前と横にオレンジの行き先表示、窓の列にトイレの窓のない所、下に荷物入れの扉',
-    checked: false,
+    checked: true,
   },
-  { key: 'v-opentop', name: 'かんこうバス', label: '観光バス', family: 'bus', look: '2階に屋根がない（オープントップ）。手すりの中にお客さんが座っている', checked: false },
-  { key: 'v-kindergarten', name: 'ようちえんバス', label: '幼稚園バス', family: 'bus', look: '黄色い小さなバス。丸い窓から子どもの顔', checked: false },
-  { key: 'v-bonnet', name: 'ボンネットバス', label: 'ボンネットバス', family: 'bus', look: '昔のバス。前にエンジンの鼻（ボンネット）がつき出て、丸いライト。クリームと赤の2色', checked: false },
-  { key: 'v-amphibus', name: 'すいりくりょうようバス', label: '水陸両用バス', family: 'bus', look: '下が船の形（前がとがる）のバス。タイヤもあって、川にも道にも行ける', checked: false },
-  { key: 'v-rampbus', name: 'ランプバス', label: 'ランプバス', family: 'bus', look: '空港で飛行機まで運ぶ、低くて横に長いバス。横に扉が4つ', checked: false },
+  { key: 'v-opentop', name: 'かんこうバス', label: '観光バス', family: 'bus', look: '2階に屋根がない（オープントップ）。手すりの中にお客さんが座っている', checked: true },
+  { key: 'v-kindergarten', name: 'ようちえんバス', label: '幼稚園バス', family: 'bus', look: '黄色い小さなバス。丸い窓から子どもの顔', checked: true },
+  { key: 'v-bonnet', name: 'ボンネットバス', label: 'ボンネットバス', family: 'bus', look: '昔のバス。前にエンジンの鼻（ボンネット）がつき出て、丸いライト。クリームと赤の2色', checked: true },
+  { key: 'v-amphibus', name: 'すいりくりょうようバス', label: '水陸両用バス', family: 'bus', look: '下が船の形（前がとがる）のバス。タイヤもあって、川にも道にも行ける', checked: true },
+  { key: 'v-rampbus', name: 'ランプバス', label: 'ランプバス', family: 'bus', look: '空港で飛行機まで運ぶ、低くて横に長いバス。横に扉が4つ', checked: true },
 
   // ── 高速道路のなかま（黄色い車体、黄色い回転灯）
   { key: 'v-roadpatrol', name: 'どうろパトロールカー', label: '道路パトロールカー', family: 'highway', look: '黄色いワゴン。屋根に黒い表示板と、両はしに黄色いランプ', checked: false },
