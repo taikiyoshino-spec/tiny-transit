@@ -64,6 +64,12 @@ export const sfx = {
   },
   water: () => tone(1400, 0, 0.5, 'sine', 0.12, 300),
   ding: () => tone(1180, 0, 0.12, 'square', 0.05),
+  ambulance: () => {
+    for (let k = 0; k < 2; k++) {
+      tone(960, k * 0.6, 0.28, 'sine', 0.16);
+      tone(770, k * 0.6 + 0.3, 0.28, 'sine', 0.16);
+    }
+  },
   police: () => {
     tone(620, 0, 0.45, 'triangle', 0.14, 980);
     tone(980, 0.45, 0.45, 'triangle', 0.14, 620);

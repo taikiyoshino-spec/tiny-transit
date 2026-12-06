@@ -117,26 +117,17 @@ export function makeTextures(scene: Phaser.Scene): void {
   });
 
   // 消防署（オリジナルの絵。赤い車庫の扉と見張り台）
-  // 扉が閉まった絵と、消防車が入って扉が開いた絵（開いた中に消防車を重ねて描く）
-  const fireStation = (open: boolean) => (g: G) => {
-    g.fillStyle(0xf3e8d2).fillRect(30, 38, 62, 52);
-    g.fillStyle(0xdc2626).fillRect(26, 30, 70, 12);
-    if (open) {
-      g.fillStyle(0x374151).fillRoundedRect(38, 50, 46, 40, { tl: 6, tr: 6, bl: 0, br: 0 });
-      g.fillStyle(0xb91c1c).fillRect(38, 50, 46, 7);
-    } else {
-      g.fillStyle(0xb91c1c).fillRoundedRect(40, 52, 42, 38, { tl: 6, tr: 6, bl: 0, br: 0 });
-      g.fillStyle(0xffffff, 0.8);
-      for (const y of [60, 68, 76, 84]) g.fillRect(44, y, 34, 3);
-    }
-    // 見張り台と鐘
-    g.fillStyle(0xe5d5b5).fillRect(8, 20, 20, 70);
-    g.fillStyle(0xdc2626).fillTriangle(4, 22, 18, 6, 32, 22);
-    g.fillStyle(0xfacc15).fillCircle(18, 32, 6);
-    g.fillStyle(0xbfe9ff).fillRect(12, 46, 12, 10).fillRect(12, 64, 12, 10);
-  };
-  bake(scene, 'firestation', 100, 100, fireStation(false));
-  bake(scene, 'firestation-open', 100, 100, fireStation(true));
+  // 消防署。車庫の扉が2つ（左に消防車、右に救急車が入る）。開いた扉と中の車は地図の上に重ねて描く
+  bake(scene, 'firestation', 100, 100, (g) => {
+    g.fillStyle(0xf3e8d2).fillRect(6, 40, 88, 52);
+    g.fillStyle(0xdc2626).fillRect(2, 30, 96, 13);
+    g.fillStyle(0xfacc15).fillCircle(50, 22, 8);
+    g.fillStyle(0xdc2626).fillCircle(50, 22, 4);
+    g.fillStyle(0xb91c1c);
+    g.fillRoundedRect(10, 52, 38, 40, { tl: 6, tr: 6, bl: 0, br: 0 }).fillRoundedRect(52, 52, 38, 40, { tl: 6, tr: 6, bl: 0, br: 0 });
+    g.fillStyle(0xffffff, 0.8);
+    for (const y of [60, 68, 76, 84]) g.fillRect(14, y, 30, 3).fillRect(56, y, 30, 3);
+  });
 
   // パトカー（オリジナルの絵。白と黒のボディに赤いランプ）
   bake(scene, 'police', 96, 64, (g) => {
@@ -167,7 +158,6 @@ export function makeTextures(scene: Phaser.Scene): void {
     }
   };
   bake(scene, 'policestation', 100, 100, policeStation(false));
-  bake(scene, 'policestation-open', 100, 100, policeStation(true));
 
   // どろぼう（こわくないよう、まるい顔に目かくしをした、しましまの服の人）
   bake(scene, 'thief', 64, 80, (g) => {
@@ -207,6 +197,42 @@ export function makeTextures(scene: Phaser.Scene): void {
     g.fillStyle(0x111827).fillCircle(11, 11, 10);
     g.fillStyle(0x9ca3af).fillCircle(11, 11, 6);
   });
+
+  // 病院（オリジナルの絵。赤十字は使わず、ハートの看板）
+  bake(scene, 'hospital', 100, 100, (g) => {
+    g.fillStyle(0xffffff).fillRect(10, 26, 80, 66);
+    g.lineStyle(2, 0xcbd5e1).strokeRect(10, 26, 80, 66);
+    g.fillStyle(0x7dd3fc).fillRect(6, 20, 88, 10);
+    g.fillStyle(0xbfe9ff);
+    for (const x of [18, 38, 62]) g.fillRect(x, 40, 14, 12);
+    for (const x of [18, 66]) g.fillRect(x, 62, 14, 12);
+    g.fillStyle(0x7dd3fc).fillRoundedRect(40, 64, 20, 28, { tl: 8, tr: 8, bl: 0, br: 0 });
+    // ハートの看板
+    g.fillStyle(0xffffff).fillCircle(50, 12, 12);
+    g.fillStyle(0xf472b6).fillCircle(45, 10, 5).fillCircle(55, 10, 5).fillTriangle(40, 12, 60, 12, 50, 22);
+  });
+
+  // けがをした人（ばんそうこうと包帯）と、なおった人（にこにこ）
+  const person = (hurt: boolean) => (g: G) => {
+    g.fillStyle(0x60a5fa).fillRoundedRect(16, 42, 32, 30, 8);
+    g.fillStyle(0x1e3a8a).fillRect(20, 70, 9, 8).fillRect(35, 70, 9, 8);
+    g.fillStyle(0xfcd9b6).fillCircle(32, 26, 16);
+    g.fillStyle(0x7c2d12).fillRoundedRect(16, 8, 32, 12, { tl: 10, tr: 10, bl: 2, br: 2 });
+    g.fillStyle(0x111827).fillCircle(26, 27, 2.5).fillCircle(38, 27, 2.5);
+    if (hurt) {
+      g.fillStyle(0xffffff).fillRect(16, 14, 32, 6); // 頭の包帯
+      g.fillStyle(0xfda4af).fillRoundedRect(36, 32, 9, 5, 2); // ほっぺのばんそうこう
+      g.lineStyle(2, 0x111827).lineBetween(28, 36, 36, 36);
+    } else {
+      g.lineStyle(2, 0x111827);
+      g.beginPath();
+      g.arc(32, 32, 6, 0.2, Math.PI - 0.2);
+      g.strokePath();
+      g.fillStyle(0xf9a8d4).fillCircle(22, 32, 3).fillCircle(42, 32, 3);
+    }
+  };
+  bake(scene, 'patient', 64, 80, person(true));
+  bake(scene, 'person', 64, 80, person(false));
 
   // 火事の炎と、消火の水
   bake(scene, 'flame', 60, 70, (g) => {

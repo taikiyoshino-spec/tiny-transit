@@ -7,7 +7,7 @@ export const RIVER_COL = 5;
 export const MAX_VEHICLES = 14;
 
 export type Ground = 'grass' | 'water';
-export type Building = 'house' | 'tree' | 'station' | 'firestation' | 'policestation' | null;
+export type Building = 'house' | 'tree' | 'station' | 'firestation' | 'policestation' | 'hospital' | null;
 export type Layer = 'road' | 'rail';
 export type Shape = 'straight' | 'curve';
 
@@ -39,12 +39,22 @@ export interface Tile {
   rail: number;
   building: Building;
   gate?: boolean; // 道と線路が交わるところに置いた踏切（遮断機）
-  parked?: boolean; // 消防署・警察署の中に、消防車・パトカーが入っているか
+  garage?: Responder[]; // 消防署・警察署の中に入っている乗り物（消防署には消防車と救急車が1台ずつ入る）
+  parked?: boolean; // 古い保存データの名残。読みこむときに garage に直す
 }
 
 export type VehicleKind = 'car' | 'bus' | 'train' | 'fire' | 'ambulance' | 'police';
 export type TrackKind = 'road' | 'roadCurve' | 'rail' | 'railCurve' | 'roadBridge' | 'railBridge';
-export type CardKind = TrackKind | 'station' | 'house' | 'tree' | 'firestation' | 'policestation' | 'crossing' | VehicleKind;
+export type CardKind =
+  | TrackKind
+  | 'station'
+  | 'house'
+  | 'tree'
+  | 'firestation'
+  | 'policestation'
+  | 'hospital'
+  | 'crossing'
+  | VehicleKind;
 export type Category = 'track' | 'building' | 'vehicle';
 
 export interface HandCard {
@@ -80,6 +90,7 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   tree: { name: 'き', uses: 1, category: 'building' },
   firestation: { name: 'しょうぼうしょ', uses: 1, category: 'building' },
   policestation: { name: 'けいさつしょ', uses: 1, category: 'building' },
+  hospital: { name: 'びょういん', uses: 1, category: 'building' },
   crossing: { name: 'ふみきり', uses: 1, category: 'building' },
   car: { name: 'くるま', uses: 1, category: 'vehicle' },
   bus: { name: 'バス', uses: 1, category: 'vehicle' },
@@ -175,6 +186,7 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
     case 'tree':
     case 'firestation':
     case 'policestation':
+    case 'hospital':
       return tile.ground === 'grass' && !tile.road && !tile.rail && tile.building === null;
     default:
       return vehicleCount < MAX_VEHICLES && tile[layerOf(kind as VehicleKind)] !== 0;
@@ -201,17 +213,26 @@ export function rotateTile(tile: Tile): boolean {
 }
 
 // 出動する乗り物（消防車・パトカー）と、その乗り物が入る建物
-export type Responder = 'fire' | 'police';
-export const RESPONDERS: Responder[] = ['fire', 'police'];
-export const STATION_OF: Record<Responder, 'firestation' | 'policestation'> = { fire: 'firestation', police: 'policestation' };
-export const isResponder = (kind: CardKind): kind is Responder => kind === 'fire' || kind === 'police';
-/** その建物に入る乗り物。消防署・警察署でなければ null */
-export function responderOf(building: Building): Responder | null {
-  return RESPONDERS.find((r) => STATION_OF[r] === building) ?? null;
+// 救急車は消防署で待機する
+export type Responder = 'fire' | 'police' | 'ambulance';
+export const RESPONDERS: Responder[] = ['fire', 'police', 'ambulance'];
+export const STATION_OF: Record<Responder, 'firestation' | 'policestation'> = {
+  fire: 'firestation',
+  police: 'policestation',
+  ambulance: 'firestation',
+};
+export const isResponder = (kind: CardKind): kind is Responder => (RESPONDERS as CardKind[]).includes(kind);
+/** その建物に入る乗り物の一覧。消防署・警察署でなければ空 */
+export function respondersOf(building: Building): Responder[] {
+  return RESPONDERS.filter((r) => STATION_OF[r] === building);
 }
+/** その乗り物が建物の中にいるか */
+export const inGarage = (tile: Tile, kind: Responder) => !!tile.garage?.includes(kind);
 
-/** 乗り物 kind を入れられる（空いている）建物か */
-export const canPark = (tile: Tile, kind: Responder) => tile.building === STATION_OF[kind] && !tile.parked;
+/** 乗り物 kind を入れられる（その乗り物の場所が空いている）建物か */
+export const canPark = (tile: Tile, kind: Responder) => tile.building === STATION_OF[kind] && !inGarage(tile, kind);
+
+export const hasHospital = (tiles: Tile[]) => tiles.some((t) => t.building === 'hospital');
 
 /** その乗り物の建物が街にあるか。消防車・パトカーは、建物がないと置けない */
 export const hasStation = (tiles: Tile[], kind: Responder) => tiles.some((t) => t.building === STATION_OF[kind]);
@@ -245,7 +266,7 @@ const FIRST_HAND: CardKind[] = ['road', 'roadCurve', 'house', 'car'];
 const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 const OTHER_WEIGHTS: Array<[CardKind, number]> = [
   ['station', 2], ['house', 2], ['tree', 2], ['car', 2], ['bus', 2], ['train', 2], ['fire', 1], ['ambulance', 1], ['firestation', 1],
-  ['police', 1], ['policestation', 1], ['crossing', 2],
+  ['police', 1], ['policestation', 1], ['crossing', 2], ['hospital', 1],
 ];
 
 export function makeCard(kind: CardKind): HandCard {
@@ -286,6 +307,7 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
   // 建物がまだない乗り物は出さず、建物を出やすくする。建物が建ったら、乗り物を出す
   const skip = new Set<CardKind>();
   const boost = new Set<CardKind>();
+  if (hasHospital(tiles)) skip.add('hospital');
   // 踏切は、道と線路がどちらもできてから
   if (!tiles.some((t) => t.rail) || !tiles.some((t) => t.road)) skip.add('crossing');
   for (const r of RESPONDERS) {
@@ -357,6 +379,14 @@ export function loadSave(): SaveData | null {
     if (!raw) return null;
     const data = JSON.parse(raw) as SaveData;
     if (data.version !== 2 || data.tiles.length !== COLS * ROWS || !Array.isArray(data.hand)) return null;
+    // 古い版の「消防署・警察署に1台入っている」を、入っている乗り物の一覧に直す
+    for (const t of data.tiles) {
+      if (t.parked) {
+        const r = respondersOf(t.building)[0];
+        if (r) t.garage = [r];
+      }
+      delete t.parked;
+    }
     return { ...data, hand: normalizeStock(data.hand) };
   } catch {
     return null;
