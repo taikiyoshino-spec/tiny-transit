@@ -109,10 +109,16 @@ export const sfx = {
 
 let lastSay = '';
 let lastSayAt = 0;
+let protectedUntil = 0; // この時刻までは、大事な声を、ほかの声でさえぎらない
 
-export function say(text: string): void {
+/**
+ * 声で読み上げる。important（事件が起きた・片づいたなど、子どもに聞かせたい声）は、
+ * 読み終わるまで、ほかのふつうの声（さわった物の名前など）で消されないようにする。
+ */
+export function say(text: string, important = false): void {
   if (!('speechSynthesis' in window)) return;
   const now = performance.now();
+  if (!important && now < protectedUntil) return;
   // 連打で同じ言葉が何度も重ならないようにする
   if (text === lastSay && now - lastSayAt < 1200) return;
   lastSay = text;
@@ -124,5 +130,14 @@ export function say(text: string): void {
   u.pitch = 1.2;
   const ja = speechSynthesis.getVoices().find((v) => v.lang.startsWith('ja'));
   if (ja) u.voice = ja;
+  if (important) {
+    // 読み終わりの合図が来ない端末もあるので、文字数からおおよその長さも見ておく
+    protectedUntil = now + 1500 + text.length * 220;
+    u.onend = () => {
+      protectedUntil = Math.min(protectedUntil, performance.now() + 300);
+    };
+  } else {
+    protectedUntil = 0;
+  }
   speechSynthesis.speak(u);
 }

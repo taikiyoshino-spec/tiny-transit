@@ -71,8 +71,8 @@ const DRAG_START = 18;
 
 const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fire: 1.5, ambulance: 1.5, police: 1.5 };
 // 事件（火事・どろぼう）が起きるまでの秒数（おうちがあるときだけ数える）
-const FIRST_INCIDENT = 40;
-const nextIncident = () => 90 + Math.random() * 60;
+const FIRST_INCIDENT = 20;
+const nextIncident = () => 40 + Math.random() * 30;
 
 // 事件ごとの、乗り物・建物・ことば
 const INCIDENT: Record<Responder, { start: string; go: string; done: string }> = {
@@ -1200,7 +1200,7 @@ export class GameScene extends Phaser.Scene {
     }
     sfx.alarm();
     this.incidents.set(i, { type, marker });
-    say(`${INCIDENT[type].start}${this.advice(type)}`);
+    say(`${INCIDENT[type].start}${this.advice(type)}`, true);
   }
 
   /** いま起きている、その種類の事件のマス。なければ null */
@@ -1417,7 +1417,7 @@ export class GameScene extends Phaser.Scene {
           const wait = this.board(car, 'police');
           this.time.delayedCall(wait, () => {
             sfx.correct();
-            say(INCIDENT.police.done);
+            say(INCIDENT.police.done, true);
           });
           this.time.delayedCall(wait + 600, () => this.returnHome(car, last.x, last.y, sx, sy, r));
         } else {
@@ -1457,7 +1457,7 @@ export class GameScene extends Phaser.Scene {
           this.tweens.add({ targets: heart, y: heart.y - 50, alpha: 0, duration: 900, delay: k * 120, onComplete: () => heart.destroy() });
         }
         sfx.correct();
-        say(INCIDENT.ambulance.done);
+        say(INCIDENT.ambulance.done, true);
         this.tweens.add({ targets: p, y: p.y - 6, duration: 160, yoyo: true, repeat: 3 });
       });
       this.time.delayedCall(2600, () => {
@@ -1590,7 +1590,7 @@ export class GameScene extends Phaser.Scene {
     const wait = targets.length * 200 + 1100;
     this.time.delayedCall(wait, () => {
       sfx.correct();
-      say(INCIDENT.fire.done);
+      say(INCIDENT.fire.done, true);
     });
     return wait;
   }
