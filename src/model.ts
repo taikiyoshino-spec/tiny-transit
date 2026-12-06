@@ -39,6 +39,7 @@ export interface Tile {
   rail: number;
   building: Building;
   gate?: boolean; // 道と線路が交わるところに置いた踏切（遮断機）
+  over?: Layer; // 道と線路が交わるところで、橋になって上を通るほう（立体交差）
   garage?: Responder[]; // 消防署・警察署の中に入っている乗り物（消防署には消防車と救急車が1台ずつ入る）
   parked?: boolean; // 古い保存データの名残。読みこむときに garage に直す
 }
@@ -102,7 +103,7 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   police: { name: 'パトカー', uses: 1, category: 'vehicle' },
 };
 
-// bridge: 川の上にだけ置けるピース。ふつうの道・線路は川には置けない
+// bridge: 川の上か、道・線路をまたぐところに置けるピース。ふつうの道・線路は川には置けない
 const TRACK: Record<TrackKind, { layer: Layer; shape: Shape; bridge: boolean }> = {
   road: { layer: 'road', shape: 'straight', bridge: false },
   roadCurve: { layer: 'road', shape: 'curve', bridge: false },
@@ -169,8 +170,10 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
   if (track) {
     const other = tile[otherLayer(track.layer)];
     if (tile[track.layer] || tile.building) return false;
-    // 川の上には橋のカードだけ。橋のカードは川の上だけ
-    if ((tile.ground === 'water') !== track.bridge) return false;
+    // 川の上には橋のカードだけ。橋のカードは、川の上か、道・線路をまたぐところ（立体交差）
+    if (track.bridge) {
+      if (tile.ground !== 'water' && (!other || tile.gate)) return false;
+    } else if (tile.ground === 'water') return false;
     if (other) {
       if (track.shape !== 'straight' || !isStraight(other)) return false;
       // 踏切は十字に交わる向きだけ
@@ -186,7 +189,7 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
       return isStraight(tile.road) && !tile.rail && tile.ground === 'grass' && tile.building === null;
     case 'crossing':
       // 道と線路が十字に交わっているところだけ
-      return tile.road !== 0 && tile.rail !== 0 && !tile.gate;
+      return tile.road !== 0 && tile.rail !== 0 && !tile.gate && !tile.over;
     case 'house':
     case 'tree':
     case 'firestation':
@@ -262,7 +265,7 @@ export function hintFor(kind: CardKind, tiles: Tile[], vehicleCount: number): st
   }
   if (kind === 'station') return 'まっすぐの せんろに おいてね';
   if (kind === 'busstop') return tiles.some((t) => t.road) ? 'まっすぐの どうろに おいてね' : 'さきに どうろを おいてね';
-  if (trackOf(kind)?.bridge) return 'かわの うえに おいてね';
+  if (trackOf(kind)?.bridge) return 'かわか、どうろや せんろを またぐ ところに おいてね';
   if (isVehicle(kind) && kind !== 'train' && !tiles.some((t) => t.road)) return 'さきに どうろを おいてね';
   return null;
 }

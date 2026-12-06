@@ -129,6 +129,8 @@ const SEATS: Partial<Record<VehicleKind, Array<[number, number]>>> = {
   bus: [[-31, -33], [-13, -33], [5, -33], [23, -33]],
   train: [[-29, -31], [-9, -31], [11, -31]],
 };
+// 立体交差の橋を、下をくぐる乗り物より手前に描くための深さ
+const OVER_DEPTH = 60;
 // 駅・バス停で、その乗り物が止まる
 const STOP_FOR: Partial<Record<VehicleKind, Tile['building']>> = { train: 'station', bus: 'busstop' };
 
@@ -166,6 +168,7 @@ export class GameScene extends Phaser.Scene {
   private history: string[] = [];
 
   private mapGfx!: Phaser.GameObjects.Graphics;
+  private overpasses: Phaser.GameObjects.Graphics[] = [];
   private glowGfx!: Phaser.GameObjects.Graphics;
   private returnGfx!: Phaser.GameObjects.Graphics; // 動かしている間、カード置き場を「もどせるよ」と光らせる
   private undoBtn!: Phaser.GameObjects.Container;
@@ -460,7 +463,7 @@ export class GameScene extends Phaser.Scene {
     const card = this.selected !== null ? this.slotCard(this.selected) : null;
     const track = card ? trackOf(card.kind) : null;
     if (track && !t.road && !t.rail && !t.building && (t.ground === 'water') !== track.bridge) {
-      say(track.bridge ? 'かわの うえに おいてね' : 'かわには はしの カードを つかってね');
+      say(track.bridge ? 'かわか、どうろや せんろを またぐ ところに おいてね' : 'かわには はしの カードを つかってね');
     }
   }
 
@@ -485,8 +488,11 @@ export class GameScene extends Phaser.Scene {
       say(CARD_INFO[card.kind].name);
     } else {
       // 道・線路はカードに描かれた向きのまま置く
-      if (track) tile[track.layer] = cardMask(card);
-      else if (card.kind === 'crossing') tile.gate = true;
+      if (track) {
+        tile[track.layer] = cardMask(card);
+        // 草の上の橋は、下の道・線路をまたぐ
+        if (track.bridge && tile.ground !== 'water') tile.over = track.layer;
+      } else if (card.kind === 'crossing') tile.gate = true;
       else tile.building = card.kind as Tile['building'];
       this.redrawMap();
       const sprite = this.buildingSprites.get(idx(x, y));
@@ -563,17 +569,19 @@ export class GameScene extends Phaser.Scene {
         t.building = null;
         t.garage = undefined;
       } else {
-        // 踏切のときは線路のほうを持ち上げる
-        const layer: Layer = t.rail ? 'rail' : 'road';
+        // 立体交差では上の橋を、踏切では線路のほうを持ち上げる
+        const layer: Layer = t.over ?? (t.rail ? 'rail' : 'road');
+        const bridge = t.ground === 'water' || t.over === layer;
         const mask = t[layer];
         t[layer] = 0;
+        t.over = undefined;
         // そのピースの上を走っていた乗り物も一緒に運ぶ
         const carried = this.vehicles.filter((w) => w.x === tile.x && w.y === tile.y && layerOf(w.kind) === layer);
         for (const w of carried) {
           w.wait = Infinity;
           w.sprite.setVisible(false);
         }
-        const kind = trackKindOf(layer, mask, t.ground === 'water');
+        const kind = trackKindOf(layer, mask, bridge);
         const ghost = this.add.image(c.x, c.y, iconKey(kind));
         ghost.angle = (isStraight(mask) ? SHAPES.straight : SHAPES.curve).indexOf(mask) * 90;
         this.moving = { from, before, track: { kind, layer, mask, carried }, ghost };
@@ -638,7 +646,8 @@ export class GameScene extends Phaser.Scene {
     }
     if (m.gate) destTile.gate = true;
     if (m.track) {
-      this.tiles[idx(dest.x, dest.y)][m.track.layer] = m.track.mask;
+      destTile[m.track.layer] = m.track.mask;
+      if (trackOf(m.track.kind)?.bridge && destTile.ground !== 'water') destTile.over = m.track.layer;
       m.track.carried.forEach(settle);
     }
     m.ghost?.destroy();
@@ -859,7 +868,8 @@ export class GameScene extends Phaser.Scene {
     const y = pt.y + 22;
     const dx = pt.x - v.sprite.x;
     if (Math.abs(dx) > 0.05) v.sprite.setFlipX(dx < 0);
-    v.sprite.setPosition(pt.x, y).setDepth(10 + y);
+    const onBridge = this.tiles[idx(v.x, v.y)].over === layerOf(v.kind);
+    v.sprite.setPosition(pt.x, y).setDepth(10 + y + (onBridge ? OVER_DEPTH + 60 : 0));
   }
 
   private vehicleAt(px: number, py: number): Vehicle | null {
@@ -894,11 +904,29 @@ export class GameScene extends Phaser.Scene {
         } else {
           g.fillStyle((x + y) % 2 ? COLOR.grassAlt : COLOR.grass).fillRect(px, py, TILE, TILE);
         }
-        if (t.road) drawRoadPiece(g, c.x, c.y, TILE, t.road);
-        if (t.rail) drawRailPiece(g, c.x, c.y, TILE, t.rail);
+        if (t.road && t.over !== 'road') drawRoadPiece(g, c.x, c.y, TILE, t.road);
+        if (t.rail && t.over !== 'rail') drawRailPiece(g, c.x, c.y, TILE, t.rail);
       }
     }
     g.lineStyle(6, 0x6aa84f).strokeRoundedRect(MAP_X - 3, MAP_Y - 3, COLS * TILE + 6, ROWS * TILE + 6, 10);
+
+    // 立体交差の橋（上を通るほう）
+    for (const b of this.overpasses) b.destroy();
+    this.overpasses = [];
+    this.tiles.forEach((t, i) => {
+      if (!t.over || !t[t.over]) return;
+      const c = center(i % COLS, Math.floor(i / COLS));
+      const top = this.add.graphics().setDepth(10 + c.y + OVER_DEPTH);
+      // 下に落ちる影、橋げた、その上の道・線路
+      const mask = t[t.over];
+      top.fillStyle(0x000000, 0.18);
+      if (mask & bit(0)) top.fillRect(c.x - TILE / 2, c.y - TILE * 0.36 + 10, TILE, TILE * 0.72);
+      else top.fillRect(c.x - TILE * 0.36 + 8, c.y - TILE / 2, TILE * 0.72, TILE);
+      drawBridgePiece(top, c.x, c.y, TILE, mask);
+      if (t.over === 'road') drawRoadPiece(top, c.x, c.y, TILE, mask);
+      else drawRailPiece(top, c.x, c.y, TILE, mask);
+      this.overpasses.push(top);
+    });
 
     // 建物は画像で置き直す
     for (const s of this.buildingSprites.values()) s.destroy();
