@@ -552,10 +552,10 @@ export function makeVariantTextures(scene: Phaser.Scene): void {
     g.fillStyle(0xbfe9ff).fillRoundedRect(29, 17, 17, 12, 3).fillRoundedRect(50, 17, 17, 12, 3);
     g.fillStyle(0x6b7280).fillRect(5, 38, 86, 2);
     // 飛び出すランプ（支えの棒と、上向きの線）
-    g.fillStyle(0x111827).fillRect(46, 9, 4, 6);
-    g.fillStyle(0xef4444).fillRoundedRect(43, 4, 10, 6, 2);
-    g.fillStyle(0xfecaca).fillRoundedRect(45, 5, 3, 2, 1);
-    g.lineStyle(2, 0xf87171).lineBetween(39, 5, 36, 3).lineBetween(39, 9, 35, 9).lineBetween(57, 5, 60, 3).lineBetween(57, 9, 61, 9);
+    g.fillStyle(0x111827).fillRect(37, 12, 8, 2);
+    g.fillStyle(0xef4444).fillRoundedRect(38, 8, 6, 5, { tl: 3, tr: 3, bl: 0, br: 0 });
+    g.fillStyle(0xfecaca).fillRect(39, 9, 2, 1.5);
+    g.lineStyle(1.5, 0xf87171).lineBetween(35, 8, 33, 6).lineBetween(47, 8, 49, 6);
     g.fillStyle(0xfde047).fillCircle(90, 35, 3);
     wheels(g, [24, 72], 51);
   });
