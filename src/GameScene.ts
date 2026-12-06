@@ -64,7 +64,16 @@ import {
   type VehicleKind,
 } from './model';
 import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
-import { say, sfx } from './sound';
+import { say as rawSay, sfx as rawSfx } from './sound';
+
+/** 問題をやっている間は、まちの音（効果音・読み上げ）を鳴らさない。問題の声が聞き取りにくくなるため */
+let townQuiet = false;
+const sfx = new Proxy(rawSfx, {
+  get: (o, k) => (townQuiet ? () => {} : Reflect.get(o, k)),
+}) as typeof rawSfx;
+const say: typeof rawSay = (...args) => {
+  if (!townQuiet) rawSay(...args);
+};
 import {
   MAX_LEVELS,
   QUESTIONS_PER_MISSION,
@@ -2774,6 +2783,7 @@ export class GameScene extends Phaser.Scene {
       harder: !!grow,
       onGrow: grow
         ? () => {
+            townQuiet = false;
             this.input.enabled = true;
             this.grow(grow);
           }
@@ -2787,6 +2797,7 @@ export class GameScene extends Phaser.Scene {
         return this.progress[type];
       },
       onReward: (kinds) => {
+        townQuiet = false;
         // ストックに足して、いちばん上に見せる（乗り物がいちばん上、おまけの道・線路がその下）
         for (const kind of [...kinds].reverse()) this.hand = addToStock(this.hand, kind);
         this.page = 0;
@@ -2800,11 +2811,17 @@ export class GameScene extends Phaser.Scene {
         this.save();
       },
       onClose: () => {
+        townQuiet = false;
         this.input.enabled = true;
       },
     };
     sfx.select();
+    townQuiet = true;
     this.scene.launch('mission', start);
+    // どの終わり方でも、問題の画面がなくなったら まちの音を戻す
+    this.scene.get('mission').events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      townQuiet = false;
+    });
   }
 
   // ───────────────────────── カード置き場のページ
