@@ -1,0 +1,10 @@
+{
+  "name": "Tiny Transit",
+  "short_name": "Tiny Transit",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#bfe6ff",
+  "theme_color": "#bfe6ff",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

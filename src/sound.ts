@@ -1,0 +1,89 @@
+// 効果音は WebAudio で合成する（素材ファイルなし・オフラインでも鳴る）
+// 音声は試作ではブラウザの読み上げを使う。本番は録音した声に差し替える予定。
+
+let ctx: AudioContext | null = null;
+let master: GainNode | null = null;
+
+export function unlockAudio(): void {
+  if (!ctx) {
+    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = 0.5;
+    master.connect(ctx.destination);
+  }
+  if (ctx.state === 'suspended') void ctx.resume();
+  // iOS で読み上げを有効にするため、最初のタップの中で空の発話をしておく
+  if ('speechSynthesis' in window) {
+    const u = new SpeechSynthesisUtterance('');
+    u.volume = 0;
+    speechSynthesis.speak(u);
+  }
+}
+
+function tone(
+  freq: number,
+  start: number,
+  dur: number,
+  type: OscillatorType = 'sine',
+  vol = 0.25,
+  freqEnd?: number,
+): void {
+  if (!ctx || !master) return;
+  const t0 = ctx.currentTime + start;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  if (freqEnd) osc.frequency.exponentialRampToValueAtTime(freqEnd, t0 + dur);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(vol, t0 + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(gain).connect(master);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.05);
+}
+
+export const sfx = {
+  pop: () => tone(420, 0, 0.16, 'sine', 0.3, 900),
+  select: () => tone(660, 0, 0.1, 'triangle', 0.2),
+  honk: () => {
+    tone(392, 0, 0.14, 'square', 0.08);
+    tone(392, 0.18, 0.2, 'square', 0.08);
+  },
+  whistle: () => {
+    tone(880, 0, 0.25, 'sine', 0.2);
+    tone(1046, 0.25, 0.4, 'sine', 0.2);
+  },
+  siren: () => {
+    tone(740, 0, 0.3, 'triangle', 0.15);
+    tone(587, 0.3, 0.3, 'triangle', 0.15);
+  },
+  chime: () => {
+    tone(784, 0, 0.35, 'sine', 0.2);
+    tone(659, 0.3, 0.5, 'sine', 0.2);
+  },
+  undo: () => tone(700, 0, 0.18, 'sine', 0.2, 300),
+  soft: () => tone(300, 0, 0.12, 'sine', 0.12),
+};
+
+let lastSay = '';
+let lastSayAt = 0;
+
+export function say(text: string): void {
+  if (!('speechSynthesis' in window)) return;
+  const now = performance.now();
+  // 連打で同じ言葉が何度も重ならないようにする
+  if (text === lastSay && now - lastSayAt < 1200) return;
+  lastSay = text;
+  lastSayAt = now;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'ja-JP';
+  u.rate = 0.9;
+  u.pitch = 1.2;
+  const ja = speechSynthesis.getVoices().find((v) => v.lang.startsWith('ja'));
+  if (ja) u.voice = ja;
+  speechSynthesis.speak(u);
+}
