@@ -182,6 +182,32 @@ export function makeTextures(scene: Phaser.Scene): void {
     g.fillStyle(0x111827).fillRoundedRect(15, 8, 28, 10, { tl: 8, tr: 8, bl: 0, br: 0 }); // ぼうし
   });
 
+  // 踏切（オリジナルの絵）。カードの絵と、地図で使う遮断機の棒
+  bake(scene, 'crossing', 100, 100, (g) => {
+    g.fillStyle(0x374151).fillRect(46, 30, 8, 64);
+    g.fillStyle(0x111827).fillCircle(36, 44, 9).fillCircle(64, 44, 9);
+    g.fillStyle(0xef4444).fillCircle(36, 44, 6).fillCircle(64, 44, 6);
+    // ばってんの看板（黄色と黒）
+    g.lineStyle(9, 0xfacc15);
+    g.lineBetween(30, 8, 70, 30).lineBetween(70, 8, 30, 30);
+    g.lineStyle(3, 0x111827);
+    g.lineBetween(30, 8, 70, 30).lineBetween(70, 8, 30, 30);
+    // 遮断機の棒
+    g.fillStyle(0xfacc15).fillRect(54, 66, 44, 8);
+    g.fillStyle(0x111827);
+    for (const x of [60, 72, 84]) g.fillRect(x, 66, 6, 8);
+    g.fillStyle(0x9ca3af).fillRect(40, 90, 20, 6);
+  });
+  bake(scene, 'gate-bar', 10, 64, (g) => {
+    g.fillStyle(0xfacc15).fillRoundedRect(1, 0, 8, 64, 3);
+    g.fillStyle(0x111827);
+    for (const y of [6, 22, 38, 54]) g.fillRect(1, y, 8, 7);
+  });
+  bake(scene, 'gate-post', 22, 22, (g) => {
+    g.fillStyle(0x111827).fillCircle(11, 11, 10);
+    g.fillStyle(0x9ca3af).fillCircle(11, 11, 6);
+  });
+
   // 火事の炎と、消火の水
   bake(scene, 'flame', 60, 70, (g) => {
     g.fillStyle(0xf97316).fillCircle(30, 46, 22).fillTriangle(10, 40, 30, 0, 50, 40);

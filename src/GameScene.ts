@@ -117,6 +117,7 @@ interface Moving {
   vehicle?: Vehicle;
   building?: Exclude<Tile['building'], null>;
   parked?: boolean; // 動かしている消防署・警察署に乗り物が入っていたか
+  gate?: boolean; // 踏切（遮断機）を動かしている
   track?: { kind: CardKind; layer: Layer; mask: number; carried: Vehicle[] };
   ghost?: Phaser.GameObjects.Image;
 }
@@ -140,6 +141,9 @@ export class GameScene extends Phaser.Scene {
   private returnGfx!: Phaser.GameObjects.Graphics; // 動かしている間、カード置き場を「もどせるよ」と光らせる
   private undoBtn!: Phaser.GameObjects.Container;
   private buildingSprites = new Map<number, Phaser.GameObjects.Image>();
+  // 踏切の遮断機。down は 0（あいている）〜1（しまっている）
+  private gates = new Map<number, { view: Phaser.GameObjects.Container; bars: Phaser.GameObjects.Image[]; lights: Phaser.GameObjects.Arc[]; down: number }>();
+  private dingTimer = 0;
   private parkedSprites: Phaser.GameObjects.Image[] = []; // 消防署・警察署の車庫に見える乗り物
   private cards: Phaser.GameObjects.Container[] = [];
 
@@ -198,6 +202,7 @@ export class GameScene extends Phaser.Scene {
 
   update(_time: number, deltaMs: number): void {
     const dt = Math.min(deltaMs, 100) / 1000;
+    this.updateGates(dt);
     for (const v of this.vehicles) this.stepVehicle(v, dt);
     this.tickIncident(dt);
   }
@@ -404,6 +409,12 @@ export class GameScene extends Phaser.Scene {
       else say(CARD_INFO[t.building].name);
       return;
     }
+    // 踏切をさわると、カンカンと名前
+    if (t.gate) {
+      sfx.ding();
+      say(CARD_INFO.crossing.name);
+      return;
+    }
     // 道や線路のピースをさわると、くるっと回る
     if (this.rotateAt(tile.x, tile.y)) return;
     sfx.soft();
@@ -437,6 +448,7 @@ export class GameScene extends Phaser.Scene {
     } else {
       // 道・線路はカードに描かれた向きのまま置く
       if (track) tile[track.layer] = cardMask(card);
+      else if (card.kind === 'crossing') tile.gate = true;
       else tile.building = card.kind as Tile['building'];
       this.redrawMap();
       const sprite = this.buildingSprites.get(idx(x, y));
@@ -489,7 +501,7 @@ export class GameScene extends Phaser.Scene {
     if (!tile) return false;
     const t = this.tiles[tile.i];
     if (this.incidents.has(tile.i)) return false;
-    return !!(t.building || t.road || t.rail);
+    return !!(t.building || t.gate || t.road || t.rail);
   }
 
   private startMove(px: number, py: number): void {
@@ -503,7 +515,10 @@ export class GameScene extends Phaser.Scene {
       const t = this.tiles[tile.i];
       const from = { x: tile.x, y: tile.y };
       const c = center(tile.x, tile.y);
-      if (t.building) {
+      if (t.gate) {
+        this.moving = { from, before, gate: true, ghost: this.add.image(c.x, c.y, 'crossing') };
+        t.gate = false;
+      } else if (t.building) {
         const key = this.buildingSprites.get(tile.i)?.texture.key ?? t.building;
         this.moving = { from, before, building: t.building, parked: t.parked, ghost: this.add.image(c.x, c.y, key) };
         t.building = null;
@@ -544,6 +559,7 @@ export class GameScene extends Phaser.Scene {
     const tile = this.tiles[idx(x, y)];
     if (m.vehicle && isResponder(m.vehicle.kind) && canPark(tile, m.vehicle.kind)) return true;
     if (m.vehicle) return canPlace(m.vehicle.kind, tile, 0);
+    if (m.gate) return canPlace('crossing', tile, 0);
     if (m.building) return canPlace(m.building, tile, 0);
     if (m.track) return canPlace(m.track.kind, tile, 0, m.track.mask);
     return false;
@@ -581,6 +597,7 @@ export class GameScene extends Phaser.Scene {
       destTile.building = m.building;
       destTile.parked = m.parked;
     }
+    if (m.gate) destTile.gate = true;
     if (m.track) {
       this.tiles[idx(dest.x, dest.y)][m.track.layer] = m.track.mask;
       m.track.carried.forEach(settle);
@@ -615,6 +632,7 @@ export class GameScene extends Phaser.Scene {
       back.push({ kind: v.kind, rot: 0 });
     };
     if (m.vehicle) takeVehicle(m.vehicle);
+    if (m.gate) back.push({ kind: 'crossing', rot: 0 });
     if (m.building) {
       back.push({ kind: m.building, rot: 0 });
       const r = responderOf(m.building);
@@ -729,6 +747,14 @@ export class GameScene extends Phaser.Scene {
 
     const before = v.t;
     v.t += SPEED[v.kind] * dt;
+
+    // 道の乗り物は、次のマスの踏切がしまっていたら手前で待つ
+    const STOP = 0.72;
+    if (layer === 'road' && before <= STOP + 0.001 && v.t > STOP) {
+      const nx = v.x + DIRS[v.ex][0];
+      const ny = v.y + DIRS[v.ex][1];
+      if (inBounds(nx, ny) && (this.gates.get(idx(nx, ny))?.down ?? 0) > 0.05) v.t = STOP;
+    }
     if (v.noPark) v.noPark = Math.max(0, v.noPark - dt);
 
     // 消防車・パトカーは、空いている自分の建物のとなりのマスのまんなかまで来たら、中に入る
@@ -852,6 +878,7 @@ export class GameScene extends Phaser.Scene {
       const s = this.add.image(c.x, c.y, key).setDepth(t.building === 'station' ? 5 : 10 + c.y + 30);
       this.buildingSprites.set(i, s);
     });
+    this.rebuildGates();
     for (const s of this.parkedSprites) s.destroy();
     this.parkedSprites = [];
     this.tiles.forEach((t, i) => {
@@ -1028,6 +1055,71 @@ export class GameScene extends Phaser.Scene {
     });
     this.drawGlow();
     this.updateMissionButton();
+  }
+
+  // ───────────────────────── 踏切
+
+  /** 地図に合わせて遮断機を置き直す。しまり具合は引きつぐ */
+  private rebuildGates(): void {
+    const old = new Map([...this.gates].map(([i, g]) => [i, g.down]));
+    for (const g of this.gates.values()) g.view.destroy();
+    this.gates.clear();
+    this.tiles.forEach((t, i) => {
+      if (!t.gate) return;
+      // 道や線路が動いて交わらなくなったら、踏切もなくなる
+      if (!t.road || !t.rail) {
+        t.gate = false;
+        return;
+      }
+      const c = center(i % COLS, Math.floor(i / COLS));
+      // 横の道なら、そのまま。たての道なら90度まわす
+      const view = this.add.container(c.x, c.y).setDepth(10 + c.y + 20);
+      view.angle = t.road & bit(0) ? 0 : 90;
+      const bars: Phaser.GameObjects.Image[] = [];
+      const lights: Phaser.GameObjects.Arc[] = [];
+      // 線路の両側に1本ずつ。道の外の柱から、道をふさぐように棒が下りる
+      for (const [px, py, base] of [[-38, 34, 0], [38, -34, 180]] as const) {
+        const bar = this.add.image(px, py, 'gate-bar').setOrigin(0.5, 1);
+        bar.setData('base', base);
+        const post = this.add.image(px, py, 'gate-post');
+        const light = this.add.circle(px, py, 5, 0x7f1d1d);
+        view.add([bar, post, light]);
+        bars.push(bar);
+        lights.push(light);
+      }
+      const g = { view, bars, lights, down: old.get(i) ?? 0 };
+      this.gates.set(i, g);
+      this.poseGate(g);
+    });
+  }
+
+  private poseGate(g: { bars: Phaser.GameObjects.Image[]; down: number }): void {
+    // あいているときは道のふちにそって寝かせ、しまると道をふさぐ
+    for (const bar of g.bars) bar.angle = (bar.getData('base') as number) - 90 * (1 - g.down);
+  }
+
+  /** 電車が踏切から2マス以内にいる間は、遮断機をしめて、ランプを点滅させ、カンカン鳴らす */
+  private updateGates(dt: number): void {
+    if (!this.gates.size) return;
+    const trains = this.vehicles.filter((v) => v.kind === 'train');
+    let ringing = false;
+    for (const [i, g] of this.gates) {
+      const gx = i % COLS;
+      const gy = Math.floor(i / COLS);
+      // 2マス手前から閉め始めて、車が渡り切れるだけの余裕をとる
+      const near = trains.some((v) => Math.abs(v.x - gx) + Math.abs(v.y - gy) <= 2);
+      const target = near ? 1 : 0;
+      g.down += Math.sign(target - g.down) * Math.min(Math.abs(target - g.down), dt * 2.5);
+      this.poseGate(g);
+      const blink = near && Math.floor(this.time.now / 350) % 2 === 0;
+      g.lights.forEach((l, k) => l.setFillStyle(near && (k === 0) === blink ? 0xef4444 : 0x7f1d1d));
+      if (near) ringing = true;
+    }
+    this.dingTimer -= dt;
+    if (ringing && this.dingTimer <= 0) {
+      sfx.ding();
+      this.dingTimer = 0.45;
+    }
   }
 
   // ───────────────────────── 事件（火事・どろぼう）と出動
