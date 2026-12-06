@@ -132,6 +132,60 @@ export const sfx = {
   },
 };
 
+// ───────────────────────── 声の選び方
+// 端末に入っている声から、いちばん自然に聞こえる声を選ぶ。
+// Edge の「Natural」、iPhone・iPad の「拡張」「プレミアム」、Android の Google の声などを優先し、
+// iPhone などに入っている「おもしろ声」（Bubbles・Whisper など）は選ばない
+const NOVELTY = /albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|junior|ralph|fred|kathy|grandma|grandpa|eddy|flo|reed|rocko|sandy|shelley/i;
+const GOOD_NAMES: Record<'ja' | 'en', RegExp> = {
+  ja: /nanami|kyoko|o-ren|otoya|hattori|google/i,
+  en: /aria|jenny|ava|samantha|allison|zoe|google us english/i,
+};
+const voiceCache: Partial<Record<'ja' | 'en', SpeechSynthesisVoice | null>> = {};
+
+function scoreVoice(v: SpeechSynthesisVoice, lang: 'ja' | 'en'): number {
+  const name = v.name;
+  if (NOVELTY.test(name)) return -100;
+  let score = 0;
+  if (/natural|neural/i.test(name)) score += 10; // Edge などのとても自然な声
+  if (/premium|enhanced|プレミアム|拡張/i.test(name)) score += 8; // iPhone・iPad で追加した きれいな声
+  if (/online/i.test(name)) score += 4;
+  if (GOOD_NAMES[lang].test(name)) score += 3;
+  if (lang === 'en' && v.lang.replace('_', '-') === 'en-US') score += 2;
+  if (lang === 'ja' && /compact/i.test(v.voiceURI)) score -= 2; // 小さい（音のあらい）声
+  return score;
+}
+
+function bestVoice(lang: 'ja' | 'en'): SpeechSynthesisVoice | undefined {
+  if (voiceCache[lang] !== undefined) return voiceCache[lang] ?? undefined;
+  const list = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(lang));
+  if (list.length === 0) return undefined; // まだ読み込み中。次に読むときに もう一度さがす
+  const best = list.reduce((a, b) => (scoreVoice(b, lang) > scoreVoice(a, lang) ? b : a));
+  voiceCache[lang] = best;
+  return best;
+}
+
+/** 声の高さ。自然な声は、高くしすぎると音がゆがむので控えめにする */
+function pitchOf(voice: SpeechSynthesisVoice | undefined, stress = false): number {
+  const natural = !!voice && /natural|neural|premium|enhanced|プレミアム|拡張|online/i.test(voice.name);
+  if (natural) return stress ? 1.1 : 1.0;
+  return stress ? 1.4 : 1.2;
+}
+
+if ('speechSynthesis' in window) {
+  // 声のリストは あとから届く端末が多い。届いたら選びなおす
+  speechSynthesis.addEventListener?.('voiceschanged', () => {
+    delete voiceCache.ja;
+    delete voiceCache.en;
+  });
+}
+
+/** 保護者の確認用：いま使っている声の名前 */
+export function voiceNames(): { ja?: string; en?: string } {
+  if (!('speechSynthesis' in window)) return {};
+  return { ja: bestVoice('ja')?.name, en: bestVoice('en')?.name };
+}
+
 let lastSay = '';
 let lastSayAt = 0;
 let protectedUntil = 0; // この時刻までは、大事な声を、ほかの声でさえぎらない
@@ -160,18 +214,17 @@ export function sayParts(
     return;
   }
   speechSynthesis.cancel();
-  const voices = speechSynthesis.getVoices();
-  const ja = voices.find((v) => v.lang.startsWith('ja'));
-  const en = voices.find((v) => v.lang === 'en-US') ?? voices.find((v) => v.lang.startsWith('en'));
+  const ja = bestVoice('ja');
+  const en = bestVoice('en');
   let length = 0;
   parts.forEach((p, i) => {
     const u = new SpeechSynthesisUtterance(p.text);
     u.lang = p.en ? 'en-US' : 'ja-JP';
     // stress：色や乗り物の名前。ゆっくり、少し高く読んで目立たせる
-    u.rate = p.stress ? 0.6 : p.en ? 0.8 : 0.9;
-    u.pitch = p.stress ? 1.4 : 1.2;
-    if (p.onStart) u.onstart = p.onStart;
     const voice = p.en ? en : ja;
+    u.rate = p.stress ? 0.6 : p.en ? 0.8 : 0.9;
+    u.pitch = pitchOf(voice, p.stress);
+    if (p.onStart) u.onstart = p.onStart;
     if (voice) u.voice = voice;
     length += p.text.length * (p.stress ? 140 : p.en ? 90 : 220) + (p.stress ? 300 : 0);
     if (i === parts.length - 1) {
@@ -200,8 +253,8 @@ export function say(text: string, important = false): void {
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'ja-JP';
   u.rate = 0.9;
-  u.pitch = 1.2;
-  const ja = speechSynthesis.getVoices().find((v) => v.lang.startsWith('ja'));
+  const ja = bestVoice('ja');
+  u.pitch = pitchOf(ja);
   if (ja) u.voice = ja;
   if (important) {
     // 読み終わりの合図が来ない端末もあるので、文字数からおおよその長さも見ておく

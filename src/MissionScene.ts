@@ -135,7 +135,7 @@ export class MissionScene extends Phaser.Scene {
 
   /**
    * 英語の問題：大きなスピーカー（さわると、もういちど聞ける）と、英語の問題文。
-   * 音が出せないときにも分かるように文を出し、色と乗り物の名前は大きく色をつける
+   * 音が出せないときにも分かるように文を出し、色と乗り物の名前は大きく出す
    */
   private listenPrompt(q: Question): void {
     this.keyWords = [];
@@ -172,20 +172,12 @@ export class MissionScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.layer.add(leadText);
     if (!keyText) return;
-    // 色と乗り物の名前：大きく、色の名前はその色で
+    // 色と乗り物の名前：大きく太く。文字の色で答えが分からないように、どれも同じ色にする
     const words = key.map((k, i) => {
       const last = i === key.length - 1;
-      const t = this.add
-        .text(0, 236, k.text + (last ? '?' : ''), {
-          fontFamily: 'sans-serif',
-          fontSize: '70px',
-          fontStyle: 'bold',
-          color: k.color !== undefined ? '#' + k.color.toString(16).padStart(6, '0') : '#4f46e5',
-          stroke: k.color !== undefined ? '#1e293b' : '#ffffff',
-          strokeThickness: k.color !== undefined ? 8 : 0,
-        })
+      return this.add
+        .text(0, 236, k.text + (last ? '?' : ''), { fontFamily: 'sans-serif', fontSize: '70px', fontStyle: 'bold', color: '#4f46e5' })
         .setOrigin(0.5);
-      return t;
     });
     const gap = 24;
     const total = words.reduce((w, t) => w + t.width, 0) + gap * (words.length - 1);
