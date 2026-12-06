@@ -101,6 +101,37 @@ export function makeTextures(scene: Phaser.Scene): void {
     wheels(g, [24, 72], 51);
   });
 
+  // ふね：白い船体に青い帯、窓が3つの船室（オリジナルの絵）
+  bake(scene, 'boat', 96, 64, (g) => {
+    g.fillStyle(0xffffff).fillPoints(
+      [
+        { x: 2, y: 34 },
+        { x: 94, y: 34 },
+        { x: 84, y: 56 },
+        { x: 12, y: 56 },
+      ],
+      true,
+    );
+    g.lineStyle(2, 0x1f2937, 0.25).strokePoints(
+      [
+        { x: 2, y: 34 },
+        { x: 94, y: 34 },
+        { x: 84, y: 56 },
+        { x: 12, y: 56 },
+      ],
+      true,
+    );
+    g.fillStyle(0x2563eb).fillRect(6, 42, 84, 6);
+    g.fillStyle(0xfef3c7).fillRoundedRect(18, 14, 60, 22, { tl: 8, tr: 8, bl: 0, br: 0 });
+    g.lineStyle(2, 0x1f2937, 0.2).strokeRoundedRect(18, 14, 60, 22, { tl: 8, tr: 8, bl: 0, br: 0 });
+    g.fillStyle(0xbfe9ff);
+    for (const x of [23, 41, 59]) g.fillRoundedRect(x, 19, 14, 12, 3);
+    g.fillStyle(0xef4444).fillRect(64, 4, 8, 12);
+    g.fillStyle(0x1f2937).fillRect(64, 4, 8, 3);
+    // 水しぶき
+    g.fillStyle(0xffffff, 0.8).fillCircle(8, 58, 4).fillCircle(16, 60, 3);
+  });
+
   // ── 建物
   bake(scene, 'house', 100, 100, (g) => {
     g.fillStyle(0xfde68a).fillRect(20, 46, 60, 44);
@@ -423,6 +454,9 @@ export function makeTextures(scene: Phaser.Scene): void {
     g.fillStyle(0xffffff).fillCircle(85, 13, 4);
   });
 
+  // 船着場：川の側に木の桟橋、反対側に小屋と2台分の駐車場。川の向きごとに描く
+  for (const side of ['e', 'w', 's', 'n'] as const) bake(scene, `pier-${side}`, TILE, TILE, (g) => drawPier(g, side));
+
   // ── カード用の道・線路の絵（地図と同じ描き方）
   const icon = (key: string, draw: (g: G) => void) =>
     bake(scene, key, 100, 100, (g) => {
@@ -443,6 +477,12 @@ export function makeTextures(scene: Phaser.Scene): void {
     });
   bridgeIcon('icon-roadBridge', (g) => drawRoadPiece(g, 50, 50, 100, STRAIGHT_H));
   bridgeIcon('icon-railBridge', (g) => drawRailPiece(g, 50, 50, 100, STRAIGHT_H));
+  // 川のカード：上下が草の岸で、まんなかを川が流れる
+  bake(scene, 'icon-river', 100, 100, (g) => {
+    g.fillStyle(COLOR.grass).fillRoundedRect(0, 0, 100, 100, 14);
+    g.fillStyle(COLOR.water).fillRect(0, 22, 100, 56);
+    g.fillStyle(COLOR.wave).fillRoundedRect(12, 36, 26, 6, 3).fillRoundedRect(60, 58, 26, 6, 3);
+  });
 
   // ミッションの星
   bake(scene, 'star', 100, 100, (g) => {
@@ -569,10 +609,55 @@ export function drawBridgePiece(g: G, cx: number, cy: number, s: number, mask: n
   else g.fillRect(cx - w / 2, cy - half, w, s);
 }
 
+/**
+ * 船着場の絵。side は川がある向き。桟橋（木の板）を川の側に、小屋と駐車場を岸の側に描く。
+ * 駐車場の場所と、人が待つ場所は PIER_LAYOUT と同じにする
+ */
+function drawPier(g: G, side: 'e' | 'w' | 's' | 'n'): void {
+  const S = TILE;
+  const L = PIER_LAYOUT[side];
+  // 地面（草）
+  g.fillStyle(COLOR.grass).fillRect(0, 0, S, S);
+  // 桟橋
+  const d = L.dock;
+  g.fillStyle(0xc08a4e).fillRect(d.x, d.y, d.w, d.h);
+  g.lineStyle(2, 0x8a5a2b, 0.7);
+  const vertical = d.h > d.w;
+  for (let k = 6; k < (vertical ? d.h : d.w); k += 10) {
+    if (vertical) g.lineBetween(d.x, d.y + k, d.x + d.w, d.y + k);
+    else g.lineBetween(d.x + k, d.y, d.x + k, d.y + d.h);
+  }
+  // 浮き輪
+  g.lineStyle(5, 0xef4444).strokeCircle(L.ring.x, L.ring.y, 7);
+  g.lineStyle(2, 0xffffff).strokeCircle(L.ring.x, L.ring.y, 7);
+  // 駐車場
+  const p = L.lot;
+  g.fillStyle(0x9ca3af).fillRect(p.x, p.y, p.w, p.h);
+  g.lineStyle(3, 0xffffff);
+  if (p.w > p.h) g.lineBetween(p.x + p.w / 2, p.y + 4, p.x + p.w / 2, p.y + p.h - 4);
+  else g.lineBetween(p.x + 4, p.y + p.h / 2, p.x + p.w - 4, p.y + p.h / 2);
+  // 小屋（きっぷ売り場）：青い屋根の小さな小屋
+  const h = L.hut;
+  g.fillStyle(0xfef3c7).fillRect(h.x, h.y + 12, 36, 26);
+  g.fillStyle(0x0ea5e9).fillTriangle(h.x - 5, h.y + 14, h.x + 18, h.y - 4, h.x + 41, h.y + 14);
+  g.fillStyle(0xbfe9ff).fillRect(h.x + 6, h.y + 18, 24, 10);
+  g.fillStyle(0x92400e).fillRect(h.x + 14, h.y + 30, 8, 8);
+}
+
+/** 船着場のマスの中の配置（マスの左上から）。駐車場の車の場所と、桟橋で待つ人の場所 */
+export const PIER_LAYOUT = {
+  e: { dock: { x: 72, y: 0, w: 33, h: 105 }, lot: { x: 6, y: 50, w: 62, h: 50 }, hut: { x: 10, y: 8 }, ring: { x: 60, y: 22 } },
+  w: { dock: { x: 0, y: 0, w: 33, h: 105 }, lot: { x: 37, y: 50, w: 62, h: 50 }, hut: { x: 62, y: 8 }, ring: { x: 45, y: 22 } },
+  s: { dock: { x: 0, y: 72, w: 105, h: 33 }, lot: { x: 46, y: 6, w: 54, h: 62 }, hut: { x: 8, y: 14 }, ring: { x: 22, y: 60 } },
+  n: { dock: { x: 0, y: 0, w: 105, h: 33 }, lot: { x: 46, y: 37, w: 54, h: 62 }, hut: { x: 8, y: 52 }, ring: { x: 22, y: 45 } },
+} as const;
+
 /** お客さんの服の色 */
 export const RIDER_COLORS = [0xef4444, 0x3b82f6, 0x22c55e, 0xf59e0b, 0xa855f7];
 
 export function iconKey(kind: string): string {
   if (kind === 'station') return 'station-h'; // 駅のカードは横向きの絵
+  if (kind === 'pier') return 'pier-e';
+  if (kind === 'river') return 'icon-river';
   return ['road', 'roadCurve', 'rail', 'railCurve', 'roadBridge', 'railBridge'].includes(kind) ? `icon-${kind}` : kind;
 }

@@ -15,6 +15,7 @@ import {
   fillRatio,
   growMap,
   growCount,
+  pierSide,
   grownRegion,
   regionOf,
   type Dir,
@@ -62,7 +63,7 @@ import {
   type Tile,
   type VehicleKind,
 } from './model';
-import { RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
+import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
 import { say, sfx } from './sound';
 import {
   MAX_LEVELS,
@@ -107,7 +108,7 @@ const ARROW_POS: Record<Dir, { x: number; y: number }> = {
 };
 const GROW_AT = 2 / 3; // 草のマスがこれだけ うまったら、広げられる
 
-const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fire: 1.5, ambulance: 1.5, police: 1.5 };
+const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fire: 1.5, ambulance: 1.5, police: 1.5, boat: 0.55 };
 // 事件（火事・どろぼう）が起きるまでの秒数（おうちがあるときだけ数える）
 const FIRST_INCIDENT = 20;
 const nextIncident = () => 40 + Math.random() * 30;
@@ -167,6 +168,7 @@ interface Rider {
 const SEATS: Partial<Record<VehicleKind, Array<[number, number]>>> = {
   bus: [[-31, -33], [-13, -33], [5, -33], [23, -33]],
   train: [[-29, -31], [-9, -31], [11, -31]],
+  boat: [[-18, -26], [0, -26], [18, -26]],
 };
 // おうちの車の止める場所と、お店・駐車場の止める場所（マスのまんなかからのずれ）
 const HOME_SLOT = { dx: 34, dy: 40, scale: 0.36 };
@@ -174,7 +176,12 @@ const LOT_SLOTS: Record<'shop' | 'parking', Array<[number, number]>> = {
   shop: [[-23, 31], [23, 31]],
   parking: [[-23, -20], [23, -20], [-23, 23], [23, 23]],
 };
-const isLot = (b: Tile['building']): b is 'shop' | 'parking' => b === 'shop' || b === 'parking';
+// 車を止められる建物（船着場は駐車場つき）
+const isLot = (b: Tile['building']): b is 'shop' | 'parking' | 'pier' => b === 'shop' || b === 'parking' || b === 'pier';
+const SIDE_KEY = ['e', 'w', 's', 'n'] as const;
+// 船・水の上の橋の深さ。船は橋の下をくぐり、道の乗り物は橋の上を走る
+const BOAT_DEPTH = 7;
+const WATER_BRIDGE_DEPTH = 8;
 // おうちの車が、人を送っていく施設（人が降りて中に入り、しばらくして戻ってくる）。
 // 一般の人が行く施設を足したら、ここにも加える
 const VISIT_PLACES: Array<Tile['building']> = ['hospital'];
@@ -184,6 +191,7 @@ const VISIT_WORDS: Partial<Record<Exclude<Tile['building'], null>, string>> = { 
 const OVER_DEPTH = 60;
 // 駅・バス停で、その乗り物が止まる
 const STOP_FOR: Partial<Record<VehicleKind, Tile['building']>> = { train: 'station', bus: 'busstop' };
+const STOP_NAME: Partial<Record<Exclude<Tile['building'], null>, string>> = { station: 'えき', busstop: 'バスてい', pier: 'ふなつきば' };
 
 interface Press {
   kind: 'card' | 'map' | 'undo' | 'mission' | 'pageUp' | 'pageDown' | 'arrow';
@@ -198,6 +206,7 @@ interface Moving {
   from: { x: number; y: number };
   before: string; // 持ち上げる前の状態（もどす用）
   vehicle?: Vehicle;
+  river?: boolean; // カードで足した川のマス
   building?: Exclude<Tile['building'], null>;
   garage?: Responder[]; // 動かしている消防署・警察署に入っていた乗り物
   homeCar?: boolean; // 動かしている おうちの車
@@ -223,6 +232,7 @@ export class GameScene extends Phaser.Scene {
   private history: string[] = [];
 
   private mapGfx!: Phaser.GameObjects.Graphics;
+  private waterBridgeGfx!: Phaser.GameObjects.Graphics; // 川にかかる橋（船より手前に描く）
   private overpasses: Phaser.GameObjects.Graphics[] = [];
   private glowGfx!: Phaser.GameObjects.Graphics;
   private returnGfx!: Phaser.GameObjects.Graphics; // 動かしている間、カード置き場を「もどせるよ」と光らせる
@@ -294,6 +304,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.mapGfx = this.add.graphics().setDepth(0);
+    this.waterBridgeGfx = this.add.graphics().setDepth(WATER_BRIDGE_DEPTH);
     this.glowGfx = this.add.graphics().setDepth(1);
     this.returnGfx = this.inLayer('top', () => this.add.graphics().setDepth(1001));
     this.tweens.add({ targets: this.glowGfx, alpha: 0.45, duration: 600, yoyo: true, repeat: -1 });
@@ -325,7 +336,10 @@ export class GameScene extends Phaser.Scene {
   update(_time: number, deltaMs: number): void {
     const dt = Math.min(deltaMs, 100) / 1000;
     this.updateGates(dt);
-    for (const v of this.vehicles) this.stepVehicle(v, dt);
+    for (const v of this.vehicles) {
+      if (v.kind === 'boat') this.stepBoat(v, dt);
+      else this.stepVehicle(v, dt);
+    }
     this.tickRiders(dt);
     this.tickTrips(dt);
     this.syncHeads();
@@ -358,15 +372,16 @@ export class GameScene extends Phaser.Scene {
       this.press = { kind: 'map', slot: -1, x: p.x, y: p.y };
       const tile = this.tileAt(p.x, p.y);
       const card = this.selected !== null ? this.slotCard(this.selected) : null;
+      const paints = !!card && (!!trackOf(card.kind) || card.kind === 'river');
       const canPaintHere =
-        !!card && !!tile && !!trackOf(card.kind) && canPlace(card.kind, this.tiles[tile.i], this.vehicles.length, cardMask(card));
+        paints && !!tile && canPlaceInTown(card!.kind, this.tiles, this.tiles[tile.i], this.vehicles.length, cardMask(card!));
       // 置いてある物の上を押したときは、引っぱると動かせる（タップなら今までどおり回す・鳴らす）
       if (tile && !canPaintHere && this.movableAt(p.x, p.y)) {
         this.moveCandidate = true;
         return;
       }
-      // 道・線路のカードを選んでいるときは、地図をなぞると続けて置ける
-      if (card && tile && trackOf(card.kind)) {
+      // 道・線路・川のカードを選んでいるときは、地図をなぞると続けて置ける
+      if (card && tile && paints) {
         this.painting = true;
         this.strokeSaved = false;
         this.lastPainted = null;
@@ -518,6 +533,7 @@ export class GameScene extends Phaser.Scene {
     if (v) {
       this.bounce(v.sprite);
       if (v.kind === 'train') sfx.whistle();
+      else if (v.kind === 'boat') sfx.boat();
       else if (isResponder(v.kind)) sirenOf(v.kind)();
       else sfx.honk();
       say(CARD_INFO[v.kind].name);
@@ -535,7 +551,7 @@ export class GameScene extends Phaser.Scene {
       }
       // 車のある おうちをさわると、お出かけする
       if (t.building === 'house' && t.homeCar && !this.away.has(tile.i) && !this.incidents.has(tile.i) && this.startTrip(tile.i)) return;
-      if (t.building === 'station' || t.building === 'busstop') sfx.chime();
+      if (t.building === 'station' || t.building === 'busstop' || t.building === 'pier') sfx.chime();
       else sfx.pop();
       const inc = this.incidents.get(tile.i);
       if (inc) say(this.advice(inc.type));
@@ -588,6 +604,9 @@ export class GameScene extends Phaser.Scene {
         // 草の上の橋は、下の道・線路をまたぐ上の段になる
         if (track.bridge && tile.ground !== 'water') tile.deck = { layer: track.layer, mask: cardMask(card) };
         else tile[track.layer] = cardMask(card);
+      } else if (card.kind === 'river') {
+        tile.ground = 'water';
+        tile.dug = true;
       } else if (card.kind === 'crossing') tile.gate = true;
       else tile.building = card.kind as Tile['building'];
       this.redrawMap();
@@ -642,7 +661,14 @@ export class GameScene extends Phaser.Scene {
     if (!tile) return false;
     const t = this.tiles[tile.i];
     if (this.incidents.has(tile.i)) return false;
-    return !!(t.building || t.gate || t.road || t.rail);
+    return !!(t.building || t.gate || t.road || t.rail || this.liftableRiver(tile.i));
+  }
+
+  /** カードで足した川で、橋も船もないマスなら、持ち上げてカードに戻せる */
+  private liftableRiver(i: number): boolean {
+    const t = this.tiles[i];
+    if (!t.dug || t.ground !== 'water' || t.road || t.rail) return false;
+    return !this.vehicles.some((v) => v.kind === 'boat' && idx(v.x, v.y) === i);
   }
 
   private startMove(px: number, py: number): void {
@@ -662,6 +688,10 @@ export class GameScene extends Phaser.Scene {
       if (t.gate) {
         this.moving = { from, before, gate: true, ghost: this.inLayer('top', () => this.add.image(c.x, c.y, 'crossing')) };
         t.gate = false;
+      } else if (this.liftableRiver(tile.i)) {
+        this.moving = { from, before, river: true, ghost: this.inLayer('top', () => this.add.image(c.x, c.y, 'icon-river')) };
+        t.ground = 'grass';
+        t.dug = undefined;
       } else if (t.building) {
         const key = this.buildingSprites.get(tile.i)?.texture.key ?? t.building;
         this.moving = {
@@ -689,7 +719,7 @@ export class GameScene extends Phaser.Scene {
         else t[layer] = 0;
         // そのピースの上を走っていた乗り物も一緒に運ぶ
         const carried = this.vehicles.filter(
-          (w) => w.x === tile.x && w.y === tile.y && layerOf(w.kind) === layer && !!w.up === !!deck,
+          (w) => w.kind !== 'boat' && w.x === tile.x && w.y === tile.y && layerOf(w.kind) === layer && !!w.up === !!deck,
         );
         for (const w of carried) {
           w.wait = Infinity;
@@ -721,6 +751,8 @@ export class GameScene extends Phaser.Scene {
     if (m.vehicle?.kind === 'car' && canParkHome(tile)) return true;
     if (m.vehicle) return canPlace(m.vehicle.kind, tile, 0);
     if (m.gate) return canPlace('crossing', tile, 0);
+    if (m.river) return canPlaceInTown('river', this.tiles, tile, 0);
+    if (m.building === 'pier') return canPlaceInTown('pier', this.tiles, tile, 0) || canMerge('pier', tile);
     if (m.building) return canPlace(m.building, tile, 0) || canMerge(m.building, tile);
     if (m.track) return canPlace(m.track.kind, tile, 0, m.track.mask);
     return false;
@@ -772,6 +804,10 @@ export class GameScene extends Phaser.Scene {
       destTile.level = m.level;
     }
     if (m.gate) destTile.gate = true;
+    if (m.river) {
+      destTile.ground = 'water';
+      destTile.dug = true;
+    }
     if (m.track) {
       if (trackOf(m.track.kind)?.bridge && destTile.ground !== 'water') destTile.deck = { layer: m.track.layer, mask: m.track.mask };
       else destTile[m.track.layer] = m.track.mask;
@@ -807,6 +843,7 @@ export class GameScene extends Phaser.Scene {
     };
     if (m.vehicle) takeVehicle(m.vehicle);
     if (m.gate) back.push({ kind: 'crossing', rot: 0 });
+    if (m.river) back.push({ kind: 'river', rot: 0 });
     if (m.building) {
       back.push({ kind: m.building, rot: 0 });
       // パワーアップした建物は、重ねた数だけカードに戻る
@@ -919,6 +956,13 @@ export class GameScene extends Phaser.Scene {
 
   /** いまのマスのピースに合わせて、入る辺と出る辺を決め直す */
   private pickPath(v: Vehicle, flip: boolean): void {
+    if (v.kind === 'boat') {
+      // 船は、となりの川のマスへ進む。行き止まりなら反対の岸まで行って折り返す
+      const ws = dirsOf(this.waterMask(v.x, v.y));
+      if (ws.length >= 2) [v.ent, v.ex] = flip ? [ws[1], ws[0]] : [ws[0], ws[1]];
+      else if (ws.length === 1) [v.ent, v.ex] = [opp(ws[0]), ws[0]];
+      return;
+    }
     const ds = dirsOf(pieceOf(this.tiles[idx(v.x, v.y)], layerOf(v.kind), !!v.up));
     if (ds.length < 2) return;
     [v.ent, v.ex] = flip ? [ds[1], ds[0]] : [ds[0], ds[1]];
@@ -988,6 +1032,68 @@ export class GameScene extends Phaser.Scene {
     this.positionVehicle(v);
   }
 
+  /** (x, y) の上下左右で、川がつづいている向き */
+  private waterMask(x: number, y: number): number {
+    let m = 0;
+    DIRS.forEach(([dx, dy], d) => {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (!inBounds(nx, ny)) return;
+      const t = this.tiles[idx(nx, ny)];
+      if (!t.off && t.ground === 'water') m |= bit(d);
+    });
+    return m;
+  }
+
+  /** (x, y) の川のマスのとなりにある船着場。なければ -1 */
+  private pierNear(x: number, y: number): number {
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (inBounds(nx, ny) && this.tiles[idx(nx, ny)].building === 'pier') return idx(nx, ny);
+    }
+    return -1;
+  }
+
+  /** 船は川のマスをつたって進み、船着場のとなりで止まってお客さんを乗せたり降ろしたりする */
+  private stepBoat(v: Vehicle, dt: number): void {
+    if (v.wait > 0) {
+      v.wait -= dt;
+      return;
+    }
+    // 川が足されたり、カードに戻されたりしたら、走り直す
+    const here = this.waterMask(v.x, v.y);
+    if (this.tiles[idx(v.x, v.y)].ground !== 'water') return;
+    if (here && !(here & bit(v.ex)) && !(here & bit(v.ent))) this.pickPath(v, false);
+    const before = v.t;
+    v.t += SPEED.boat * dt;
+    if (!v.stopped && before < 0.5 && v.t >= 0.5) {
+      const p = this.pierNear(v.x, v.y);
+      if (p >= 0) {
+        v.t = 0.5;
+        v.stopped = true;
+        v.wait = Math.max(2, this.serveStop(v, p));
+        sfx.boat();
+      }
+    }
+    if (v.t >= 1) {
+      v.t -= 1;
+      if (this.waterMask(v.x, v.y) & bit(v.ex)) {
+        v.x += DIRS[v.ex][0];
+        v.y += DIRS[v.ex][1];
+        v.ent = opp(v.ex);
+        const exits = dirsOf(this.waterMask(v.x, v.y)).filter((d) => d !== v.ent);
+        v.ex = exits.length ? Phaser.Utils.Array.GetRandom(exits) : opp(v.ent);
+      } else {
+        // 行き止まりでは折り返す
+        [v.ent, v.ex] = [v.ex, v.ent];
+        v.t = 0;
+      }
+      v.stopped = false;
+    }
+    this.positionVehicle(v);
+  }
+
   private pathPoint(v: Vehicle): { x: number; y: number } {
     const c = center(v.x, v.y);
     const half = TILE / 2;
@@ -1014,7 +1120,7 @@ export class GameScene extends Phaser.Scene {
     const dx = pt.x - v.sprite.x;
     if (Math.abs(dx) > 0.05) v.sprite.setFlipX(dx < 0);
     const onBridge = !!v.up;
-    v.sprite.setPosition(pt.x, y).setDepth(10 + y + (onBridge ? OVER_DEPTH + 60 : 0));
+    v.sprite.setPosition(pt.x, y).setDepth(v.kind === 'boat' ? BOAT_DEPTH : 10 + y + (onBridge ? OVER_DEPTH + 60 : 0));
   }
 
   private vehicleAt(px: number, py: number): Vehicle | null {
@@ -1037,6 +1143,8 @@ export class GameScene extends Phaser.Scene {
   private redrawMap(): void {
     const g = this.mapGfx;
     g.clear();
+    const wb = this.waterBridgeGfx;
+    wb.clear();
     for (let y = 0; y < ROWS; y++) {
       for (let x = 0; x < COLS; x++) {
         const t = this.tiles[idx(x, y)];
@@ -1048,7 +1156,13 @@ export class GameScene extends Phaser.Scene {
           g.fillStyle(COLOR.water).fillRect(px, py, TILE, TILE);
           g.fillStyle(COLOR.wave);
           g.fillRoundedRect(px + 14, py + 24, 30, 6, 3).fillRoundedRect(px + 56, py + 64, 30, 6, 3);
-          if (t.road || t.rail) drawBridgePiece(g, c.x, c.y, TILE, t.road || t.rail);
+          // 川にかかる橋は、下をくぐる船より手前に描く
+          if (t.road || t.rail) {
+            drawBridgePiece(wb, c.x, c.y, TILE, t.road || t.rail);
+            if (t.road) drawRoadPiece(wb, c.x, c.y, TILE, t.road);
+            if (t.rail) drawRailPiece(wb, c.x, c.y, TILE, t.rail);
+          }
+          continue;
         } else {
           g.fillStyle((x + y) % 2 ? COLOR.grassAlt : COLOR.grass).fillRect(px, py, TILE, TILE);
         }
@@ -1092,8 +1206,10 @@ export class GameScene extends Phaser.Scene {
             ? t.road & bit(0)
               ? 'busstop-h'
               : 'busstop-v'
-            : t.building;
-      const flat = t.building === 'station' || t.building === 'busstop';
+            : t.building === 'pier'
+              ? `pier-${SIDE_KEY[pierSide(this.tiles, i)]}`
+              : t.building;
+      const flat = t.building === 'station' || t.building === 'busstop' || t.building === 'pier';
       // パワーアップした建物：専用の絵があればそれ、なければ旗や星のしるしをつける
       const lv = levelOf(t);
       const fancy = `${key}-${lv}`;
@@ -1315,6 +1431,15 @@ export class GameScene extends Phaser.Scene {
   private waitSpots(i: number): Array<{ x: number; y: number }> {
     const t = this.tiles[i];
     const c = center(i % COLS, Math.floor(i / COLS));
+    if (t.building === 'pier') {
+      // 桟橋の上に並ぶ
+      const d = PIER_LAYOUT[SIDE_KEY[pierSide(this.tiles, i)]].dock;
+      const x0 = c.x - TILE / 2;
+      const y0 = c.y - TILE / 2;
+      return d.h > d.w
+        ? [-28, 2, 32].map((dy) => ({ x: x0 + d.x + d.w / 2, y: c.y + dy + 14 }))
+        : [-26, 0, 26].map((dx) => ({ x: c.x + dx, y: y0 + d.y + d.h - 4 }));
+    }
     if (t.building === 'busstop') {
       return t.road & bit(0)
         ? [-14, 12, 38].map((dx) => ({ x: c.x + dx, y: c.y - 30 }))
@@ -1327,7 +1452,7 @@ export class GameScene extends Phaser.Scene {
 
   private isStop(i: number): boolean {
     const b = this.tiles[i].building;
-    return b === 'station' || b === 'busstop';
+    return b === 'station' || b === 'busstop' || b === 'pier';
   }
 
   /** 駅・バス停がなくなったら待っている人も帰る。あれば立つ場所に並べ直す */
@@ -1387,7 +1512,7 @@ export class GameScene extends Phaser.Scene {
       const now = this.time.now;
       if (now - this.arrivedSaidAt > 8000) {
         this.arrivedSaidAt = now;
-        this.time.delayedCall(400, () => say(`${this.tiles[i].building === 'station' ? 'えき' : 'バスてい'}に ついたよ。ありがとう`));
+        this.time.delayedCall(400, () => say(`${STOP_NAME[this.tiles[i].building!] ?? 'えき'}に ついたよ。ありがとう`));
       }
     }
 
@@ -1681,11 +1806,31 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** お店・駐車場の空いている場所。なければ -1 */
+  /** お店・駐車場・船着場の、車を止める場所（マスのまんなかからのずれ） */
+  private lotSlots(i: number): Array<[number, number]> {
+    const b = this.tiles[i].building;
+    if (b === 'pier') {
+      const p = PIER_LAYOUT[SIDE_KEY[pierSide(this.tiles, i)]].lot;
+      const cx = p.x + p.w / 2 - TILE / 2;
+      const cy = p.y + p.h / 2 - TILE / 2;
+      return p.w > p.h
+        ? [
+            [cx - p.w / 4, cy + 4],
+            [cx + p.w / 4, cy + 4],
+          ]
+        : [
+            [cx, cy - p.h / 4 + 6],
+            [cx, cy + p.h / 4 + 6],
+          ];
+    }
+    return isLot(b) ? LOT_SLOTS[b] : [];
+  }
+
   private freeSlot(i: number): number {
     const b = this.tiles[i].building;
     if (!isLot(b)) return -1;
     const used = this.lotUse.get(i) ?? new Set<number>();
-    return LOT_SLOTS[b].findIndex((_, k) => !used.has(k));
+    return this.lotSlots(i).findIndex((_, k) => !used.has(k));
   }
 
   /** ときどき、どこかの おうちの車が出かける（同時に3台まで） */
@@ -1742,7 +1887,7 @@ export class GameScene extends Phaser.Scene {
       const used = this.lotUse.get(dest) ?? new Set<number>();
       used.add(slot);
       this.lotUse.set(dest, used);
-      const [dx, dy] = LOT_SLOTS[t.building][slot];
+      const [dx, dy] = this.lotSlots(dest)[slot];
       if (Math.abs(dc.x + dx - car.x) > 1) car.setFlipX(dc.x + dx < car.x);
       this.tweens.add({
         targets: car,
@@ -1752,6 +1897,7 @@ export class GameScene extends Phaser.Scene {
         duration: 400,
         onComplete: () => car.setDepth(10 + dc.y + 31 + dy * 0.01),
       });
+      if (t.building === 'pier') this.time.delayedCall(450, () => this.dropToPier(dest, car));
       if (t.building === 'shop') {
         this.time.delayedCall(450, () => this.sparkle(dest % COLS, Math.floor(dest / COLS)));
         if (this.time.now - this.shopSaidAt > 15000) {
@@ -1854,6 +2000,27 @@ export class GameScene extends Phaser.Scene {
       });
     }
     this.time.delayedCall(1300, () => this.goHome(home, car, last, passenger));
+  }
+
+  /** 船着場に止めた車から人が降りて、桟橋に並んで船を待つ（いっぱいなら、そのまま見て帰る） */
+  private dropToPier(i: number, car: Phaser.GameObjects.Image): void {
+    const list = this.waiting.get(i) ?? [];
+    if (this.tiles[i].building !== 'pier' || list.length >= 3) return;
+    this.waiting.set(i, list);
+    const color = Phaser.Utils.Array.GetRandom(RIDER_COLORS);
+    const img = this.add.image(car.x, car.y - 6, `rider-${color.toString(16)}`).setOrigin(0.5, 1).setScale(0.15).setDepth(1990);
+    const spot = this.waitSpots(i)[list.length];
+    list.push({ color, img });
+    this.tweens.add({
+      targets: img,
+      x: spot.x,
+      y: spot.y,
+      scale: 0.5,
+      duration: 500,
+      ease: 'Back.easeOut',
+      onComplete: () => this.placeWaiting(),
+    });
+    sfx.pop();
   }
 
   /** おうちに帰って止まる。迎えに行った人は おうちに入る */

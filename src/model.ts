@@ -12,7 +12,18 @@ export const RIVER_COL = START.x + 5;
 export const MAX_VEHICLES = 14;
 
 export type Ground = 'grass' | 'water';
-export type Building = 'house' | 'tree' | 'station' | 'busstop' | 'shop' | 'parking' | 'firestation' | 'policestation' | 'hospital' | null;
+export type Building =
+  | 'house'
+  | 'tree'
+  | 'station'
+  | 'busstop'
+  | 'shop'
+  | 'parking'
+  | 'firestation'
+  | 'policestation'
+  | 'hospital'
+  | 'pier'
+  | null;
 export type Layer = 'road' | 'rail';
 export type Shape = 'straight' | 'curve';
 
@@ -51,9 +62,10 @@ export interface Tile {
   over?: Layer; // 古い保存データの名残（上を通るほうの種類）。読みこむときに deck に直す
   garage?: Responder[]; // 消防署・警察署の中に入っている乗り物（消防署には消防車と救急車が1台ずつ入る）
   parked?: boolean; // 古い保存データの名残。読みこむときに garage に直す
+  dug?: boolean; // 川のカードで足した川（カードに戻せる）
 }
 
-export type VehicleKind = 'car' | 'bus' | 'train' | 'fire' | 'ambulance' | 'police';
+export type VehicleKind = 'car' | 'bus' | 'train' | 'fire' | 'ambulance' | 'police' | 'boat';
 export type TrackKind = 'road' | 'roadCurve' | 'rail' | 'railCurve' | 'roadBridge' | 'railBridge';
 export type CardKind =
   | TrackKind
@@ -67,6 +79,8 @@ export type CardKind =
   | 'policestation'
   | 'hospital'
   | 'crossing'
+  | 'river'
+  | 'pier'
   | VehicleKind;
 export type Category = 'track' | 'building' | 'vehicle';
 
@@ -111,12 +125,15 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   policestation: { name: 'けいさつしょ', uses: 1, category: 'building' },
   hospital: { name: 'びょういん', uses: 1, category: 'building' },
   crossing: { name: 'ふみきり', uses: 1, category: 'building' },
+  river: { name: 'かわ', uses: 3, category: 'track' },
+  pier: { name: 'ふなつきば', uses: 1, category: 'building' },
   car: { name: 'くるま', uses: 1, category: 'vehicle' },
   bus: { name: 'バス', uses: 1, category: 'vehicle' },
   train: { name: 'でんしゃ', uses: 1, category: 'vehicle' },
   fire: { name: 'しょうぼうしゃ', uses: 1, category: 'vehicle' },
   ambulance: { name: 'きゅうきゅうしゃ', uses: 1, category: 'vehicle' },
   police: { name: 'パトカー', uses: 1, category: 'vehicle' },
+  boat: { name: 'ふね', uses: 1, category: 'vehicle' },
 };
 
 // bridge: 川の上か、道・線路をまたぐところに置けるピース。ふつうの道・線路は川には置けない
@@ -151,6 +168,31 @@ export function isVehicle(kind: CardKind): kind is VehicleKind {
 
 export function layerOf(kind: VehicleKind): Layer {
   return kind === 'train' ? 'rail' : 'road';
+}
+
+/** i のマスの上下左右に川があるか */
+export function nearWater(tiles: Tile[], i: number): boolean {
+  const x = i % COLS;
+  const y = Math.floor(i / COLS);
+  return DIRS.some(([dx, dy]) => {
+    const nx = x + dx;
+    const ny = y + dy;
+    if (!inBounds(nx, ny)) return false;
+    const t = tiles[idx(nx, ny)];
+    return !t.off && t.ground === 'water';
+  });
+}
+
+/** 船着場の、川がある向き（E/W/S/N の番号）。川がなければ E */
+export function pierSide(tiles: Tile[], i: number): number {
+  const x = i % COLS;
+  const y = Math.floor(i / COLS);
+  for (const d of [E, W, S, N]) {
+    const nx = x + DIRS[d][0];
+    const ny = y + DIRS[d][1];
+    if (inBounds(nx, ny) && !tiles[idx(nx, ny)].off && tiles[idx(nx, ny)].ground === 'water') return d;
+  }
+  return E;
 }
 
 export function createMap(): Tile[] {
@@ -284,7 +326,13 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
     case 'hospital':
     case 'shop':
     case 'parking':
+    case 'pier':
       return tile.ground === 'grass' && !tile.road && !tile.rail && tile.building === null;
+    case 'river':
+      // 川は、何もない草のマスに（となりに川があるかは canPlaceInTown で見る）
+      return tile.ground === 'grass' && !tile.road && !tile.rail && tile.building === null && !tile.deck && !tile.gate;
+    case 'boat':
+      return vehicleCount < MAX_VEHICLES && tile.ground === 'water';
     default:
       return vehicleCount < MAX_VEHICLES && (tile[layerOf(kind as VehicleKind)] !== 0 || tile.deck?.layer === layerOf(kind as VehicleKind));
   }
@@ -365,6 +413,8 @@ export const canParkHome = (tile: Tile) => tile.building === 'house' && !tile.ho
 export function canPlaceInTown(kind: CardKind, tiles: Tile[], tile: Tile, vehicleCount: number, mask?: number): boolean {
   if (kind === 'car' && canParkHome(tile)) return true;
   if (canMerge(kind, tile)) return true;
+  // 川は今ある川につなげてのばす。船着場は川のとなりに建てる
+  if (kind === 'river' || kind === 'pier') return canPlace(kind, tile, vehicleCount) && nearWater(tiles, tiles.indexOf(tile));
   if (isResponder(kind)) {
     if (!hasStation(tiles, kind)) return false;
     // 空いている消防署・警察署に、カードからじかに入れてもよい
@@ -384,6 +434,9 @@ export function hintFor(kind: CardKind, tiles: Tile[], vehicleCount: number): st
   if (kind === 'station') return 'まっすぐの せんろに おいてね';
   if (kind === 'busstop') return tiles.some((t) => t.road) ? 'まっすぐの どうろに おいてね' : 'さきに どうろを おいてね';
   if (trackOf(kind)?.bridge) return 'かわか、どうろや せんろを またぐ ところに おいてね';
+  if (kind === 'river') return 'いまある かわの となりに おいてね';
+  if (kind === 'pier') return 'かわの となりの くさに おいてね';
+  if (kind === 'boat') return 'かわに おいてね';
   if (kind === 'car' && tiles.some(canParkHome)) return null;
   if (isVehicle(kind) && kind !== 'train' && !tiles.some((t) => t.road)) return 'さきに どうろを おいてね';
   return null;
@@ -395,7 +448,7 @@ const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 const OTHER_WEIGHTS: Array<[CardKind, number]> = [
   ['station', 2], ['house', 2], ['tree', 2], ['car', 2], ['bus', 2], ['train', 2], ['fire', 1], ['ambulance', 1], ['firestation', 1],
   ['police', 1], ['policestation', 1], ['crossing', 2], ['hospital', 1], ['busstop', 2],
-  ['shop', 2], ['parking', 2],
+  ['shop', 2], ['parking', 2], ['pier', 1], ['boat', 1],
 ];
 
 export function makeCard(kind: CardKind): HandCard {
@@ -420,7 +473,8 @@ function weighted(list: Array<[CardKind, number]>): CardKind {
 export type Reward = CardKind[];
 
 /** 乗り物に付けるおまけのカード */
-function companionOf(kind: VehicleKind, hasRail: boolean): TrackKind {
+function companionOf(kind: VehicleKind, hasRail: boolean): CardKind {
+  if (kind === 'boat') return 'river';
   if (kind === 'train') return hasRail ? pick<TrackKind>(['rail', 'railCurve']) : 'rail';
   return pick<TrackKind>(['road', 'roadCurve']);
 }
@@ -455,8 +509,8 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
     }
   }
   const trackPool: Array<[CardKind, number]> = hasRail
-    ? [['road', 2], ['roadCurve', 2], ['rail', 2], ['railCurve', 2], ['roadBridge', 1], ['railBridge', 1]]
-    : [['road', 2], ['rail', 3], ['roadBridge', 1]];
+    ? [['road', 2], ['roadCurve', 2], ['rail', 2], ['railCurve', 2], ['roadBridge', 1], ['railBridge', 1], ['river', 1]]
+    : [['road', 2], ['rail', 3], ['roadBridge', 1], ['river', 1]];
   const kinds: CardKind[] = [weighted(trackPool)];
   if (need && !kinds.includes(need)) kinds.push(need);
   // カードの種類が多いので、5つの中から選べるようにする
