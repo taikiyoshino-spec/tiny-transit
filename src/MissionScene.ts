@@ -11,7 +11,7 @@ import {
   type Question,
 } from './missions';
 import { coloredVehicle, iconKey } from './textures';
-import { say, sfx } from './sound';
+import { say, sayParts, sfx } from './sound';
 
 export interface MissionStart {
   type: MissionType;
@@ -56,7 +56,7 @@ export class MissionScene extends Phaser.Scene {
     const speaker = this.add.image(90, 90, 'speaker').setScale(0.95).setInteractive({ useHandCursor: true });
     speaker.on('pointerup', () => {
       this.bounce(speaker);
-      say(this.question.say);
+      this.ask();
     });
 
     // とじる（保護者や、やめたいとき用。小さめにする）
@@ -91,11 +91,34 @@ export class MissionScene extends Phaser.Scene {
     this.question = makeQuestion(this.start.type, this.progress.level);
     this.buildPrompt(this.question);
     this.buildChoices(this.question);
-    this.time.delayedCall(300, () => say(this.question.say));
+    this.time.delayedCall(300, () => this.ask());
+  }
+
+  /** 問題を読む。英語の問題は、日本語のあとに英語で読む */
+  private ask(): void {
+    const q = this.question;
+    if (q.en) sayParts([{ text: q.say }, { text: q.en, en: true }]);
+    else say(q.say);
   }
 
   private buildPrompt(q: Question): void {
     const p = q.prompt;
+    if (p.kind === 'listen') {
+      // 英語の問題：大きなスピーカーをさわると、もういちど聞ける
+      const bubble = this.add.graphics();
+      bubble.fillStyle(0xffffff).fillRoundedRect(470, 130, 340, 150, 40);
+      bubble.lineStyle(8, 0x6366f1).strokeRoundedRect(470, 130, 340, 150, 40);
+      const big = this.add.image(560, 205, 'speaker').setScale(1.6).setInteractive({ useHandCursor: true });
+      big.on('pointerup', () => {
+        this.bounce(big);
+        this.ask();
+      });
+      const label = this.add
+        .text(700, 205, 'English', { fontFamily: 'sans-serif', fontSize: '40px', color: '#4f46e5', fontStyle: 'bold' })
+        .setOrigin(0.5);
+      this.layer.add([bubble, big, label]);
+      return;
+    }
     if (p.kind === 'color') {
       const bx = p.vehicle ? 560 : 640;
       const blob = this.add.graphics();
@@ -280,7 +303,8 @@ export class MissionScene extends Phaser.Scene {
         say('おしいね。もういちど');
       } else {
         // 2回まちがえたら、正解を光らせて教える
-        say('これだよ');
+        if (this.question.enAnswer) sayParts([{ text: 'これだよ' }, { text: this.question.enAnswer, en: true }]);
+        else say('これだよ');
         const right = this.choiceViews[this.question.answer];
         this.tweens.add({ targets: right, scale: 1.08, duration: 380, yoyo: true, repeat: -1 });
       }
@@ -294,7 +318,10 @@ export class MissionScene extends Phaser.Scene {
     this.tweens.add({ targets: view, scale: 1.15, duration: 160, yoyo: true });
     this.burst(view.x, view.y, 0xfde047);
     sfx.correct();
-    say(Phaser.Utils.Array.GetRandom(PRAISE));
+    const praise = Phaser.Utils.Array.GetRandom(PRAISE);
+    // 英語の問題は、ほめたあとに英語の名前をもう一度
+    if (this.question.enAnswer) sayParts([{ text: praise }, { text: this.question.enAnswer, en: true }]);
+    else say(praise);
 
     const star = this.stars[this.qIndex];
     star.setAlpha(1);

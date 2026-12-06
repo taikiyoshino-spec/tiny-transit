@@ -115,6 +115,37 @@ let protectedUntil = 0; // この時刻までは、大事な声を、ほかの�
  * 声で読み上げる。important（事件が起きた・片づいたなど、子どもに聞かせたい声）は、
  * 読み終わるまで、ほかのふつうの声（さわった物の名前など）で消されないようにする。
  */
+/**
+ * 日本語と英語をつづけて読む（「えいごで きくよ」→「Where is the bus?」）。
+ * 問題文なので、ほかの声に消されないようにする
+ */
+export function sayParts(parts: Array<{ text: string; en?: boolean }>): void {
+  if (!('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const voices = speechSynthesis.getVoices();
+  const ja = voices.find((v) => v.lang.startsWith('ja'));
+  const en = voices.find((v) => v.lang === 'en-US') ?? voices.find((v) => v.lang.startsWith('en'));
+  let length = 0;
+  parts.forEach((p, i) => {
+    const u = new SpeechSynthesisUtterance(p.text);
+    u.lang = p.en ? 'en-US' : 'ja-JP';
+    u.rate = p.en ? 0.8 : 0.9;
+    u.pitch = 1.2;
+    const voice = p.en ? en : ja;
+    if (voice) u.voice = voice;
+    length += p.text.length * (p.en ? 90 : 220);
+    if (i === parts.length - 1) {
+      u.onend = () => {
+        protectedUntil = Math.min(protectedUntil, performance.now() + 300);
+      };
+    }
+    speechSynthesis.speak(u);
+  });
+  lastSay = parts.map((p) => p.text).join(' ');
+  lastSayAt = performance.now();
+  protectedUntil = performance.now() + 1500 + length;
+}
+
 export function say(text: string, important = false): void {
   if (!('speechSynthesis' in window)) return;
   const now = performance.now();

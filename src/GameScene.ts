@@ -51,7 +51,7 @@ import {
 } from './model';
 import { RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
 import { say, sfx } from './sound';
-import { defaultProgress, nextMissionType, recordAnswer, type MissionType, type Progresses } from './missions';
+import { MAX_LEVELS, defaultProgress, nextMissionType, recordAnswer, type MissionType, type Progresses } from './missions';
 import type { MissionStart } from './MissionScene';
 
 // 画面の配置（1280×720 を基準に端末へ合わせて拡大縮小する）
@@ -2229,7 +2229,7 @@ export class GameScene extends Phaser.Scene {
       progress: this.progress[type],
       rewards: rewardChoices(this.tiles, this.missingForIncident()),
       onAnswer: (firstTry) => {
-        this.progress[type] = recordAnswer(this.progress[type], firstTry);
+        this.progress[type] = recordAnswer(this.progress[type], firstTry, MAX_LEVELS[type]);
         this.save();
         return this.progress[type];
       },
