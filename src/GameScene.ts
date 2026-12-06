@@ -6,7 +6,7 @@ import {
   DIRS,
   bit,
   canPlace,
-  chooseMask,
+  cardMask,
   createMap,
   dirsOf,
   drawCard,
@@ -20,6 +20,7 @@ import {
   linked,
   loadSave,
   opp,
+  rotateCard,
   rotateTile,
   trackOf,
   writeSave,
@@ -28,7 +29,6 @@ import {
   type Layer,
   type SaveData,
   type Tile,
-  type TrackKind,
   type VehicleKind,
 } from './model';
 import { COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
@@ -197,13 +197,7 @@ export class GameScene extends Phaser.Scene {
     }
     const tile = this.tileAt(px, py);
     if (!tile || (this.lastPainted && this.lastPainted.x === tile.x && this.lastPainted.y === tile.y)) return;
-    // ひとつ前に置いたマスの方向へ向けて置く
-    let fromDir: number | undefined;
-    if (this.lastPainted) {
-      const d = DIRS.findIndex(([dx, dy]) => tile.x + dx === this.lastPainted!.x && tile.y + dy === this.lastPainted!.y);
-      if (d >= 0) fromDir = d;
-    }
-    if (this.placeAt(this.selected, tile.x, tile.y, fromDir)) {
+    if (this.placeAt(this.selected, tile.x, tile.y)) {
       this.lastPainted = { x: tile.x, y: tile.y };
       this.paintedCount++;
     }
@@ -247,8 +241,12 @@ export class GameScene extends Phaser.Scene {
   private onCardTap(slot: number): void {
     const kind = this.hand[slot].kind;
     if (this.selected === slot) {
-      this.select(null);
-      sfx.soft();
+      // 道・線路のカードは、もう一度さわるとピースが回る。それ以外は選ぶのをやめる
+      if (trackOf(kind)) this.spinCard(slot);
+      else {
+        this.select(null);
+        sfx.soft();
+      }
       return;
     }
     if (!this.hasValidTile(kind)) {
@@ -293,10 +291,10 @@ export class GameScene extends Phaser.Scene {
 
   // ───────────────────────── 置く・回す・もどす
 
-  private placeAt(slot: number, x: number, y: number, fromDir?: number): boolean {
+  private placeAt(slot: number, x: number, y: number): boolean {
     const card = this.hand[slot];
     const tile = this.tiles[idx(x, y)];
-    if (!canPlace(card.kind, tile, this.vehicles.length)) return false;
+    if (!canPlace(card.kind, tile, this.vehicles.length, cardMask(card))) return false;
 
     // なぞって置くときは、ひとなぞりを1回の「もどす」で戻せるようにする
     if (!this.painting || !this.strokeSaved) {
@@ -309,14 +307,13 @@ export class GameScene extends Phaser.Scene {
       this.spawnVehicle(card.kind, x, y, true);
       say(CARD_INFO[card.kind].name);
     } else {
-      if (track) tile[track.layer] = chooseMask(card.kind as TrackKind, this.tiles, x, y, fromDir);
+      // 道・線路はカードに描かれた向きのまま置く
+      if (track) tile[track.layer] = cardMask(card);
       else tile.building = card.kind as Tile['building'];
       this.redrawMap();
       const sprite = this.buildingSprites.get(idx(x, y));
       if (sprite) this.popIn(sprite);
       this.sparkle(x, y);
-      // タップで置いたピースには「まわせるよ」の印を少し出す
-      if (track && !this.painting) this.showRotateHint(x, y);
     }
     sfx.pop();
 
@@ -548,6 +545,15 @@ export class GameScene extends Phaser.Scene {
     const icon = this.add.image(-12, 0, iconKey(card.kind));
     icon.setScale(Math.min(120 / icon.width, 120 / icon.height, 1.6));
     c.add(icon);
+    c.setData('icon', icon);
+
+    if (trackOf(card.kind)) {
+      // ピースはカードの上で向きを決める。いまの向きで絵を描き、回せる印を付ける
+      icon.angle = card.rot * 90;
+      const badge = this.add.image(-CARD_W / 2 + 34, CARD_H / 2 - 32, 'rotate').setScale(0.7);
+      c.add(badge);
+      c.setData('badge', badge);
+    }
 
     // 残り回数は数字ではなく丸で見せる
     if (info.uses > 1) {
@@ -586,9 +592,39 @@ export class GameScene extends Phaser.Scene {
     });
     if (slot !== null && withSound && slot !== prev) {
       sfx.select();
-      say(CARD_INFO[this.hand[slot].kind].name);
+      const kind = this.hand[slot].kind;
+      // 道・線路のカードを初めて選んだときは、回せることを声で伝える
+      if (trackOf(kind) && !this.rotateHintSaid) {
+        this.rotateHintSaid = true;
+        say(`${CARD_INFO[kind].name}。もういちど さわると まわるよ`);
+      } else {
+        say(CARD_INFO[kind].name);
+      }
     }
     this.drawGlow();
+  }
+
+  /** 選んでいる道・線路のカードのピースを、カードの上で90度回す */
+  private spinCard(slot: number): void {
+    const card = this.hand[slot];
+    rotateCard(card);
+    const c = this.cards[slot];
+    const icon = c.getData('icon') as Phaser.GameObjects.Image;
+    const badge = c.getData('badge') as Phaser.GameObjects.Image | undefined;
+    this.tweens.killTweensOf(icon);
+    const target = card.rot * 90;
+    // 270°→0° のときも逆回りしないよう、いまの角度から +90° 回してから整える
+    this.tweens.add({
+      targets: icon,
+      angle: icon.angle + 90,
+      duration: 220,
+      ease: 'Back.easeOut',
+      onComplete: () => (icon.angle = target),
+    });
+    if (badge) this.tweens.add({ targets: badge, angle: badge.angle + 360, duration: 400 });
+    sfx.rotate();
+    this.drawGlow();
+    this.save();
   }
 
   /** 置けるマスを光らせる */
@@ -596,9 +632,10 @@ export class GameScene extends Phaser.Scene {
     const g = this.glowGfx;
     g.clear();
     if (this.selected === null) return;
-    const kind = this.hand[this.selected].kind;
+    const card = this.hand[this.selected];
+    const mask = cardMask(card);
     this.tiles.forEach((t, i) => {
-      if (!canPlace(kind, t, this.vehicles.length)) return;
+      if (!canPlace(card.kind, t, this.vehicles.length, mask)) return;
       const px = MAP_X + (i % COLS) * TILE;
       const py = MAP_Y + Math.floor(i / COLS) * TILE;
       g.fillStyle(0xfff59d, 0.45).fillRoundedRect(px + 6, py + 6, TILE - 12, TILE - 12, 14);
@@ -643,18 +680,6 @@ export class GameScene extends Phaser.Scene {
     const x = Math.floor((px - MAP_X) / TILE);
     const y = Math.floor((py - MAP_Y) / TILE);
     return inBounds(x, y) ? { x, y, i: idx(x, y) } : null;
-  }
-
-  private showRotateHint(x: number, y: number): void {
-    const c = center(x, y);
-    const badge = this.add.image(c.x + TILE * 0.3, c.y - TILE * 0.3, 'rotate').setDepth(1500).setScale(0.2);
-    this.tweens.add({ targets: badge, scale: 0.75, duration: 250, ease: 'Back.easeOut' });
-    this.tweens.add({ targets: badge, angle: 360, duration: 900, delay: 250 });
-    this.tweens.add({ targets: badge, alpha: 0, duration: 300, delay: 1300, onComplete: () => badge.destroy() });
-    if (!this.rotateHintSaid) {
-      this.rotateHintSaid = true;
-      this.time.delayedCall(900, () => say('さわると まわるよ'));
-    }
   }
 
   private spinEffect(x: number, y: number): void {

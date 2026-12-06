@@ -47,6 +47,7 @@ export type Category = 'track' | 'building' | 'vehicle';
 export interface HandCard {
   kind: CardKind;
   uses: number;
+  rot: number; // 道・線路のピースの向き（SHAPES の何番目か）。カードをタップすると回る
 }
 
 export interface SavedVehicle {
@@ -111,14 +112,36 @@ export function createMap(): Tile[] {
   return tiles;
 }
 
-export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number): boolean {
+/** カードのピースのいまの向き（出口のビット） */
+export function cardMask(card: HandCard): number {
+  const track = trackOf(card.kind);
+  if (!track) return 0;
+  const list = SHAPES[track.shape];
+  return list[card.rot % list.length];
+}
+
+/** カードをタップして、ピースを時計回りに90度回す */
+export function rotateCard(card: HandCard): void {
+  const track = trackOf(card.kind);
+  if (track) card.rot = (card.rot + 1) % SHAPES[track.shape].length;
+}
+
+/**
+ * そのマスに置けるか。道・線路は mask（カードの向き）で判定する。
+ * mask を省くと「どれかの向きなら置けるか」を返す。
+ */
+export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?: number): boolean {
   const track = trackOf(kind);
   if (track) {
     const other = tile[otherLayer(track.layer)];
     if (tile[track.layer] || tile.building) return false;
     // 川の上（橋）と踏切は、まっすぐだけ
     if (tile.ground === 'water' && track.shape !== 'straight') return false;
-    if (other && (track.shape !== 'straight' || !isStraight(other))) return false;
+    if (other) {
+      if (track.shape !== 'straight' || !isStraight(other)) return false;
+      // 踏切は十字に交わる向きだけ
+      if (mask !== undefined && (mask & other) !== 0) return false;
+    }
     return true;
   }
   switch (kind) {
@@ -138,38 +161,6 @@ export function linked(tiles: Tile[], x: number, y: number, layer: Layer, d: num
   const nx = x + DIRS[d][0];
   const ny = y + DIRS[d][1];
   return inBounds(nx, ny) && (tiles[idx(nx, ny)][layer] & bit(opp(d))) !== 0;
-}
-
-/**
- * 置くときの向きを決める。となりの道に向いている出口が多い向きを選ぶ。
- * fromDir はなぞって置いたときの、ひとつ前のマスの方向。
- */
-export function chooseMask(kind: TrackKind, tiles: Tile[], x: number, y: number, fromDir?: number): number {
-  const { layer, shape } = TRACK[kind];
-  const other = tiles[idx(x, y)][otherLayer(layer)];
-  const candidates = SHAPES[shape].filter((m) => !other || (m & other) === 0);
-  let best = candidates[0];
-  let bestScore = -Infinity;
-  for (const m of candidates) {
-    let score = 0;
-    for (const d of dirsOf(m)) {
-      const nx = x + DIRS[d][0];
-      const ny = y + DIRS[d][1];
-      if (!inBounds(nx, ny)) {
-        score -= 1;
-        continue;
-      }
-      const n = tiles[idx(nx, ny)][layer];
-      if (n & bit(opp(d))) score += 3;
-      else if (n) score += 1;
-      if (d === fromDir) score += 5;
-    }
-    if (score > bestScore) {
-      best = m;
-      bestScore = score;
-    }
-  }
-  return best;
 }
 
 /** マスの道か線路を時計回りに90度回す。踏切は回さない */
@@ -206,7 +197,7 @@ const WEIGHTS: Array<[CardKind, number]> = [
 ];
 
 export function makeCard(kind: CardKind): HandCard {
-  return { kind, uses: CARD_INFO[kind].uses };
+  return { kind, uses: CARD_INFO[kind].uses, rot: 0 };
 }
 
 export function firstHand(): HandCard[] {
@@ -230,6 +221,10 @@ export function drawCard(deckIndex: number, hand: HandCard[]): { card: HandCard;
 
 const SAVE_KEY = 'tiny-transit-v2';
 
+function fixHand(hand: HandCard[]): HandCard[] {
+  return hand.map((c) => ({ ...c, rot: c.rot ?? 0 }));
+}
+
 export function loadSave(): SaveData | null {
   try {
     localStorage.removeItem('tiny-transit-v1'); // 試作1版の保存は形が違うので捨てる
@@ -243,7 +238,7 @@ export function loadSave(): SaveData | null {
     if (!raw) return null;
     const data = JSON.parse(raw) as SaveData;
     if (data.version !== 2 || data.tiles.length !== COLS * ROWS || data.hand.length !== 4) return null;
-    return data;
+    return { ...data, hand: fixHand(data.hand) };
   } catch {
     return null;
   }
