@@ -1,10 +1,10 @@
 // ミッションの問題づくりと、難しさの自動調整。描画には依存しない。
 
-export type MissionType = 'color' | 'count' | 'shadow' | 'english';
-export const MISSION_TYPES: MissionType[] = ['color', 'count', 'shadow', 'english'];
+export type MissionType = 'color' | 'count' | 'shadow' | 'english' | 'diff' | 'pair' | 'match';
+export const MISSION_TYPES: MissionType[] = ['color', 'count', 'shadow', 'english', 'diff', 'pair', 'match'];
 export const MAX_LEVEL = 4;
 // 色だけは5段目がある（英語で色と乗り物を聞く）
-export const MAX_LEVELS: Record<MissionType, number> = { color: 5, count: 4, shadow: 4, english: 4 };
+export const MAX_LEVELS: Record<MissionType, number> = { color: 5, count: 4, shadow: 4, english: 4, diff: 4, pair: 4, match: 4 };
 export const START_LEVEL = 2; // もうすぐ4歳なので真ん中あたりから
 export const QUESTIONS_PER_MISSION = 3;
 
@@ -19,7 +19,9 @@ export type Progresses = Record<MissionType, Progress>;
 export function defaultProgress(): Progresses {
   const p = (): Progress => ({ level: START_LEVEL, streak: 0, misses: 0 });
   // 英語は聞き取りなので、いちばんやさしい段から始める
-  return { color: p(), count: p(), shadow: p(), english: { level: 1, streak: 0, misses: 0 } };
+  // 新しい種類（英語・まちがいさがし・ペア・なかま）は、いちばんやさしい段から始める
+  const first = (): Progress => ({ level: 1, streak: 0, misses: 0 });
+  return { color: p(), count: p(), shadow: p(), english: first(), diff: first(), pair: first(), match: first() };
 }
 
 /**
@@ -49,7 +51,10 @@ export type Prompt =
   | { kind: 'color'; color: number; vehicle?: 'car' | 'bus' } // vehicle があれば「あかい バス」のように2つの条件
   | { kind: 'count'; key: string; n: number; arriving: number } // arriving: あとから来る台数（0 ならたし算ではない）
   | { kind: 'shadow'; key: string; cloud: boolean } // cloud: 一部が雲でかくれる
-  | { kind: 'listen' }; // 英語を聞いて選ぶ（絵のヒントは出さない）
+  | { kind: 'listen' } // 英語を聞いて選ぶ（絵のヒントは出さない）
+  | { kind: 'diff'; items: Choice[] } // まちがいさがし：上がお手本。下の選択肢は1つだけちがう
+  | { kind: 'pair' } // ペアさがし：選択肢の中から、同じ絵を2つ選ぶ
+  | { kind: 'match'; key: string }; // なかまさがし：この絵のなかま（乗り物と建物）を選ぶ
 
 export interface Question {
   type: MissionType;
@@ -59,6 +64,8 @@ export interface Question {
   enAnswer?: string; // 正解したときに英語で読む名前（「Fire engine!」など）
   choices: Choice[];
   answer: number; // choices の何番目が正解か
+  pair?: [number, number]; // ペアさがしの正解（この2つをどちらも選ぶ）
+  rows?: number; // 選択肢を何段に並べるか（ふだんは1段）
 }
 
 // ───────────────────────── 道具
@@ -291,8 +298,138 @@ function englishQuestion(level: number): Question {
   };
 }
 
+// ───────────────────────── まちがいさがし
+
+const DIFF_THINGS = ['car', 'bus', 'train', 'fire', 'ambulance', 'police', 'house', 'tree'];
+const sameChoice = (a: Choice, b: Choice) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * 上のお手本と下の絵で、1つだけちがうところをさがす。
+ * 1段目：3つのうち1つが別の物。2段目：4つで同じ。3段目：4台の車・バスで1台だけ色がちがう。
+ * 4段目：5台で、似た色になっているか、同じ色のまま車とバスが入れかわっている。
+ */
+function diffQuestion(level: number): Question {
+  const n = level === 1 ? 3 : level === 4 ? 5 : 4;
+  let items: Choice[];
+  const j = rand(n);
+  let changed: Choice;
+  if (level <= 2) {
+    const keys = pickDistinct(DIFF_THINGS, n);
+    items = keys.map((key) => ({ kind: 'thing', key }));
+    changed = { kind: 'thing', key: pick(DIFF_THINGS.filter((k) => !keys.includes(k))) };
+  } else {
+    const colors = level === 3 ? BASIC : ALL;
+    items = Array.from({ length: n }, () => ({ kind: 'vehicle', vehicle: pick(['car', 'bus'] as const), color: COLORS[pick(colors)].value }) as Choice);
+    const it = items[j] as Extract<Choice, { kind: 'vehicle' }>;
+    const name = Object.keys(COLORS).find((c) => COLORS[c].value === it.color)!;
+    if (level === 4 && Math.random() < 0.4) {
+      // 色はそのままで、車とバスが入れかわる
+      changed = { ...it, vehicle: it.vehicle === 'car' ? 'bus' : 'car' };
+    } else {
+      const near = level === 4 ? (COLORS[name].similar ?? []) : [];
+      const pool = (near.length ? near : colors.filter((c) => c !== name)).filter((c) => c !== name);
+      changed = { ...it, color: COLORS[pick(pool)].value };
+    }
+  }
+  const choices = items.map((c, i) => (i === j ? changed : c));
+  // 念のため、ちがいがちゃんと1つになっているか確かめる
+  if (sameChoice(choices[j], items[j])) return diffQuestion(level);
+  return {
+    type: 'diff',
+    prompt: { kind: 'diff', items },
+    say: 'うえと したで ちがう ところは どこかな？',
+    choices,
+    answer: j,
+  };
+}
+
+// ───────────────────────── ペアさがし
+
+/**
+ * 並んだ絵の中から、同じものを2つさがす。
+ * 1段目：4まい（乗り物や建物）。2段目：6まい。3段目：6台の色ちがいの車。
+ * 4段目：8台。車とバス、似た色がまざっている。
+ */
+function pairQuestion(level: number): Question {
+  const n = level === 1 ? 4 : level === 4 ? 8 : 6;
+  let distinct: Choice[];
+  if (level <= 2) {
+    distinct = pickDistinct(DIFF_THINGS, n - 1).map((key) => ({ kind: 'thing', key }));
+  } else if (level === 3) {
+    const vehicle = pick(['car', 'bus'] as const);
+    distinct = pickDistinct(ALL, n - 1).map((c) => ({ kind: 'vehicle', vehicle, color: COLORS[c].value }));
+  } else {
+    // ペアと同じ色のバス、似た色の車などを まぜて、よく見ないと分からないようにする
+    const target = pick(ALL.filter((c) => COLORS[c].similar));
+    const v = pick(['car', 'bus'] as const);
+    const other = v === 'car' ? 'bus' : 'car';
+    const list: Choice[] = [
+      { kind: 'vehicle', vehicle: v, color: COLORS[target].value },
+      { kind: 'vehicle', vehicle: other, color: COLORS[target].value },
+      ...(COLORS[target].similar ?? []).map((c): Choice => ({ kind: 'vehicle', vehicle: v, color: COLORS[c].value })),
+    ];
+    while (list.length < n - 1) {
+      const c: Choice = { kind: 'vehicle', vehicle: pick(['car', 'bus'] as const), color: COLORS[pick(ALL)].value };
+      if (!list.some((x) => sameChoice(x, c))) list.push(c);
+    }
+    distinct = list.slice(0, n - 1);
+  }
+  const twin = distinct[0];
+  const choices = shuffle([...distinct, { ...twin }]);
+  const a = choices.findIndex((c) => sameChoice(c, twin));
+  const b = choices.findIndex((c, i) => i !== a && sameChoice(c, twin));
+  return {
+    type: 'pair',
+    prompt: { kind: 'pair' },
+    say: level >= 3 ? 'おなじ いろの おなじ のりものを ふたつ さがしてね' : 'おなじ えを ふたつ さがしてね',
+    choices,
+    answer: a,
+    pair: [a, b],
+    rows: n > 4 ? 2 : 1,
+  };
+}
+
+// ───────────────────────── なかまさがし
+
+// 乗り物と、その乗り物の建物
+const MATCH: Array<{ v: string; b: string; vName: string; bName: string; ask: string }> = [
+  { v: 'police', b: 'policestation', vName: 'パトカー', bName: 'けいさつしょ', ask: 'パトカーは どこに かえるかな？' },
+  { v: 'fire', b: 'firestation', vName: 'しょうぼうしゃ', bName: 'しょうぼうしょ', ask: 'しょうぼうしゃは どこに かえるかな？' },
+  { v: 'ambulance', b: 'hospital', vName: 'きゅうきゅうしゃ', bName: 'びょういん', ask: 'きゅうきゅうしゃは どこへ いくかな？' },
+  { v: 'train', b: 'station-h', vName: 'でんしゃ', bName: 'えき', ask: 'でんしゃが とまる ところは どれかな？' },
+  { v: 'bus', b: 'busstop', vName: 'バス', bName: 'バスてい', ask: 'バスが とまる ところは どれかな？' },
+  { v: 'car', b: 'parking', vName: 'くるま', bName: 'ちゅうしゃじょう', ask: 'くるまを とめる ところは どれかな？' },
+];
+// まぎらわしい組み合わせ（救急車は消防署にもいる）は、まちがいの選択肢に出さない
+const ALSO: Record<string, string[]> = { ambulance: ['firestation'], firestation: ['ambulance'] };
+
+/**
+ * 乗り物と、その乗り物の建物を組み合わせる。
+ * 1〜3段目：乗り物を見て、建物を2・3・4つから選ぶ。4段目：半分は逆に、建物を見て乗り物を4つから選ぶ。
+ */
+function matchQuestion(level: number): Question {
+  const n = level === 1 ? 2 : level === 2 ? 3 : 4;
+  const m = pick(MATCH);
+  const reverse = level >= 4 && Math.random() < 0.5;
+  const key = reverse ? m.b : m.v;
+  const answerKey = reverse ? m.v : m.b;
+  const pool = MATCH.map((x) => (reverse ? x.v : x.b)).filter((k) => k !== answerKey && !(ALSO[key] ?? []).includes(k));
+  const others = pickDistinct(pool, n - 1);
+  const { list, answer } = arrange(answerKey, others);
+  return {
+    type: 'match',
+    prompt: { kind: 'match', key },
+    say: reverse ? `${m.bName}に くる のりものは どれかな？` : m.ask,
+    choices: list.map((k) => ({ kind: 'thing', key: k })),
+    answer,
+  };
+}
+
 export function makeQuestion(type: MissionType, level: number): Question {
   const lv = Math.max(1, Math.min(MAX_LEVELS[type], level));
+  if (type === 'diff') return diffQuestion(lv);
+  if (type === 'pair') return pairQuestion(lv);
+  if (type === 'match') return matchQuestion(lv);
   if (type === 'english') return englishQuestion(lv);
   if (type === 'color') return colorQuestion(lv);
   if (type === 'count') return countQuestion(lv);

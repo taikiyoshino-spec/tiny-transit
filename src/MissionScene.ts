@@ -27,7 +27,8 @@ export interface MissionStart {
 }
 
 const CATEGORY_COLOR = { track: 0x94a3b8, building: 0xf59e0b, vehicle: 0x3b82f6 };
-const BUILDINGS = ['house', 'tree'];
+// 建物の絵（乗り物より少し小さく描く）
+const BUILDINGS = ['house', 'tree', 'policestation', 'firestation', 'hospital', 'station-h', 'busstop', 'parking', 'shop'];
 
 export class MissionScene extends Phaser.Scene {
   private start!: MissionStart;
@@ -40,6 +41,7 @@ export class MissionScene extends Phaser.Scene {
   private choiceViews: Phaser.GameObjects.Container[] = [];
   private stars: Phaser.GameObjects.Image[] = [];
   private counted = new Map<Phaser.GameObjects.Image, number>();
+  private pairFirst: number | null = null; // ペアさがしで、先に選んだ絵
 
   constructor() {
     super('mission');
@@ -89,6 +91,7 @@ export class MissionScene extends Phaser.Scene {
     this.layer.removeAll(true);
     this.choiceViews = [];
     this.counted.clear();
+    this.pairFirst = null;
     this.attempts = 0;
     this.busy = false;
     this.question = makeQuestion(this.start.type, this.progress.level + (this.start.harder ? 1 : 0));
@@ -106,6 +109,42 @@ export class MissionScene extends Phaser.Scene {
 
   private buildPrompt(q: Question): void {
     const p = q.prompt;
+    if (p.kind === 'pair') return; // ペアさがしは、選択肢だけを大きく並べる
+    if (p.kind === 'diff') {
+      // お手本：下の選択肢と同じ並びで、上に小さめに描く
+      const layout = this.choiceLayout(p.items.length, 1);
+      const left = layout[0].x - layout[0].w / 2 - 16;
+      const right = layout[layout.length - 1].x + layout[0].w / 2 + 16;
+      const frame = this.add.graphics();
+      frame.fillStyle(0xfef9c3).fillRoundedRect(left, 134, right - left, 170, 24);
+      frame.lineStyle(6, 0xfacc15).strokeRoundedRect(left, 134, right - left, 170, 24);
+      this.layer.add(frame);
+      p.items.forEach((item, i) => {
+        const c = this.add.container(layout[i].x, 214);
+        this.drawChoice(c, item, layout[i].k * 0.75);
+        this.layer.add(c);
+      });
+      // 上と下をつなぐ矢印
+      const arrow = this.add.graphics();
+      arrow.fillStyle(0xfacc15).fillTriangle(620, 318, 660, 318, 640, 342);
+      this.layer.add(arrow);
+      return;
+    }
+    if (p.kind === 'match') {
+      // なかまの絵：まんなかに大きく。となりに「？」の建物（乗り物）の枠
+      const panel = this.add.graphics();
+      panel.fillStyle(0xffffff).fillRoundedRect(400, 110, 480, 200, 30);
+      panel.lineStyle(6, 0xa78bfa).strokeRoundedRect(400, 110, 480, 200, 30);
+      panel.lineStyle(5, 0xa78bfa).strokeRoundedRect(670, 140, 170, 140, 20);
+      panel.fillStyle(0xa78bfa).fillCircle(615, 210, 16);
+      this.layer.add(panel);
+      const img = this.add.image(510, 215, p.key).setScale(BUILDINGS.includes(p.key) ? 1.5 : 1.8);
+      const qmark = this.add
+        .text(755, 210, '？', { fontFamily: 'sans-serif', fontSize: '80px', color: '#7c3aed', fontStyle: 'bold' })
+        .setOrigin(0.5);
+      this.layer.add([img, qmark]);
+      return;
+    }
     if (p.kind === 'listen') {
       // 英語の問題：大きなスピーカーをさわると、もういちど聞ける
       const bubble = this.add.graphics();
@@ -244,20 +283,34 @@ export class MissionScene extends Phaser.Scene {
     say(String(n));
   }
 
+  /** 選択肢の場所と大きさ。数が多いと小さくし、rows 段に分ける */
+  private choiceLayout(n: number, rows: number): { x: number; y: number; w: number; h: number; k: number }[] {
+    const perRow = Math.ceil(n / rows);
+    const gap = rows > 1 ? 26 : 40;
+    const w = Math.min(230, (1180 - (perRow - 1) * gap) / perRow);
+    const h = rows > 1 ? 200 : 220;
+    const k = Math.min(w / 230, h / 220);
+    const ys = rows > 1 ? [300, 525] : [505];
+    return Array.from({ length: n }, (_, i) => {
+      const row = Math.floor(i / perRow);
+      const inRow = Math.min(perRow, n - row * perRow);
+      const col = i - row * perRow;
+      const x0 = 640 - ((inRow - 1) * (w + gap)) / 2;
+      return { x: x0 + col * (w + gap), y: ys[row], w, h, k };
+    });
+  }
+
   private buildChoices(q: Question): void {
-    const n = q.choices.length;
-    const w = 230;
-    const h = 220;
-    const gap = 40;
-    const x0 = 640 - ((n - 1) * (w + gap)) / 2;
+    const layout = this.choiceLayout(q.choices.length, q.rows ?? 1);
     q.choices.forEach((choice, i) => {
-      const c = this.add.container(x0 + i * (w + gap), 505);
+      const { x, y, w, h, k } = layout[i];
+      const c = this.add.container(x, y);
       const bg = this.add.graphics();
       bg.fillStyle(0x000000, 0.1).fillRoundedRect(-w / 2 + 4, -h / 2 + 6, w, h, 22);
       bg.fillStyle(0xffffff).fillRoundedRect(-w / 2, -h / 2, w, h, 22);
       bg.lineStyle(6, 0x93c5fd).strokeRoundedRect(-w / 2, -h / 2, w, h, 22);
       c.add(bg);
-      this.drawChoice(c, choice);
+      this.drawChoice(c, choice, k);
       c.setSize(w, h).setInteractive({ useHandCursor: true });
       c.on('pointerup', () => this.onChoice(i));
       this.layer.add(c);
@@ -265,11 +318,11 @@ export class MissionScene extends Phaser.Scene {
     });
   }
 
-  private drawChoice(c: Phaser.GameObjects.Container, choice: Choice): void {
+  private drawChoice(c: Phaser.GameObjects.Container, choice: Choice, k = 1): void {
     if (choice.kind === 'vehicle') {
-      c.add(this.add.image(0, 10, coloredVehicle(this, choice.vehicle, choice.color)).setScale(1.8));
+      c.add(this.add.image(0, 10 * k, coloredVehicle(this, choice.vehicle, choice.color)).setScale(1.8 * k));
     } else if (choice.kind === 'thing') {
-      c.add(this.add.image(0, 10, choice.key).setScale(BUILDINGS.includes(choice.key) ? 1.5 : 1.8));
+      c.add(this.add.image(0, 10 * k, choice.key).setScale((BUILDINGS.includes(choice.key) ? 1.5 : 1.8) * k));
     } else {
       // 数は、点（さわって数えられる量）と数字の両方で見せる
       const perRow = 5;
@@ -297,6 +350,10 @@ export class MissionScene extends Phaser.Scene {
 
   private onChoice(i: number): void {
     if (this.busy) return;
+    if (this.question.pair) {
+      this.onPairChoice(i);
+      return;
+    }
     const view = this.choiceViews[i];
     if (i !== this.question.answer) {
       this.attempts++;
@@ -314,12 +371,60 @@ export class MissionScene extends Phaser.Scene {
       return;
     }
 
-    this.busy = true;
-    this.progress = this.start.onAnswer(this.attempts === 0);
+    this.succeed([view]);
+  }
+
+  /**
+   * ペアさがし：同じ絵の1まいめを選ぶと黄色い枠がつき、2まいめを選ぶと正解。
+   * ペアでない絵を選んだら「おしいね」。2回まちがえると、ペアの2まいが光る
+   */
+  private onPairChoice(i: number): void {
+    const [a, b] = this.question.pair!;
+    const view = this.choiceViews[i];
+    if (this.pairFirst === i) return;
+    if ((i === a || i === b) && this.pairFirst === null) {
+      this.pairFirst = i;
+      sfx.select();
+      this.bounceView(view);
+      const mark = this.add.graphics();
+      const w = view.width;
+      const h = view.height;
+      mark.lineStyle(8, 0xfacc15).strokeRoundedRect(-w / 2 - 6, -h / 2 - 6, w + 12, h + 12, 26);
+      view.add(mark);
+      say('もう ひとつは どれかな？');
+      return;
+    }
+    if ((i === a || i === b) && this.pairFirst !== null) {
+      this.succeed([this.choiceViews[a], this.choiceViews[b]]);
+      return;
+    }
+    this.attempts++;
+    this.wiggle(view);
+    sfx.soft();
+    if (this.attempts === 1) {
+      say('おしいね。もういちど');
+    } else {
+      say('これと これだよ');
+      for (const k of [a, b]) this.tweens.add({ targets: this.choiceViews[k], scale: 1.08, duration: 380, yoyo: true, repeat: -1 });
+    }
+  }
+
+  private bounceView(view: Phaser.GameObjects.Container): void {
     this.tweens.killTweensOf(view);
     view.setScale(1);
-    this.tweens.add({ targets: view, scale: 1.15, duration: 160, yoyo: true });
-    this.burst(view.x, view.y, 0xfde047);
+    this.tweens.add({ targets: view, scale: 1.1, duration: 140, yoyo: true });
+  }
+
+  /** 正解したとき：ほめて、星を1つためて、次の問題へ */
+  private succeed(views: Phaser.GameObjects.Container[]): void {
+    this.busy = true;
+    this.progress = this.start.onAnswer(this.attempts === 0);
+    for (const view of views) {
+      this.tweens.killTweensOf(view);
+      view.setScale(1);
+      this.tweens.add({ targets: view, scale: 1.15, duration: 160, yoyo: true });
+      this.burst(view.x, view.y, 0xfde047);
+    }
     sfx.correct();
     const praise = Phaser.Utils.Array.GetRandom(PRAISE);
     // 英語の問題は、ほめたあとに英語の名前をもう一度
