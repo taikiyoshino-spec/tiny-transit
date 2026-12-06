@@ -32,25 +32,42 @@ function wheels(g: G, xs: number[], y: number, r = 9): void {
   }
 }
 
-export function makeTextures(scene: Phaser.Scene): void {
-  // ── 乗り物（横から見た絵。右向きに描き、左へ進むときは反転する）
-  bake(scene, 'car', 96, 64, (g) => {
-    g.fillStyle(0xef4444).fillRoundedRect(6, 28, 84, 22, 8);
-    g.fillStyle(0xef4444).fillRoundedRect(24, 12, 46, 22, { tl: 10, tr: 10, bl: 0, br: 0 });
-    g.fillStyle(0xbfe9ff).fillRoundedRect(29, 16, 17, 13, 4).fillRoundedRect(50, 16, 16, 13, 4);
-    g.fillStyle(0xfde047).fillCircle(87, 36, 4);
-    wheels(g, [26, 70], 51);
-  });
+// 車とバスは色を変えられる（いろのミッションで使う）
+function drawCar(g: G, body: number): void {
+  g.fillStyle(body).fillRoundedRect(6, 28, 84, 22, 8);
+  g.fillStyle(body).fillRoundedRect(24, 12, 46, 22, { tl: 10, tr: 10, bl: 0, br: 0 });
+  // 白い車でも形がわかるよう、うすい縁取り
+  g.lineStyle(2, 0x1f2937, 0.25).strokeRoundedRect(6, 28, 84, 22, 8);
+  g.strokeRoundedRect(24, 12, 46, 22, { tl: 10, tr: 10, bl: 0, br: 0 });
+  g.fillStyle(0xbfe9ff).fillRoundedRect(29, 16, 17, 13, 4).fillRoundedRect(50, 16, 16, 13, 4);
+  g.fillStyle(0xfde047).fillCircle(87, 36, 4);
+  wheels(g, [26, 70], 51);
+}
 
-  bake(scene, 'bus', 96, 64, (g) => {
-    g.fillStyle(0x14b8a6).fillRoundedRect(4, 8, 88, 42, 9);
-    g.fillStyle(0xffffff).fillRect(4, 36, 88, 5);
-    g.fillStyle(0xbfe9ff);
-    for (const x of [10, 28, 46, 64]) g.fillRoundedRect(x, 14, 14, 15, 3);
-    g.fillRoundedRect(80, 14, 9, 18, 3);
-    g.fillStyle(0xfde047).fillCircle(89, 44, 3);
-    wheels(g, [24, 72], 51);
-  });
+function drawBus(g: G, body: number): void {
+  g.fillStyle(body).fillRoundedRect(4, 8, 88, 42, 9);
+  g.lineStyle(2, 0x1f2937, 0.25).strokeRoundedRect(4, 8, 88, 42, 9);
+  g.fillStyle(0xffffff, 0.85).fillRect(4, 36, 88, 5);
+  g.fillStyle(0xbfe9ff);
+  for (const x of [10, 28, 46, 64]) g.fillRoundedRect(x, 14, 14, 15, 3);
+  g.fillRoundedRect(80, 14, 9, 18, 3);
+  g.fillStyle(0xfde047).fillCircle(89, 44, 3);
+  wheels(g, [24, 72], 51);
+}
+
+/** 色ちがいの車・バスの絵を用意して、そのキーを返す */
+export function coloredVehicle(scene: Phaser.Scene, kind: 'car' | 'bus', color: number): string {
+  const key = `${kind}-${color.toString(16)}`;
+  if (!scene.textures.exists(key)) bake(scene, key, 96, 64, (g) => (kind === 'car' ? drawCar : drawBus)(g, color));
+  return key;
+}
+
+export function makeTextures(scene: Phaser.Scene): void {
+  if (scene.textures.exists('car')) return; // 2つめの画面からは作り直さない
+
+  // ── 乗り物（横から見た絵。右向きに描き、左へ進むときは反転する）
+  bake(scene, 'car', 96, 64, (g) => drawCar(g, 0xef4444));
+  bake(scene, 'bus', 96, 64, (g) => drawBus(g, 0x14b8a6));
 
   bake(scene, 'train', 96, 64, (g) => {
     g.fillStyle(0x6b7280).fillRect(8, 46, 80, 5);
@@ -126,6 +143,30 @@ export function makeTextures(scene: Phaser.Scene): void {
   icon('icon-roadCurve', (g) => drawRoadPiece(g, 50, 50, 100, CURVE_ES));
   icon('icon-rail', (g) => drawRailPiece(g, 50, 50, 100, STRAIGHT_H));
   icon('icon-railCurve', (g) => drawRailPiece(g, 50, 50, 100, CURVE_ES));
+
+  // ミッションの星
+  bake(scene, 'star', 100, 100, (g) => {
+    const pts: Phaser.Types.Math.Vector2Like[] = [];
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      const r = i % 2 ? 20 : 46;
+      pts.push({ x: 50 + Math.cos(a) * r, y: 52 + Math.sin(a) * r });
+    }
+    g.fillStyle(0xfacc15).fillPoints(pts, true);
+    g.lineStyle(4, 0xf59e0b).strokePoints(pts, true);
+  });
+
+  // もういちど聞くボタンのスピーカー
+  bake(scene, 'speaker', 100, 100, (g) => {
+    g.fillStyle(0xffffff).fillCircle(50, 50, 48);
+    g.fillStyle(0x3b82f6).fillRect(22, 38, 14, 24).fillTriangle(30, 50, 52, 24, 52, 76);
+    g.lineStyle(6, 0x3b82f6);
+    for (const r of [14, 26]) {
+      g.beginPath();
+      g.arc(54, 50, r, -0.8, 0.8, false);
+      g.strokePath();
+    }
+  });
 
   // 「まわるよ」の印
   bake(scene, 'rotate', 64, 64, (g) => {
@@ -229,5 +270,6 @@ export function drawBridgePiece(g: G, cx: number, cy: number, s: number, mask: n
 }
 
 export function iconKey(kind: string): string {
+  if (kind === 'station') return 'station-h'; // 駅のカードは横向きの絵
   return ['road', 'roadCurve', 'rail', 'railCurve'].includes(kind) ? `icon-${kind}` : kind;
 }

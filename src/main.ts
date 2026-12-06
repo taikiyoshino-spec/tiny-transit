@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import './style.css';
 import { GameScene } from './GameScene';
+import { MissionScene } from './MissionScene';
 import { unlockAudio } from './sound';
 
 // 長押しメニュー・ダブルタップ拡大・ピンチ拡大を止める
@@ -20,7 +21,7 @@ const game = new Phaser.Game({
   },
   // 2本目の指は無視する（手のひらが画面に触れても誤動作しにくくする）
   input: { activePointers: 1 },
-  scene: [GameScene],
+  scene: [GameScene, MissionScene],
 });
 
 // 開発中だけ、動作確認のためにゲームを覗けるようにする

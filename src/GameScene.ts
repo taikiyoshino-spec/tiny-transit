@@ -9,7 +9,8 @@ import {
   cardMask,
   createMap,
   dirsOf,
-  drawCard,
+  makeCard,
+  rewardChoices,
   firstHand,
   hintFor,
   idx,
@@ -35,6 +36,8 @@ import {
 } from './model';
 import { COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
 import { say, sfx } from './sound';
+import { defaultProgress, nextMissionType, recordAnswer, type MissionType, type Progresses } from './missions';
+import type { MissionStart } from './MissionScene';
 
 // 画面の配置（1280×720 を基準に端末へ合わせて拡大縮小する）
 const MAP_X = 120;
@@ -44,6 +47,7 @@ const CARD_H = 150;
 const CARD_X = 1125; // カードの中心
 const cardY = (slot: number) => 105 + slot * 170;
 const UNDO = { x: 60, y: 100, r: 46 };
+const MISSION = { x: 60, y: 620, r: 50 };
 const DRAG_START = 18;
 
 const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fire: 1.5, ambulance: 1.5 };
@@ -66,7 +70,7 @@ interface Vehicle {
 }
 
 interface Press {
-  kind: 'card' | 'map' | 'undo';
+  kind: 'card' | 'map' | 'undo' | 'mission';
   slot: number;
   x: number;
   y: number;
@@ -86,8 +90,10 @@ const center = (x: number, y: number) => ({ x: MAP_X + x * TILE + TILE / 2, y: M
 
 export class GameScene extends Phaser.Scene {
   private tiles: Tile[] = [];
-  private hand: HandCard[] = [];
-  private deckIndex = 0;
+  private hand: Array<HandCard | null> = [];
+  private progress: Progresses = defaultProgress();
+  private lastMission: MissionType | null = null;
+  private missionBtn!: Phaser.GameObjects.Container;
   private vehicles: Vehicle[] = [];
   private history: string[] = [];
 
@@ -121,7 +127,7 @@ export class GameScene extends Phaser.Scene {
     if (saved) {
       this.tiles = saved.tiles;
       this.hand = saved.hand;
-      this.deckIndex = saved.deckIndex;
+      this.progress = { ...defaultProgress(), ...saved.progress };
     } else {
       this.tiles = createMap();
       this.hand = firstHand();
@@ -132,6 +138,7 @@ export class GameScene extends Phaser.Scene {
     this.tweens.add({ targets: this.glowGfx, alpha: 0.45, duration: 600, yoyo: true, repeat: -1 });
 
     this.createUndoButton();
+    this.createMissionButton();
     this.redrawMap();
     for (let i = 0; i < 4; i++) this.renderCard(i, false);
     this.refreshCards();
@@ -159,6 +166,8 @@ export class GameScene extends Phaser.Scene {
       this.press = { kind: 'card', slot, x: p.x, y: p.y };
     } else if (Phaser.Math.Distance.Between(p.x, p.y, UNDO.x, UNDO.y) <= UNDO.r + 10) {
       this.press = { kind: 'undo', slot: -1, x: p.x, y: p.y };
+    } else if (Phaser.Math.Distance.Between(p.x, p.y, MISSION.x, MISSION.y) <= MISSION.r + 10) {
+      this.press = { kind: 'mission', slot: -1, x: p.x, y: p.y };
     } else {
       this.press = { kind: 'map', slot: -1, x: p.x, y: p.y };
       const tile = this.tileAt(p.x, p.y);
@@ -212,17 +221,15 @@ export class GameScene extends Phaser.Scene {
     // カードを地図へ引っぱって置く
     if (this.press.kind !== 'card') return;
     const slot = this.press.slot;
+    const card = this.hand[slot];
+    if (!card) return;
     if (!this.dragging) {
       if (Phaser.Math.Distance.Between(p.x, p.y, this.press.x, this.press.y) < DRAG_START) return;
-      if (!this.hasValidTile(this.hand[slot].kind)) return;
+      if (!this.hasValidTile(card.kind)) return;
       this.dragging = true;
       this.select(slot);
-      this.ghost = this.add
-        .image(p.x, p.y, iconKey(this.hand[slot].kind))
-        .setDepth(2000)
-        .setAlpha(0.85)
-        .setScale(0.9);
-      if (trackOf(this.hand[slot].kind)) this.ghost.angle = this.hand[slot].rot * 90;
+      this.ghost = this.add.image(p.x, p.y, iconKey(card.kind)).setDepth(2000).setAlpha(0.85).setScale(0.9);
+      if (trackOf(card.kind)) this.ghost.angle = card.rot * 90;
     }
     this.ghost?.setPosition(p.x, p.y - 30);
   }
@@ -276,13 +283,21 @@ export class GameScene extends Phaser.Scene {
       if (this.cardAt(p.x, p.y) === press.slot) this.onCardTap(press.slot);
     } else if (press.kind === 'undo') {
       this.undo();
+    } else if (press.kind === 'mission') {
+      if (Phaser.Math.Distance.Between(p.x, p.y, MISSION.x, MISSION.y) <= MISSION.r + 10) this.openMission();
     } else {
       this.onMapTap(p.x, p.y);
     }
   }
 
   private onCardTap(slot: number): void {
-    const kind = this.hand[slot].kind;
+    const card = this.hand[slot];
+    // 空いている枠をさわったら、ミッションでカードをもらいに行く
+    if (!card) {
+      this.openMission();
+      return;
+    }
+    const kind = card.kind;
     if (this.selected === slot) {
       // 道・線路のカードは、もう一度さわるとピースが回る。それ以外は選ぶのをやめる
       if (trackOf(kind)) this.spinCard(slot);
@@ -337,7 +352,7 @@ export class GameScene extends Phaser.Scene {
   private placeAt(slot: number, x: number, y: number): boolean {
     const card = this.hand[slot];
     const tile = this.tiles[idx(x, y)];
-    if (!canPlace(card.kind, tile, this.vehicles.length, cardMask(card))) return false;
+    if (!card || !canPlace(card.kind, tile, this.vehicles.length, cardMask(card))) return false;
 
     // なぞって置くときは、ひとなぞりを1回の「もどす」で戻せるようにする
     if (!this.painting || !this.strokeSaved) {
@@ -362,13 +377,12 @@ export class GameScene extends Phaser.Scene {
 
     card.uses -= 1;
     if (card.uses <= 0) {
-      const next = drawCard(this.deckIndex, this.hand);
-      this.deckIndex = next.deckIndex;
-      this.hand[slot] = next.card;
+      // 使い切ったカードの枠は空く。ミッションでまたもらう
+      this.hand[slot] = null;
       this.select(null, false);
       // カードを使い切ったらなぞるのも終わり
       this.painting = false;
-      this.renderCard(slot, true);
+      this.renderCard(slot, false);
     } else {
       this.renderCard(slot, false);
       if (this.selected === slot) this.select(slot, false);
@@ -506,7 +520,8 @@ export class GameScene extends Phaser.Scene {
       tiles: this.tiles,
       vehicles: this.vehicles.map((v) => ({ kind: v.kind, x: v.x, y: v.y })),
       hand: this.hand,
-      deckIndex: this.deckIndex,
+      deckIndex: 0,
+      progress: this.progress,
     };
   }
 
@@ -529,7 +544,6 @@ export class GameScene extends Phaser.Scene {
     const data = JSON.parse(raw) as SaveData;
     this.tiles = data.tiles;
     this.hand = data.hand;
-    this.deckIndex = data.deckIndex;
     for (const v of this.vehicles) v.sprite.destroy();
     this.vehicles = [];
     for (const v of data.vehicles) this.spawnVehicle(v.kind, v.x, v.y, false);
@@ -683,8 +697,19 @@ export class GameScene extends Phaser.Scene {
   private renderCard(slot: number, animateIn: boolean): void {
     this.cards[slot]?.destroy();
     const card = this.hand[slot];
-    const info = CARD_INFO[card.kind];
     const c = this.add.container(CARD_X, cardY(slot)).setDepth(1000);
+    this.cards[slot] = c;
+
+    if (!card) {
+      // 空いている枠：うすい枠と星で「ミッションでもらえるよ」と見せる
+      const g = this.add.graphics();
+      g.fillStyle(0xffffff, 0.35).fillRoundedRect(-CARD_W / 2, -CARD_H / 2, CARD_W, CARD_H, 18);
+      g.lineStyle(5, 0xffffff, 0.9).strokeRoundedRect(-CARD_W / 2, -CARD_H / 2, CARD_W, CARD_H, 18);
+      c.add([g, this.add.image(0, 0, 'star').setScale(0.8).setAlpha(0.55)]);
+      return;
+    }
+
+    const info = CARD_INFO[card.kind];
 
     const bg = this.add.graphics();
     bg.fillStyle(0x000000, 0.12).fillRoundedRect(-CARD_W / 2 + 4, -CARD_H / 2 + 6, CARD_W, CARD_H, 18);
@@ -714,7 +739,6 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    this.cards[slot] = c;
     if (animateIn) {
       c.x = CARD_X + 320;
       this.tweens.add({ targets: c, x: CARD_X, duration: 380, ease: 'Back.easeOut', delay: 120 });
@@ -740,9 +764,10 @@ export class GameScene extends Phaser.Scene {
         c.setData('glow', undefined);
       }
     });
-    if (slot !== null && withSound && slot !== prev) {
+    const selectedCard = slot !== null ? this.hand[slot] : null;
+    if (selectedCard && withSound && slot !== prev) {
       sfx.select();
-      const kind = this.hand[slot].kind;
+      const kind = selectedCard.kind;
       // 道・線路のカードを初めて選んだときは、回せることを声で伝える
       if (trackOf(kind) && !this.rotateHintSaid) {
         this.rotateHintSaid = true;
@@ -757,6 +782,7 @@ export class GameScene extends Phaser.Scene {
   /** 選んでいる道・線路のカードのピースを、カードの上で90度回す */
   private spinCard(slot: number): void {
     const card = this.hand[slot];
+    if (!card) return;
     rotateCard(card);
     const c = this.cards[slot];
     const icon = c.getData('icon') as Phaser.GameObjects.Image;
@@ -786,8 +812,8 @@ export class GameScene extends Phaser.Scene {
     if (moving) {
       // 動かしている物を置けるマス
       ok = (_t, i) => this.canDrop(moving, i % COLS, Math.floor(i / COLS));
-    } else if (this.selected !== null) {
-      const card = this.hand[this.selected];
+    } else if (this.selected !== null && this.hand[this.selected]) {
+      const card = this.hand[this.selected]!;
       const mask = cardMask(card);
       ok = (t) => canPlace(card.kind, t, this.vehicles.length, mask);
     } else {
@@ -803,8 +829,80 @@ export class GameScene extends Phaser.Scene {
   }
 
   private refreshCards(): void {
-    this.cards.forEach((c, i) => c.setAlpha(this.hasValidTile(this.hand[i].kind) ? 1 : 0.4));
+    this.cards.forEach((c, i) => {
+      const card = this.hand[i];
+      c.setAlpha(!card || this.hasValidTile(card.kind) ? 1 : 0.4);
+    });
     this.drawGlow();
+    this.updateMissionButton();
+  }
+
+  // ───────────────────────── ミッション
+
+  private createMissionButton(): void {
+    const g = this.add.graphics();
+    g.fillStyle(0x000000, 0.12).fillCircle(3, 5, MISSION.r);
+    g.fillStyle(0xffffff).fillCircle(0, 0, MISSION.r);
+    g.lineStyle(5, 0xfacc15).strokeCircle(0, 0, MISSION.r - 2);
+    const star = this.add.image(0, 0, 'star').setScale(0.72);
+    this.missionBtn = this.add.container(MISSION.x, MISSION.y, [g, star]).setDepth(1000);
+  }
+
+  /** 空いている枠があるときは、星のボタンを揺らして知らせる */
+  private updateMissionButton(): void {
+    if (!this.missionBtn) return;
+    const hasEmpty = this.hand.some((c) => !c);
+    const active = this.missionBtn.getData('active') === true;
+    if (hasEmpty === active) return;
+    this.missionBtn.setData('active', hasEmpty);
+    this.tweens.killTweensOf(this.missionBtn);
+    this.missionBtn.setScale(1).setAngle(0).setAlpha(hasEmpty ? 1 : 0.55);
+    if (hasEmpty) {
+      this.tweens.add({ targets: this.missionBtn, scale: 1.12, angle: 8, duration: 500, yoyo: true, repeat: -1 });
+    }
+  }
+
+  private openMission(): void {
+    const empty = this.hand.findIndex((c) => !c);
+    if (empty < 0) {
+      // 手札がいっぱいのときは、まず使ってもらう
+      this.wiggle(this.missionBtn);
+      sfx.soft();
+      say('カードを つかったら また きてね');
+      return;
+    }
+    this.select(null, false);
+    this.input.enabled = false;
+    const type = nextMissionType(this.lastMission);
+    this.lastMission = type;
+    const start: MissionStart = {
+      type,
+      progress: this.progress[type],
+      rewards: rewardChoices(this.tiles),
+      onAnswer: (firstTry) => {
+        this.progress[type] = recordAnswer(this.progress[type], firstTry);
+        this.save();
+        return this.progress[type];
+      },
+      onReward: (kind) => {
+        const slot = this.hand.findIndex((c) => !c);
+        if (slot >= 0) {
+          this.hand[slot] = makeCard(kind);
+          this.renderCard(slot, true);
+        }
+        // ごほうびより前の手を「もどす」とカードが消えてしまうので、ここで区切る
+        this.history = [];
+        this.undoBtn.setAlpha(0.4);
+        this.input.enabled = true;
+        this.refreshCards();
+        this.save();
+      },
+      onClose: () => {
+        this.input.enabled = true;
+      },
+    };
+    sfx.select();
+    this.scene.launch('mission', start);
   }
 
   private hasValidTile(kind: CardKind): boolean {

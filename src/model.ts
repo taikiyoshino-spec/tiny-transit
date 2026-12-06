@@ -1,4 +1,5 @@
 // 地図・カード・山札のデータとルール。描画には依存しない。
+import type { Progresses } from './missions';
 
 export const COLS = 8;
 export const ROWS = 6;
@@ -60,8 +61,9 @@ export interface SaveData {
   version: 2;
   tiles: Tile[];
   vehicles: SavedVehicle[];
-  hand: HandCard[];
-  deckIndex: number;
+  hand: Array<HandCard | null>; // null は空き（ミッションでカードをもらう）
+  deckIndex: number; // 試作1版の山札の名残。いまは使わない
+  progress?: Progresses; // ミッションの種類ごとの難しさ
 }
 
 export const CARD_INFO: Record<CardKind, { name: string; uses: number; category: Category }> = {
@@ -192,15 +194,11 @@ export function hintFor(kind: CardKind, tiles: Tile[], vehicleCount: number): st
   return null;
 }
 
-// 試作では、置いたぶんだけ山札から自動で補充する（本番ではミッションの報酬になる）
+// 最初の手札。使い切ったら、ミッションをクリアしてカードをもらう
 const FIRST_HAND: CardKind[] = ['road', 'roadCurve', 'house', 'car'];
-const SEQUENCE: CardKind[] = [
-  'road', 'roadCurve', 'car', 'rail', 'railCurve', 'rail', 'station', 'train', 'railCurve', 'tree',
-  'bus', 'road', 'fire', 'house', 'roadCurve', 'ambulance', 'rail', 'tree',
-];
-const WEIGHTS: Array<[CardKind, number]> = [
-  ['road', 3], ['roadCurve', 2], ['rail', 3], ['railCurve', 2], ['station', 1], ['house', 2],
-  ['tree', 2], ['car', 2], ['bus', 1], ['train', 2], ['fire', 1], ['ambulance', 1],
+const TRACK_KINDS: CardKind[] = ['road', 'roadCurve', 'rail', 'railCurve'];
+const OTHER_WEIGHTS: Array<[CardKind, number]> = [
+  ['station', 2], ['house', 2], ['tree', 2], ['car', 2], ['bus', 2], ['train', 2], ['fire', 1], ['ambulance', 1],
 ];
 
 export function makeCard(kind: CardKind): HandCard {
@@ -211,25 +209,35 @@ export function firstHand(): HandCard[] {
   return FIRST_HAND.map(makeCard);
 }
 
-export function drawCard(deckIndex: number, hand: HandCard[]): { card: HandCard; deckIndex: number } {
-  if (deckIndex < SEQUENCE.length) {
-    return { card: makeCard(SEQUENCE[deckIndex]), deckIndex: deckIndex + 1 };
-  }
-  // 同じカードが3枚並ばないようにする
-  const candidates = WEIGHTS.filter(([k]) => hand.filter((c) => c.kind === k).length < 2);
-  const total = candidates.reduce((s, [, w]) => s + w, 0);
+function weighted(list: Array<[CardKind, number]>): CardKind {
+  const total = list.reduce((s, [, w]) => s + w, 0);
   let r = Math.random() * total;
-  for (const [k, w] of candidates) {
+  for (const [k, w] of list) {
     r -= w;
-    if (r < 0) return { card: makeCard(k), deckIndex };
+    if (r < 0) return k;
   }
-  return { card: makeCard('road'), deckIndex };
+  return list[0][0];
+}
+
+/**
+ * ミッションのごほうびに並べる3枚。1枚は必ず道か線路にして、街を広げられるようにする。
+ * 線路がまだないときに駅や電車ばかり出ないよう、線路のカードを出やすくする。
+ */
+export function rewardChoices(tiles: Tile[]): CardKind[] {
+  const hasRail = tiles.some((t) => t.rail);
+  const track: CardKind = hasRail ? TRACK_KINDS[Math.floor(Math.random() * 4)] : Math.random() < 0.5 ? 'road' : 'rail';
+  const result: CardKind[] = [track];
+  while (result.length < 3) {
+    const pool = OTHER_WEIGHTS.filter(([k]) => !result.includes(k));
+    result.push(weighted(pool));
+  }
+  return result.sort(() => Math.random() - 0.5);
 }
 
 const SAVE_KEY = 'tiny-transit-v2';
 
-function fixHand(hand: HandCard[]): HandCard[] {
-  return hand.map((c) => ({ ...c, rot: c.rot ?? 0 }));
+function fixHand(hand: Array<HandCard | null>): Array<HandCard | null> {
+  return hand.map((c) => (c ? { ...c, rot: c.rot ?? 0 } : null));
 }
 
 export function loadSave(): SaveData | null {

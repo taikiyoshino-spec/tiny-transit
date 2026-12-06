@@ -68,6 +68,23 @@ export const sfx = {
     tone(520, 0, 0.08, 'triangle', 0.18);
     tone(780, 0.07, 0.12, 'triangle', 0.18);
   },
+  correct: () => {
+    tone(523, 0, 0.14, 'triangle', 0.22);
+    tone(659, 0.1, 0.14, 'triangle', 0.22);
+    tone(784, 0.2, 0.3, 'triangle', 0.22);
+  },
+  fanfare: () => {
+    for (const [f, t] of [
+      [523, 0],
+      [659, 0.12],
+      [784, 0.24],
+      [1046, 0.38],
+    ]) {
+      tone(f, t, 0.35, 'triangle', 0.22);
+    }
+    tone(784, 0.6, 0.18, 'triangle', 0.2);
+    tone(1046, 0.78, 0.6, 'triangle', 0.24);
+  },
   undo: () => tone(700, 0, 0.18, 'sine', 0.2, 300),
   soft: () => tone(300, 0, 0.12, 'sine', 0.12),
 };
