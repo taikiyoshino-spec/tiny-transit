@@ -31,6 +31,8 @@ import {
   isVehicle,
   layerOf,
   linked,
+  pieceOf,
+  entryLevel,
   loadSave,
   opp,
   rotateCard,
@@ -105,6 +107,7 @@ const CATEGORY_COLOR = { track: 0x94a3b8, building: 0xf59e0b, vehicle: 0x3b82f6 
  */
 interface Vehicle {
   kind: VehicleKind;
+  up?: boolean; // 立体交差の橋（上の段）を走っている
   sprite: Phaser.GameObjects.Image;
   x: number;
   y: number;
@@ -149,7 +152,7 @@ interface Moving {
   building?: Exclude<Tile['building'], null>;
   garage?: Responder[]; // 動かしている消防署・警察署に入っていた乗り物
   gate?: boolean; // 踏切（遮断機）を動かしている
-  track?: { kind: CardKind; layer: Layer; mask: number; carried: Vehicle[] };
+  track?: { kind: CardKind; layer: Layer; mask: number; carried: Vehicle[]; deck: boolean };
   ghost?: Phaser.GameObjects.Image;
 }
 
@@ -232,7 +235,7 @@ export class GameScene extends Phaser.Scene {
     this.redrawMap();
     this.renderAllCards();
     this.refreshCards();
-    for (const v of saved?.vehicles ?? []) this.spawnVehicle(v.kind, v.x, v.y, false);
+    for (const v of saved?.vehicles ?? []) this.spawnVehicle(v.kind, v.x, v.y, false, v.up);
 
     this.input.on('pointerdown', this.onDown, this);
     this.input.on('pointermove', this.onMove, this);
@@ -489,9 +492,9 @@ export class GameScene extends Phaser.Scene {
     } else {
       // 道・線路はカードに描かれた向きのまま置く
       if (track) {
-        tile[track.layer] = cardMask(card);
-        // 草の上の橋は、下の道・線路をまたぐ
-        if (track.bridge && tile.ground !== 'water') tile.over = track.layer;
+        // 草の上の橋は、下の道・線路をまたぐ上の段になる
+        if (track.bridge && tile.ground !== 'water') tile.deck = { layer: track.layer, mask: cardMask(card) };
+        else tile[track.layer] = cardMask(card);
       } else if (card.kind === 'crossing') tile.gate = true;
       else tile.building = card.kind as Tile['building'];
       this.redrawMap();
@@ -570,13 +573,16 @@ export class GameScene extends Phaser.Scene {
         t.garage = undefined;
       } else {
         // 立体交差では上の橋を、踏切では線路のほうを持ち上げる
-        const layer: Layer = t.over ?? (t.rail ? 'rail' : 'road');
-        const bridge = t.ground === 'water' || t.over === layer;
-        const mask = t[layer];
-        t[layer] = 0;
-        t.over = undefined;
+        const deck = t.deck;
+        const layer: Layer = deck ? deck.layer : t.rail ? 'rail' : 'road';
+        const bridge = t.ground === 'water' || !!deck;
+        const mask = deck ? deck.mask : t[layer];
+        if (deck) t.deck = undefined;
+        else t[layer] = 0;
         // そのピースの上を走っていた乗り物も一緒に運ぶ
-        const carried = this.vehicles.filter((w) => w.x === tile.x && w.y === tile.y && layerOf(w.kind) === layer);
+        const carried = this.vehicles.filter(
+          (w) => w.x === tile.x && w.y === tile.y && layerOf(w.kind) === layer && !!w.up === !!deck,
+        );
         for (const w of carried) {
           w.wait = Infinity;
           w.sprite.setVisible(false);
@@ -584,7 +590,7 @@ export class GameScene extends Phaser.Scene {
         const kind = trackKindOf(layer, mask, bridge);
         const ghost = this.add.image(c.x, c.y, iconKey(kind));
         ghost.angle = (isStraight(mask) ? SHAPES.straight : SHAPES.curve).indexOf(mask) * 90;
-        this.moving = { from, before, track: { kind, layer, mask, carried }, ghost };
+        this.moving = { from, before, track: { kind, layer, mask, carried, deck: !!deck }, ghost };
       }
       this.redrawMap();
     } else {
@@ -627,6 +633,8 @@ export class GameScene extends Phaser.Scene {
     const settle = (w: Vehicle) => {
       w.x = dest.x;
       w.y = dest.y;
+      // 橋といっしょに運んだ乗り物は、橋の上に乗せる
+      w.up = this.levelFor(this.tiles[idx(dest.x, dest.y)], layerOf(w.kind), !!m.track && m.track.deck);
       this.pickPath(w, Math.random() < 0.5);
       w.t = 0.5;
       w.wait = 0.3;
@@ -646,8 +654,8 @@ export class GameScene extends Phaser.Scene {
     }
     if (m.gate) destTile.gate = true;
     if (m.track) {
-      destTile[m.track.layer] = m.track.mask;
-      if (trackOf(m.track.kind)?.bridge && destTile.ground !== 'water') destTile.over = m.track.layer;
+      if (trackOf(m.track.kind)?.bridge && destTile.ground !== 'water') destTile.deck = { layer: m.track.layer, mask: m.track.mask };
+      else destTile[m.track.layer] = m.track.mask;
       m.track.carried.forEach(settle);
     }
     m.ghost?.destroy();
@@ -724,7 +732,7 @@ export class GameScene extends Phaser.Scene {
     return {
       version: 2,
       tiles: this.tiles,
-      vehicles: this.vehicles.map((v) => ({ kind: v.kind, x: v.x, y: v.y })),
+      vehicles: this.vehicles.map((v) => ({ kind: v.kind, x: v.x, y: v.y, up: v.up || undefined })),
       hand: this.hand,
       deckIndex: 0,
       progress: this.progress,
@@ -753,7 +761,7 @@ export class GameScene extends Phaser.Scene {
     this.page = Math.min(this.page, this.pageCount() - 1);
     for (const v of this.vehicles) v.sprite.destroy();
     this.vehicles = [];
-    for (const v of data.vehicles) this.spawnVehicle(v.kind, v.x, v.y, false);
+    for (const v of data.vehicles) this.spawnVehicle(v.kind, v.x, v.y, false, v.up);
     this.select(null, false);
     this.redrawMap();
     this.renderAllCards();
@@ -766,18 +774,29 @@ export class GameScene extends Phaser.Scene {
 
   // ───────────────────────── 乗り物
 
-  private spawnVehicle(kind: VehicleKind, x: number, y: number, animate: boolean): void {
+  private spawnVehicle(kind: VehicleKind, x: number, y: number, animate: boolean, up = false): void {
     const sprite = this.add.image(0, 0, kind).setOrigin(0.5, 0.85);
     const v: Vehicle = { kind, sprite, x, y, ent: 0, ex: 1, t: 0.5, wait: animate ? 0.4 : 0, stopped: false };
+    v.up = this.levelFor(this.tiles[idx(x, y)], layerOf(kind), up);
     this.pickPath(v, Math.random() < 0.5);
     this.vehicles.push(v);
     this.positionVehicle(v);
     if (animate) this.popIn(sprite);
   }
 
+  /**
+   * そのマスで、乗り物が上の段（立体交差の橋）を走るか。
+   * preferUp なら橋があれば橋の上。そうでなければ、下にピースがあれば下、なければ橋の上
+   */
+  private levelFor(tile: Tile, layer: Layer, preferUp: boolean): boolean {
+    const deck = tile.deck?.layer === layer;
+    if (preferUp && deck) return true;
+    return tile[layer] === 0 && deck;
+  }
+
   /** いまのマスのピースに合わせて、入る辺と出る辺を決め直す */
   private pickPath(v: Vehicle, flip: boolean): void {
-    const ds = dirsOf(this.tiles[idx(v.x, v.y)][layerOf(v.kind)]);
+    const ds = dirsOf(pieceOf(this.tiles[idx(v.x, v.y)], layerOf(v.kind), !!v.up));
     if (ds.length < 2) return;
     [v.ent, v.ex] = flip ? [ds[1], ds[0]] : [ds[0], ds[1]];
   }
@@ -790,7 +809,8 @@ export class GameScene extends Phaser.Scene {
     const layer: Layer = layerOf(v.kind);
     const here = this.tiles[idx(v.x, v.y)];
     // ピースが回されたら、新しい形に合わせて走り直す
-    if (!(here[layer] & bit(v.ent)) || !(here[layer] & bit(v.ex))) this.pickPath(v, false);
+    const piece = pieceOf(here, layer, !!v.up);
+    if (!(piece & bit(v.ent)) || !(piece & bit(v.ex))) this.pickPath(v, false);
 
     const before = v.t;
     v.t += SPEED[v.kind] * dt;
@@ -827,11 +847,13 @@ export class GameScene extends Phaser.Scene {
 
     if (v.t >= 1) {
       v.t -= 1;
-      if (linked(this.tiles, v.x, v.y, layer, v.ex)) {
+      if (linked(this.tiles, v.x, v.y, layer, v.ex, !!v.up)) {
         v.x += DIRS[v.ex][0];
         v.y += DIRS[v.ex][1];
         v.ent = opp(v.ex);
-        const exits = dirsOf(this.tiles[idx(v.x, v.y)][layer]).filter((d) => d !== v.ent);
+        // 次のマスでは、入ってきた辺につながっている段（下か、橋の上か）を走る
+        v.up = entryLevel(this.tiles[idx(v.x, v.y)], layer, v.ent) === true;
+        const exits = dirsOf(pieceOf(this.tiles[idx(v.x, v.y)], layer, v.up)).filter((d) => d !== v.ent);
         v.ex = exits.length ? Phaser.Utils.Array.GetRandom(exits) : v.ent;
       } else {
         // 行き止まりでは折り返す
@@ -868,7 +890,7 @@ export class GameScene extends Phaser.Scene {
     const y = pt.y + 22;
     const dx = pt.x - v.sprite.x;
     if (Math.abs(dx) > 0.05) v.sprite.setFlipX(dx < 0);
-    const onBridge = this.tiles[idx(v.x, v.y)].over === layerOf(v.kind);
+    const onBridge = !!v.up;
     v.sprite.setPosition(pt.x, y).setDepth(10 + y + (onBridge ? OVER_DEPTH + 60 : 0));
   }
 
@@ -904,8 +926,8 @@ export class GameScene extends Phaser.Scene {
         } else {
           g.fillStyle((x + y) % 2 ? COLOR.grassAlt : COLOR.grass).fillRect(px, py, TILE, TILE);
         }
-        if (t.road && t.over !== 'road') drawRoadPiece(g, c.x, c.y, TILE, t.road);
-        if (t.rail && t.over !== 'rail') drawRailPiece(g, c.x, c.y, TILE, t.rail);
+        if (t.road) drawRoadPiece(g, c.x, c.y, TILE, t.road);
+        if (t.rail) drawRailPiece(g, c.x, c.y, TILE, t.rail);
       }
     }
     g.lineStyle(6, 0x6aa84f).strokeRoundedRect(MAP_X - 3, MAP_Y - 3, COLS * TILE + 6, ROWS * TILE + 6, 10);
@@ -914,16 +936,16 @@ export class GameScene extends Phaser.Scene {
     for (const b of this.overpasses) b.destroy();
     this.overpasses = [];
     this.tiles.forEach((t, i) => {
-      if (!t.over || !t[t.over]) return;
+      if (!t.deck) return;
       const c = center(i % COLS, Math.floor(i / COLS));
       const top = this.add.graphics().setDepth(10 + c.y + OVER_DEPTH);
       // 下に落ちる影、橋げた、その上の道・線路
-      const mask = t[t.over];
+      const mask = t.deck.mask;
       top.fillStyle(0x000000, 0.18);
       if (mask & bit(0)) top.fillRect(c.x - TILE / 2, c.y - TILE * 0.36 + 10, TILE, TILE * 0.72);
       else top.fillRect(c.x - TILE * 0.36 + 8, c.y - TILE / 2, TILE * 0.72, TILE);
       drawBridgePiece(top, c.x, c.y, TILE, mask);
-      if (t.over === 'road') drawRoadPiece(top, c.x, c.y, TILE, mask);
+      if (t.deck.layer === 'road') drawRoadPiece(top, c.x, c.y, TILE, mask);
       else drawRailPiece(top, c.x, c.y, TILE, mask);
       this.overpasses.push(top);
     });
@@ -1733,37 +1755,43 @@ export class GameScene extends Phaser.Scene {
    * (sx, sy) が建物なら、となりの道から走り出す。たどり着けなければ null。
    */
   private roadRoute(sx: number, sy: number, tx: number, ty: number): Array<{ x: number; y: number }> | null {
+    // 場所は「マス×2 + 段（0: 下、1: 橋の上）」で表す
     const startI = idx(sx, sy);
     const s0 = this.tiles[startI];
-    const starts =
-      s0.road && (!s0.building || s0.building === 'busstop')
-        ? [startI]
-        : DIRS.map(([dx, dy]) => ({ x: sx + dx, y: sy + dy }))
-            .filter((p) => {
-              if (!inBounds(p.x, p.y)) return false;
-              const t = this.tiles[idx(p.x, p.y)];
-              return t.road !== 0 && (!t.building || t.building === 'busstop');
-            })
-            .map((p) => idx(p.x, p.y));
+    const starts: number[] = [];
+    if (s0.road && (!s0.building || s0.building === 'busstop')) starts.push(startI * 2);
+    else if (s0.deck?.layer === 'road') starts.push(startI * 2 + 1);
+    else {
+      for (const [dx, dy] of DIRS) {
+        const p = { x: sx + dx, y: sy + dy };
+        if (!inBounds(p.x, p.y)) continue;
+        const t = this.tiles[idx(p.x, p.y)];
+        if (t.building && t.building !== 'busstop') continue;
+        if (t.road) starts.push(idx(p.x, p.y) * 2);
+        if (t.deck?.layer === 'road') starts.push(idx(p.x, p.y) * 2 + 1);
+      }
+    }
     const isGoal = (i: number) => Math.abs((i % COLS) - tx) + Math.abs(Math.floor(i / COLS) - ty) === 1;
     const prev = new Map<number, number>();
     const queue: number[] = [];
-    for (const i of starts) {
-      prev.set(i, -1);
-      queue.push(i);
+    for (const n of starts) {
+      prev.set(n, -1);
+      queue.push(n);
     }
     let goal = -1;
     while (queue.length) {
       const u = queue.shift()!;
-      if (isGoal(u)) {
+      const ui = u >> 1;
+      if (isGoal(ui)) {
         goal = u;
         break;
       }
-      const ux = u % COLS;
-      const uy = Math.floor(u / COLS);
+      const ux = ui % COLS;
+      const uy = Math.floor(ui / COLS);
       for (let d = 0; d < 4; d++) {
-        if (!linked(this.tiles, ux, uy, 'road', d)) continue;
-        const v = idx(ux + DIRS[d][0], uy + DIRS[d][1]);
+        if (!linked(this.tiles, ux, uy, 'road', d, (u & 1) === 1)) continue;
+        const vi = idx(ux + DIRS[d][0], uy + DIRS[d][1]);
+        const v = vi * 2 + (entryLevel(this.tiles[vi], 'road', opp(d)) ? 1 : 0);
         if (prev.has(v)) continue;
         prev.set(v, u);
         queue.push(v);
@@ -1771,7 +1799,8 @@ export class GameScene extends Phaser.Scene {
     }
     if (goal < 0) return null;
     const path: Array<{ x: number; y: number }> = [];
-    for (let i = goal; i >= 0; i = prev.get(i)!) {
+    for (let n = goal; n >= 0; n = prev.get(n)!) {
+      const i = n >> 1;
       if (i === startI) break;
       path.unshift({ x: i % COLS, y: Math.floor(i / COLS) });
     }

@@ -39,7 +39,8 @@ export interface Tile {
   rail: number;
   building: Building;
   gate?: boolean; // 道と線路が交わるところに置いた踏切（遮断機）
-  over?: Layer; // 道と線路が交わるところで、橋になって上を通るほう（立体交差）
+  deck?: { layer: Layer; mask: number }; // 立体交差の橋（上の段）。下の道・線路を十字にまたぐ
+  over?: Layer; // 古い保存データの名残（上を通るほうの種類）。読みこむときに deck に直す
   garage?: Responder[]; // 消防署・警察署の中に入っている乗り物（消防署には消防車と救急車が1台ずつ入る）
   parked?: boolean; // 古い保存データの名残。読みこむときに garage に直す
 }
@@ -69,6 +70,7 @@ export interface SavedVehicle {
   kind: VehicleKind;
   x: number;
   y: number;
+  up?: boolean; // 立体交差の橋の上を走っている
 }
 
 export interface SaveData {
@@ -168,12 +170,17 @@ export function rotateCard(card: HandCard): void {
 export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?: number): boolean {
   const track = trackOf(kind);
   if (track) {
+    // 草の上の橋は立体交差：まっすぐの道か線路を1本だけ、十字にまたぐ（道どうし・線路どうしもOK）
+    if (track.bridge && tile.ground !== 'water') {
+      if (tile.deck || tile.building || tile.gate) return false;
+      const under = tile.road && tile.rail ? 0 : tile.road || tile.rail;
+      if (!under || !isStraight(under)) return false;
+      return mask === undefined || (mask & under) === 0;
+    }
     const other = tile[otherLayer(track.layer)];
-    if (tile[track.layer] || tile.building) return false;
-    // 川の上には橋のカードだけ。橋のカードは、川の上か、道・線路をまたぐところ（立体交差）
-    if (track.bridge) {
-      if (tile.ground !== 'water' && (!other || tile.gate)) return false;
-    } else if (tile.ground === 'water') return false;
+    if (tile[track.layer] || tile.building || tile.deck) return false;
+    // 川の上には橋のカードだけ
+    if ((tile.ground === 'water') !== track.bridge) return false;
     if (other) {
       if (track.shape !== 'straight' || !isStraight(other)) return false;
       // 踏切は十字に交わる向きだけ
@@ -183,13 +190,13 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
   }
   switch (kind) {
     case 'station':
-      return isStraight(tile.rail) && !tile.road && tile.ground === 'grass' && tile.building === null;
+      return isStraight(tile.rail) && !tile.road && !tile.deck && tile.ground === 'grass' && tile.building === null;
     case 'busstop':
       // まっすぐの道の上（ふちに看板が立つ）
-      return isStraight(tile.road) && !tile.rail && tile.ground === 'grass' && tile.building === null;
+      return isStraight(tile.road) && !tile.rail && !tile.deck && tile.ground === 'grass' && tile.building === null;
     case 'crossing':
       // 道と線路が十字に交わっているところだけ
-      return tile.road !== 0 && tile.rail !== 0 && !tile.gate && !tile.over;
+      return tile.road !== 0 && tile.rail !== 0 && !tile.gate && !tile.deck;
     case 'house':
     case 'tree':
     case 'firestation':
@@ -197,21 +204,36 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
     case 'hospital':
       return tile.ground === 'grass' && !tile.road && !tile.rail && tile.building === null;
     default:
-      return vehicleCount < MAX_VEHICLES && tile[layerOf(kind as VehicleKind)] !== 0;
+      return vehicleCount < MAX_VEHICLES && (tile[layerOf(kind as VehicleKind)] !== 0 || tile.deck?.layer === layerOf(kind as VehicleKind));
   }
 }
 
-/** d の方向へ、となりのマスと本当につながっているか（両方に出口があるか） */
-export function linked(tiles: Tile[], x: number, y: number, layer: Layer, d: number): boolean {
-  if (!(tiles[idx(x, y)][layer] & bit(d))) return false;
+/** マスの道・線路のピース。up なら立体交差の橋（上の段）のほう */
+export function pieceOf(tile: Tile, layer: Layer, up: boolean): number {
+  return up ? (tile.deck?.layer === layer ? tile.deck.mask : 0) : tile[layer];
+}
+
+/**
+ * side の辺から入ってきたとき、下の段と上の段（橋）のどちらにつながるか。
+ * 橋は下のピースと十字なので、同じ辺に出口があるのはどちらか片方だけ。つながらなければ null
+ */
+export function entryLevel(tile: Tile, layer: Layer, side: number): boolean | null {
+  if (tile[layer] & bit(side)) return false;
+  if (tile.deck?.layer === layer && tile.deck.mask & bit(side)) return true;
+  return null;
+}
+
+/** d の方向へ、となりのマスと本当につながっているか（両方に出口があるか）。up は橋の上から出るとき */
+export function linked(tiles: Tile[], x: number, y: number, layer: Layer, d: number, up = false): boolean {
+  if (!(pieceOf(tiles[idx(x, y)], layer, up) & bit(d))) return false;
   const nx = x + DIRS[d][0];
   const ny = y + DIRS[d][1];
-  return inBounds(nx, ny) && (tiles[idx(nx, ny)][layer] & bit(opp(d))) !== 0;
+  return inBounds(nx, ny) && entryLevel(tiles[idx(nx, ny)], layer, opp(d)) !== null;
 }
 
 /** マスの道か線路を時計回りに90度回す。踏切は回さない */
 export function rotateTile(tile: Tile): boolean {
-  if (tile.road && tile.rail) return false;
+  if ((tile.road && tile.rail) || tile.deck) return false;
   const layer: Layer | null = tile.road ? 'road' : tile.rail ? 'rail' : null;
   if (!layer) return false;
   const list = isStraight(tile[layer]) ? SHAPES.straight : SHAPES.curve;
@@ -396,6 +418,12 @@ export function loadSave(): SaveData | null {
         if (r) t.garage = [r];
       }
       delete t.parked;
+      // 前の版の立体交差（上を通るほうを over で覚えていた）を、上の段に移す
+      if (t.over) {
+        if (t[t.over]) t.deck = { layer: t.over, mask: t[t.over] };
+        t[t.over] = 0;
+      }
+      delete t.over;
     }
     return { ...data, hand: normalizeStock(data.hand) };
   } catch {
