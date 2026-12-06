@@ -1,10 +1,69 @@
 // ミッションの問題づくりと、難しさの自動調整。描画には依存しない。
 
-export type MissionType = 'color' | 'count' | 'shadow' | 'english' | 'diff' | 'pair' | 'match';
-export const MISSION_TYPES: MissionType[] = ['color', 'count', 'shadow', 'english', 'diff', 'pair', 'match'];
+export type MissionType =
+  | 'color'
+  | 'count'
+  | 'shadow'
+  | 'english'
+  | 'diff'
+  | 'pair'
+  | 'match'
+  | 'size'
+  | 'pattern'
+  | 'order'
+  | 'half'
+  | 'sound'
+  | 'maze';
+
+/**
+ * 問題の種類は、まちを広げるたびに3つずつふえる（はじめは3つ）。
+ * 広げた回数が n 回なら、UNLOCK_TIERS の 0〜n 番目までが出る
+ */
+export const UNLOCK_TIERS: MissionType[][] = [
+  ['color', 'count', 'shadow'],
+  ['english', 'diff', 'pair'],
+  ['match', 'size', 'pattern'],
+  ['order', 'half', 'sound'],
+  ['maze'],
+];
+export const MISSION_TYPES: MissionType[] = UNLOCK_TIERS.flat();
+
+/** 広げた回数 grows のときに出る種類（開放した順） */
+export function unlockedTypes(grows: number): MissionType[] {
+  return UNLOCK_TIERS.slice(0, grows + 1).flat();
+}
+
+export const GROW_QUESTIONS = 6;
+
+/**
+ * まちを広げるときの問題の並び。まだ「卒業」していない種類のうち、新しく開放したものから3種類を選び、
+ * 2問ずつ（2種類なら3問ずつ…）で6問にする。卒業していない種類がなければ空（問題なしで広がる）
+ */
+export function growPlan(unlocked: MissionType[], graduated: MissionType[]): MissionType[] {
+  const left = unlocked.filter((t) => !graduated.includes(t));
+  // 新しく開放した段から先に。同じ段の中は開放した順
+  const tierOf = (t: MissionType) => UNLOCK_TIERS.findIndex((tier) => tier.includes(t));
+  const chosen = [...left].sort((a, b) => tierOf(b) - tierOf(a)).slice(0, 3);
+  if (!chosen.length) return [];
+  return Array.from({ length: GROW_QUESTIONS }, (_, i) => chosen[i % chosen.length]);
+}
 export const MAX_LEVEL = 4;
 // 色だけは5段目がある（英語で色と乗り物を聞く）
-export const MAX_LEVELS: Record<MissionType, number> = { color: 5, count: 4, shadow: 4, english: 4, diff: 4, pair: 4, match: 4 };
+export const MAX_LEVELS: Record<MissionType, number> = {
+  color: 5,
+  count: 4,
+  shadow: 4,
+  english: 4,
+  diff: 4,
+  pair: 4,
+  match: 4,
+  size: 4,
+  pattern: 4,
+  order: 4,
+  half: 4,
+  sound: 4,
+  maze: 4,
+};
 export const START_LEVEL = 2; // もうすぐ4歳なので真ん中あたりから
 export const QUESTIONS_PER_MISSION = 3;
 
@@ -18,10 +77,23 @@ export type Progresses = Record<MissionType, Progress>;
 
 export function defaultProgress(): Progresses {
   const p = (): Progress => ({ level: START_LEVEL, streak: 0, misses: 0 });
-  // 英語は聞き取りなので、いちばんやさしい段から始める
-  // 新しい種類（英語・まちがいさがし・ペア・なかま）は、いちばんやさしい段から始める
+  // あとから足した種類は、いちばんやさしい段から始める
   const first = (): Progress => ({ level: 1, streak: 0, misses: 0 });
-  return { color: p(), count: p(), shadow: p(), english: first(), diff: first(), pair: first(), match: first() };
+  return {
+    color: p(),
+    count: p(),
+    shadow: p(),
+    english: first(),
+    diff: first(),
+    pair: first(),
+    match: first(),
+    size: first(),
+    pattern: first(),
+    order: first(),
+    half: first(),
+    sound: first(),
+    maze: first(),
+  };
 }
 
 /**
@@ -42,10 +114,13 @@ export function recordAnswer(p: Progress, firstTry: boolean, max = MAX_LEVEL): P
 // ───────────────────────── 問題の形
 
 /** 選択肢に描くもの */
+// scale: 絵の大きさ（おおきさくらべ）。half: 左か右の半分だけ描く（はんぶんパズル）
 export type Choice =
-  | { kind: 'vehicle'; vehicle: 'car' | 'bus'; color: number } // 色つきの車・バス
+  | { kind: 'vehicle'; vehicle: 'car' | 'bus'; color: number; scale?: number; half?: 'left' | 'right' } // 色つきの車・バス
   | { kind: 'number'; n: number } // 数（点と数字）
-  | { kind: 'thing'; key: string }; // 乗り物・建物の絵
+  | { kind: 'thing'; key: string; scale?: number; half?: 'left' | 'right' }; // 乗り物・建物の絵
+
+export type SoundName = 'honk' | 'busbell' | 'train' | 'police' | 'ambulance' | 'firebell';
 
 export type Prompt =
   | { kind: 'color'; color: number; vehicle?: 'car' | 'bus' } // vehicle があれば「あかい バス」のように2つの条件
@@ -54,7 +129,13 @@ export type Prompt =
   | { kind: 'listen' } // 英語を聞いて選ぶ（絵のヒントは出さない）
   | { kind: 'diff'; items: Choice[] } // まちがいさがし：上がお手本。下の選択肢は1つだけちがう
   | { kind: 'pair' } // ペアさがし：選択肢の中から、同じ絵を2つ選ぶ
-  | { kind: 'match'; key: string }; // なかまさがし：この絵のなかま（乗り物と建物）を選ぶ
+  | { kind: 'match'; key: string } // なかまさがし：この絵のなかま（乗り物と建物）を選ぶ
+  | { kind: 'pattern'; items: Choice[] } // じゅんばん：並びの最後の「？」に入るものを選ぶ
+  | { kind: 'size' } // おおきさくらべ：選択肢だけを見る
+  | { kind: 'order'; keys: string[]; back: boolean } // なんばんめ：左がうしろ、右がまえ。back なら「うしろ」の札も出す
+  | { kind: 'half'; item: Choice } // はんぶんパズル：左半分が見えている
+  | { kind: 'sound'; sound: SoundName } // おとあて：音を聞いて乗り物を選ぶ
+  | { kind: 'maze'; keys: string[]; to: number[]; colored: boolean; wiggle: number }; // めいろ：上の乗り物 i から下の選択肢 to[i] へ線がつながる
 
 export interface Question {
   type: MissionType;
@@ -425,8 +506,278 @@ function matchQuestion(level: number): Question {
   };
 }
 
+// ───────────────────────── おおきさくらべ
+
+const SIZE_THINGS = [
+  { key: 'car', name: 'くるま' },
+  { key: 'bus', name: 'バス' },
+  { key: 'fire', name: 'しょうぼうしゃ' },
+  { key: 'ambulance', name: 'きゅうきゅうしゃ' },
+  { key: 'police', name: 'パトカー' },
+  { key: 'house', name: 'おうち' },
+  { key: 'tree', name: 'き' },
+];
+
+/**
+ * 同じ絵を大きさを変えて並べ、いちばん大きい（小さい）ものを選ぶ。
+ * 1段目：2つで大きさがかなりちがう。2段目：3つ。3段目：4つ。4段目：4つで大きさが近い
+ */
+function sizeQuestion(level: number): Question {
+  const scales = {
+    1: [1, 0.5],
+    2: [1, 0.72, 0.46],
+    3: [1, 0.8, 0.62, 0.46],
+    4: [1, 0.88, 0.77, 0.66],
+  }[level]!;
+  const thing = pick(SIZE_THINGS);
+  // 1段目は「おおきい」だけ。2段目からは「ちいさい」も聞く
+  const big = level === 1 || Math.random() < 0.5;
+  const target = big ? scales[0] : scales[scales.length - 1];
+  const { list, answer } = arrange(
+    target,
+    scales.filter((s) => s !== target),
+  );
+  return {
+    type: 'size',
+    prompt: { kind: 'size' },
+    say: `いちばん ${big ? 'おおきい' : 'ちいさい'} ${thing.name}は どれかな？`,
+    choices: list.map((scale) => ({ kind: 'thing', key: thing.key, scale })),
+    answer,
+  };
+}
+
+// ───────────────────────── じゅんばん（くりかえしの きまり）
+
+const PATTERN_THINGS = ['car', 'bus', 'train', 'fire', 'ambulance', 'police', 'tree', 'house'];
+
+/**
+ * 「あか・あお・あか・あお・？」のような並びの続きを選ぶ。
+ * 1段目：AB のくりかえしを2択。2段目：色ちがいの車で AB、3択。3段目：ABC のくりかえし、3択。
+ * 4段目：AAB や ABB のくりかえしを、色と形（車・バス）の両方で見る4択
+ */
+function patternQuestion(level: number): Question {
+  let units: Choice[];
+  let rule: number[];
+  let others: Choice[];
+  if (level === 1) {
+    units = pickDistinct(PATTERN_THINGS, 2).map((key): Choice => ({ kind: 'thing', key }));
+    rule = [0, 1];
+    others = [];
+  } else if (level === 2) {
+    const vehicle = pick(['car', 'bus'] as const);
+    const [a, b, c] = pickDistinct(BASIC, 3);
+    units = [a, b].map((col): Choice => ({ kind: 'vehicle', vehicle, color: COLORS[col].value }));
+    rule = [0, 1];
+    others = [{ kind: 'vehicle', vehicle, color: COLORS[c].value }];
+  } else if (level === 3) {
+    units = pickDistinct(PATTERN_THINGS, 3).map((key): Choice => ({ kind: 'thing', key }));
+    rule = [0, 1, 2];
+    others = [];
+  } else {
+    const [a, b] = pickDistinct(BASIC, 2);
+    const va = pick(['car', 'bus'] as const);
+    const vb = va === 'car' ? 'bus' : 'car';
+    units = [
+      { kind: 'vehicle', vehicle: va, color: COLORS[a].value },
+      { kind: 'vehicle', vehicle: vb, color: COLORS[b].value },
+    ];
+    rule = pick([
+      [0, 0, 1],
+      [0, 1, 1],
+    ]);
+    // 色だけ、形だけ合っているもの
+    others = [
+      { kind: 'vehicle', vehicle: vb, color: COLORS[a].value },
+      { kind: 'vehicle', vehicle: va, color: COLORS[b].value },
+    ];
+  }
+  // 見せる長さ：くりかえしが2回より少し多いくらい
+  const shown = level === 1 ? 4 : level === 4 ? 6 : 5;
+  const seq = Array.from({ length: shown + 1 }, (_, i) => units[rule[i % rule.length]]);
+  const right = seq[shown];
+  const wrong = [...units.filter((u) => !sameChoice(u, right)), ...others];
+  const { list, answer } = arrange(right, wrong);
+  return {
+    type: 'pattern',
+    prompt: { kind: 'pattern', items: seq.slice(0, shown) },
+    say: 'つぎに くるのは どれかな？',
+    choices: list,
+    answer,
+  };
+}
+
+// ───────────────────────── なんばんめ
+
+const ORDER_THINGS = [
+  { key: 'car', name: 'くるま' },
+  { key: 'bus', name: 'バス' },
+  { key: 'fire', name: 'しょうぼうしゃ' },
+  { key: 'ambulance', name: 'きゅうきゅうしゃ' },
+  { key: 'police', name: 'パトカー' },
+  { key: 'train', name: 'でんしゃ' },
+];
+const ORDINAL = ['', 'いちばん まえ', 'まえから 2ばんめ', 'まえから 3ばんめ', 'まえから 4ばんめ'];
+
+/**
+ * 右を向いて1列に並んだ乗り物の、何番目かを選ぶ（右がまえ）。
+ * 1段目：3台で「いちばん まえ」、2択。2段目：4台で まえから1〜2ばんめ、3択。
+ * 3段目：4台で まえから2〜3ばんめ か いちばん うしろ、4択。4段目：5台で うしろから2〜3ばんめ か まえから3〜4ばんめ、4択
+ */
+function orderQuestion(level: number): Question {
+  const n = level === 1 ? 3 : level === 4 ? 5 : 4;
+  const keys = pickDistinct(ORDER_THINGS.map((t) => t.key), n); // keys[0] がいちばん うしろ（左）
+  let fromFront: number; // まえから なんばんめ（1 がいちばん まえ）
+  let words: string;
+  if (level === 1) {
+    fromFront = 1;
+    words = ORDINAL[1];
+  } else if (level === 2) {
+    fromFront = 1 + rand(2);
+    words = ORDINAL[fromFront];
+  } else if (level === 3) {
+    const r = rand(3);
+    fromFront = r === 2 ? n : 2 + r;
+    words = r === 2 ? 'いちばん うしろ' : ORDINAL[fromFront];
+  } else if (Math.random() < 0.5) {
+    const fromBack = 2 + rand(2);
+    fromFront = n + 1 - fromBack;
+    words = `うしろから ${fromBack}ばんめ`;
+  } else {
+    fromFront = 3 + rand(2);
+    words = ORDINAL[fromFront];
+  }
+  const target = keys[n - fromFront];
+  const nChoices = level === 1 ? 2 : level === 2 ? 3 : 4;
+  // まちがいの選択肢は、となりにいる乗り物から先に
+  const pos = n - fromFront;
+  const near = [pos - 1, pos + 1, pos - 2, pos + 2, pos - 3, pos + 3, pos - 4, pos + 4].filter((p) => p >= 0 && p < n).map((p) => keys[p]);
+  const { list, answer } = arrange(target, near.slice(0, nChoices - 1));
+  return {
+    type: 'order',
+    prompt: { kind: 'order', keys, back: level >= 3 },
+    say: `${words}の のりものは どれかな？`,
+    choices: list.map((key) => ({ kind: 'thing', key })),
+    answer,
+  };
+}
+
+// ───────────────────────── はんぶんパズル
+
+const HALF_THINGS = ['car', 'bus', 'train', 'fire', 'ambulance', 'police', 'house', 'tree'];
+const HALF_CARS = ['car', 'bus', 'fire', 'ambulance', 'police'];
+
+/**
+ * 左半分だけ見えている絵の、右半分を選ぶ。
+ * 1段目：2択（形がかなりちがう）。2段目：3択。3段目：車のなかまだけで4択。
+ * 4段目：色つきの車・バスで、色と形の両方を見る4択
+ */
+function halfQuestion(level: number): Question {
+  if (level === 4) {
+    const target = pick(BASIC);
+    const vehicle = pick(['car', 'bus'] as const);
+    const otherV = vehicle === 'car' ? 'bus' : 'car';
+    const near = pick(COLORS[target].similar ?? BASIC.filter((c) => c !== target));
+    const right: Choice = { kind: 'vehicle', vehicle, color: COLORS[target].value, half: 'right' };
+    const { list, answer } = arrange<Choice>(right, [
+      { kind: 'vehicle', vehicle, color: COLORS[near].value, half: 'right' },
+      { kind: 'vehicle', vehicle: otherV, color: COLORS[target].value, half: 'right' },
+      { kind: 'vehicle', vehicle: otherV, color: COLORS[near].value, half: 'right' },
+    ]);
+    return {
+      type: 'half',
+      prompt: { kind: 'half', item: { ...right, half: 'left' } },
+      say: 'のこりの はんぶんは どれかな？',
+      choices: list,
+      answer,
+    };
+  }
+  const pool = level === 3 ? HALF_CARS : HALF_THINGS;
+  const n = level === 1 ? 2 : level === 2 ? 3 : 4;
+  const target = pick(pool);
+  // 1段目は、乗り物なら建物を、建物なら乗り物をまちがいにして、ちがいを大きくする
+  const building = (k: string) => k === 'house' || k === 'tree';
+  const rest = pool.filter((k) => k !== target && (level > 1 || building(k) !== building(target)));
+  const { list, answer } = arrange(target, pickDistinct(rest, n - 1));
+  return {
+    type: 'half',
+    prompt: { kind: 'half', item: { kind: 'thing', key: target, half: 'left' } },
+    say: 'のこりの はんぶんは どれかな？',
+    choices: list.map((key) => ({ kind: 'thing', key, half: 'right' })),
+    answer,
+  };
+}
+
+// ───────────────────────── おとあて
+
+const SOUND_THINGS: Array<{ key: string; sound: SoundName; siren: boolean }> = [
+  { key: 'car', sound: 'honk', siren: false },
+  { key: 'bus', sound: 'busbell', siren: false },
+  { key: 'train', sound: 'train', siren: false },
+  { key: 'police', sound: 'police', siren: true },
+  { key: 'ambulance', sound: 'ambulance', siren: true },
+  { key: 'fire', sound: 'firebell', siren: true },
+];
+
+/**
+ * 音を聞いて、どの乗り物かを選ぶ。
+ * 1段目：2択。2段目：3択。3段目：4択。4段目：サイレンの3台（パトカー・きゅうきゅうしゃ・しょうぼうしゃ）を聞き分ける4択
+ */
+function soundQuestion(level: number): Question {
+  const n = level === 1 ? 2 : level === 2 ? 3 : 4;
+  const target = level === 4 ? pick(SOUND_THINGS.filter((t) => t.siren)) : pick(SOUND_THINGS);
+  const rest = SOUND_THINGS.filter((t) => t !== target);
+  const others =
+    level === 4 ? [...rest.filter((t) => t.siren), ...pickDistinct(rest.filter((t) => !t.siren), 1)] : pickDistinct(rest, n - 1);
+  const { list, answer } = arrange(target, others);
+  return {
+    type: 'sound',
+    prompt: { kind: 'sound', sound: target.sound },
+    say: 'この おとは どの のりもの かな？',
+    choices: list.map((t) => ({ kind: 'thing', key: t.key })),
+    answer,
+  };
+}
+
+// ───────────────────────── めいろ（せんたどり）
+
+const MAZE_VEHICLES = [
+  { key: 'car', name: 'くるま' },
+  { key: 'bus', name: 'バス' },
+  { key: 'fire', name: 'しょうぼうしゃ' },
+  { key: 'ambulance', name: 'きゅうきゅうしゃ' },
+  { key: 'police', name: 'パトカー' },
+];
+const MAZE_PLACES = ['house', 'shop', 'hospital', 'policestation', 'firestation', 'parking', 'tree'];
+
+/**
+ * 上に並んだ乗り物から下の建物へ、線がつながっている。たずねた乗り物が着く建物を選ぶ。
+ * 1段目：2本で色ちがいの線。2段目：3本で色ちがい。3段目：3本で同じ色。4段目：4本で同じ色、くねくね
+ */
+function mazeQuestion(level: number): Question {
+  const n = level === 1 ? 2 : level === 4 ? 4 : 3;
+  const vehicles = pickDistinct(MAZE_VEHICLES, n);
+  const places = pickDistinct(MAZE_PLACES, n);
+  const t = rand(n);
+  // 線のつながり先。たずねる乗り物は、まっすぐ下にはつながらないようにする
+  let to = shuffle(Array.from({ length: n }, (_, i) => i));
+  while (to[t] === t) to = shuffle(to);
+  return {
+    type: 'maze',
+    prompt: { kind: 'maze', keys: vehicles.map((v) => v.key), to, colored: level <= 2, wiggle: level === 4 ? 2 : level === 3 ? 1 : 0 },
+    say: `${vehicles[t].name}は どこに つくかな？ せんを ゆびで たどってね`,
+    choices: places.map((key) => ({ kind: 'thing', key })),
+    answer: to[t],
+  };
+}
+
 export function makeQuestion(type: MissionType, level: number): Question {
   const lv = Math.max(1, Math.min(MAX_LEVELS[type], level));
+  if (type === 'size') return sizeQuestion(lv);
+  if (type === 'pattern') return patternQuestion(lv);
+  if (type === 'order') return orderQuestion(lv);
+  if (type === 'half') return halfQuestion(lv);
+  if (type === 'sound') return soundQuestion(lv);
+  if (type === 'maze') return mazeQuestion(lv);
   if (type === 'diff') return diffQuestion(lv);
   if (type === 'pair') return pairQuestion(lv);
   if (type === 'match') return matchQuestion(lv);
@@ -436,10 +787,11 @@ export function makeQuestion(type: MissionType, level: number): Question {
   return shadowQuestion(lv);
 }
 
-/** 次のミッションの種類（前回と同じにならないように順番に回す） */
-export function nextMissionType(last: MissionType | null): MissionType {
-  if (!last) return pick(MISSION_TYPES);
-  return MISSION_TYPES[(MISSION_TYPES.indexOf(last) + 1) % MISSION_TYPES.length];
+/** 次のミッションの種類（開放した種類の中を、前回と同じにならないように順番に回す） */
+export function nextMissionType(last: MissionType | null, unlocked: MissionType[] = MISSION_TYPES): MissionType {
+  const i = last ? unlocked.indexOf(last) : -1;
+  if (i < 0) return pick(unlocked);
+  return unlocked[(i + 1) % unlocked.length];
 }
 
 export const PRAISE = ['やったね！', 'せいかい！', 'すごいね！', 'よく できたね！'];

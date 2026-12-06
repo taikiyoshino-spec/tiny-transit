@@ -105,6 +105,26 @@ export const sfx = {
   },
   undo: () => tone(700, 0, 0.18, 'sine', 0.2, 300),
   soft: () => tone(300, 0, 0.12, 'sine', 0.12),
+  // ── おとあて用の乗り物の音（どれもオリジナルの合成音）
+  busbell: () => {
+    // 「ピンポーン」（おります の合図）
+    tone(1320, 0, 0.3, 'sine', 0.2);
+    tone(1046, 0.32, 0.7, 'sine', 0.2);
+  },
+  train: () => {
+    // 「ガタン ゴトン」を2回と、「ファーン」
+    for (let k = 0; k < 2; k++) {
+      tone(140, k * 0.7, 0.12, 'square', 0.12, 90);
+      tone(120, k * 0.7 + 0.18, 0.12, 'square', 0.12, 80);
+    }
+    tone(660, 1.45, 0.7, 'sawtooth', 0.06);
+    tone(554, 1.45, 0.7, 'sawtooth', 0.05);
+  },
+  firebell: () => {
+    // 「カンカンカン」と、低い「ウー」
+    for (let k = 0; k < 5; k++) tone(1760, k * 0.2, 0.1, 'square', 0.05);
+    tone(420, 0.1, 1.1, 'triangle', 0.13, 760);
+  },
 };
 
 let lastSay = '';
@@ -119,8 +139,18 @@ let protectedUntil = 0; // この時刻までは、大事な声を、ほかの�
  * 日本語と英語をつづけて読む（「えいごで きくよ」→「Where is the bus?」）。
  * 問題文なので、ほかの声に消されないようにする
  */
-export function sayParts(parts: Array<{ text: string; en?: boolean }>): void {
-  if (!('speechSynthesis' in window)) return;
+export function sayParts(parts: Array<{ text: string; en?: boolean }>, onEnd?: () => void): void {
+  // 読み終わったら onEnd を1回だけ呼ぶ（合図が来ない端末のために、長さの見積もりでも呼ぶ）
+  let done = false;
+  const finish = () => {
+    if (done || !onEnd) return;
+    done = true;
+    onEnd();
+  };
+  if (!('speechSynthesis' in window)) {
+    setTimeout(finish, 300);
+    return;
+  }
   speechSynthesis.cancel();
   const voices = speechSynthesis.getVoices();
   const ja = voices.find((v) => v.lang.startsWith('ja'));
@@ -137,10 +167,12 @@ export function sayParts(parts: Array<{ text: string; en?: boolean }>): void {
     if (i === parts.length - 1) {
       u.onend = () => {
         protectedUntil = Math.min(protectedUntil, performance.now() + 300);
+        finish();
       };
     }
     speechSynthesis.speak(u);
   });
+  setTimeout(finish, 1200 + length);
   lastSay = parts.map((p) => p.text).join(' ');
   lastSayAt = performance.now();
   protectedUntil = performance.now() + 1500 + length;

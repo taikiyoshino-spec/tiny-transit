@@ -1,5 +1,5 @@
 // 地図・カード・山札のデータとルール。描画には依存しない。
-import type { Progresses } from './missions';
+import type { MissionType, Progresses } from './missions';
 
 // 地図は広い「世界」。はじめは まんなかの 8×6 マスだけが使えて、問題をクリアすると広がる
 export const COLS = 24;
@@ -90,6 +90,7 @@ export interface SaveData {
   hand: Array<HandCard | null>; // 手札のストック（種類ごとに1つ）。4枚固定だった版では null が空き
   deckIndex: number; // 試作1版の山札の名残。いまは使わない
   progress?: Progresses; // ミッションの種類ごとの難しさ
+  graduated?: MissionType[]; // まちを広げる問題で、いちばん上の段をクリアした種類（もう広げる問題には出ない）
   view?: { x: number; y: number }; // 見えている場所の左上のマス
 }
 
@@ -199,6 +200,12 @@ export function grownRegion(r: Region, dir: Dir): Region | null {
   if (dir === 'up') n.y0 -= CHUNK.y;
   if (dir === 'down') n.y1 += CHUNK.y;
   return n.x0 < 0 || n.y0 < 0 || n.x1 >= COLS || n.y1 >= ROWS ? null : n;
+}
+
+/** まちを何回広げたか（はじめの広さからの差で数える） */
+export function growCount(tiles: Tile[]): number {
+  const r = regionOf(tiles);
+  return (r.x1 - r.x0 + 1 - VIEW_COLS) / CHUNK.x + (r.y1 - r.y0 + 1 - VIEW_ROWS) / CHUNK.y;
 }
 
 /** dir の向きに広げる。広げられたら true */

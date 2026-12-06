@@ -14,6 +14,7 @@ import {
   VIEW_ROWS,
   fillRatio,
   growMap,
+  growCount,
   grownRegion,
   regionOf,
   type Dir,
@@ -63,7 +64,17 @@ import {
 } from './model';
 import { RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
 import { say, sfx } from './sound';
-import { MAX_LEVELS, defaultProgress, nextMissionType, recordAnswer, type MissionType, type Progresses } from './missions';
+import {
+  MAX_LEVELS,
+  QUESTIONS_PER_MISSION,
+  defaultProgress,
+  growPlan,
+  nextMissionType,
+  recordAnswer,
+  unlockedTypes,
+  type MissionType,
+  type Progresses,
+} from './missions';
 import type { MissionStart } from './MissionScene';
 
 // 画面の配置（1280×720 を基準に端末へ合わせて拡大縮小する）
@@ -206,6 +217,7 @@ export class GameScene extends Phaser.Scene {
   private pageDownBtn!: Phaser.GameObjects.Container;
   private progress: Progresses = defaultProgress();
   private lastMission: MissionType | null = null;
+  private graduated: MissionType[] = []; // 広げる問題を卒業した種類
   private missionBtn!: Phaser.GameObjects.Container;
   private vehicles: Vehicle[] = [];
   private history: string[] = [];
@@ -275,6 +287,7 @@ export class GameScene extends Phaser.Scene {
       this.tiles = saved.tiles;
       this.hand = normalizeStock(saved.hand);
       this.progress = { ...defaultProgress(), ...saved.progress };
+      this.graduated = saved.graduated ?? [];
     } else {
       this.tiles = createMap();
       this.hand = firstHand();
@@ -844,6 +857,7 @@ export class GameScene extends Phaser.Scene {
       hand: this.hand,
       deckIndex: 0,
       progress: this.progress,
+      graduated: this.graduated,
       view: { ...this.view },
     };
   }
@@ -1609,8 +1623,13 @@ export class GameScene extends Phaser.Scene {
     const a = this.arrows.get(dir);
     if (!a) return;
     if (a.state === 'grow') {
-      say('まちを ひろげるよ。ちょっと むずかしい もんだいだよ', true);
-      this.time.delayedCall(1800, () => this.openMission(dir));
+      // 広げる問題をぜんぶ卒業していたら、問題なしで広がる
+      if (!growPlan(unlockedTypes(growCount(this.tiles)), this.graduated).length) {
+        this.grow(dir);
+        return;
+      }
+      say('まちを ひろげるよ。むずかしい もんだいが 6もん あるよ', true);
+      this.time.delayedCall(2200, () => this.openMission(dir));
       return;
     }
     sfx.select();
@@ -1623,7 +1642,9 @@ export class GameScene extends Phaser.Scene {
   /** 問題をクリアしたら、dir の向きにまちを広げて、そちらを見せる */
   private grow(dir: Dir): void {
     const before = regionOf(this.tiles);
+    const typesBefore = unlockedTypes(growCount(this.tiles)).length;
     if (!growMap(this.tiles, dir)) return;
+    const newTypes = unlockedTypes(growCount(this.tiles)).length > typesBefore;
     // 広げる前には「もどす」で戻れないようにする
     this.history = [];
     this.undoBtn.setAlpha(0.4);
@@ -1640,7 +1661,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
     sfx.fanfare();
-    this.time.delayedCall(600, () => say('まちが ひろがったよ！', true));
+    this.time.delayedCall(600, () => say(newTypes ? 'まちが ひろがったよ！ あたらしい もんだいも ふえたよ' : 'まちが ひろがったよ！', true));
     this.refreshCards();
     this.save();
   }
@@ -2570,11 +2591,19 @@ export class GameScene extends Phaser.Scene {
   private openMission(grow?: Dir): void {
     this.select(null, false);
     this.input.enabled = false;
-    const type = nextMissionType(this.lastMission);
-    this.lastMission = type;
+    const unlocked = unlockedTypes(growCount(this.tiles));
+    let plan: MissionType[];
+    if (grow) {
+      plan = growPlan(unlocked, this.graduated);
+    } else {
+      const type = nextMissionType(this.lastMission, unlocked);
+      this.lastMission = type;
+      plan = Array(QUESTIONS_PER_MISSION).fill(type);
+    }
     const start: MissionStart = {
-      type,
-      progress: this.progress[type],
+      plan,
+      // 広げる問題は、いまの段より1段上（いちばん上の段まで）
+      levelOf: (type) => Math.min(MAX_LEVELS[type], this.progress[type].level + (grow ? 1 : 0)),
       harder: !!grow,
       onGrow: grow
         ? () => {
@@ -2583,8 +2612,10 @@ export class GameScene extends Phaser.Scene {
           }
         : undefined,
       rewards: grow ? [] : rewardChoices(this.tiles, this.missingForIncident()),
-      onAnswer: (firstTry) => {
+      onAnswer: (type, firstTry, level) => {
         this.progress[type] = recordAnswer(this.progress[type], firstTry, MAX_LEVELS[type]);
+        // 広げる問題で、いちばん上の段をクリアしたら卒業（もう広げる問題には出ない）
+        if (grow && level >= MAX_LEVELS[type] && !this.graduated.includes(type)) this.graduated.push(type);
         this.save();
         return this.progress[type];
       },
