@@ -138,6 +138,50 @@ export function makeTextures(scene: Phaser.Scene): void {
   bake(scene, 'firestation', 100, 100, fireStation(false));
   bake(scene, 'firestation-open', 100, 100, fireStation(true));
 
+  // パトカー（オリジナルの絵。白と黒のボディに赤いランプ）
+  bake(scene, 'police', 96, 64, (g) => {
+    g.fillStyle(0x1f2937).fillRoundedRect(4, 30, 88, 20, 7);
+    g.fillStyle(0xffffff).fillRoundedRect(4, 26, 88, 12, { tl: 7, tr: 7, bl: 0, br: 0 });
+    g.fillStyle(0xffffff).fillRoundedRect(24, 12, 48, 18, { tl: 10, tr: 10, bl: 0, br: 0 });
+    g.lineStyle(2, 0x9ca3af).strokeRoundedRect(24, 12, 48, 18, { tl: 10, tr: 10, bl: 0, br: 0 });
+    g.fillStyle(0xbfe9ff).fillRoundedRect(29, 15, 17, 12, 3).fillRoundedRect(50, 15, 17, 12, 3);
+    g.fillStyle(0xef4444).fillRoundedRect(40, 4, 16, 9, 3);
+    g.fillStyle(0xfde047).fillCircle(90, 35, 3);
+    g.fillStyle(0xfacc15).fillRect(40, 40, 16, 4);
+    wheels(g, [24, 72], 51);
+  });
+
+  // 警察署（オリジナルの絵。青い屋根と車庫、赤いランプ）
+  const policeStation = (open: boolean) => (g: G) => {
+    g.fillStyle(0xe5e7eb).fillRect(8, 34, 84, 56);
+    g.fillStyle(0x2563eb).fillTriangle(2, 36, 50, 8, 98, 36);
+    g.fillStyle(0xef4444).fillCircle(50, 24, 6);
+    g.fillStyle(0xbfe9ff).fillRect(14, 46, 16, 14).fillRect(14, 68, 16, 14);
+    if (open) {
+      g.fillStyle(0x374151).fillRoundedRect(38, 50, 46, 40, { tl: 6, tr: 6, bl: 0, br: 0 });
+      g.fillStyle(0x1d4ed8).fillRect(38, 50, 46, 7);
+    } else {
+      g.fillStyle(0x1d4ed8).fillRoundedRect(40, 52, 42, 38, { tl: 6, tr: 6, bl: 0, br: 0 });
+      g.fillStyle(0xffffff, 0.8);
+      for (const y of [60, 68, 76, 84]) g.fillRect(44, y, 34, 3);
+    }
+  };
+  bake(scene, 'policestation', 100, 100, policeStation(false));
+  bake(scene, 'policestation-open', 100, 100, policeStation(true));
+
+  // どろぼう（こわくないよう、まるい顔に目かくしをした、しましまの服の人）
+  bake(scene, 'thief', 64, 80, (g) => {
+    g.fillStyle(0x6b7280).fillCircle(50, 52, 13); // ふくろ
+    g.fillStyle(0x4b5563).fillRect(46, 37, 8, 6);
+    g.fillStyle(0x111827).fillRoundedRect(14, 42, 30, 30, 8); // しましまの服
+    g.fillStyle(0xffffff);
+    for (const y of [48, 57, 66]) g.fillRect(14, y, 30, 4);
+    g.fillStyle(0xfcd9b6).fillCircle(29, 26, 15); // 顔
+    g.fillStyle(0x111827).fillRoundedRect(13, 20, 32, 9, 4); // 目かくし
+    g.fillStyle(0xffffff).fillCircle(23, 24, 3).fillCircle(35, 24, 3);
+    g.fillStyle(0x111827).fillRoundedRect(15, 8, 28, 10, { tl: 8, tr: 8, bl: 0, br: 0 }); // ぼうし
+  });
+
   // 火事の炎と、消火の水
   bake(scene, 'flame', 60, 70, (g) => {
     g.fillStyle(0xf97316).fillCircle(30, 46, 22).fillTriangle(10, 40, 30, 0, 50, 40);

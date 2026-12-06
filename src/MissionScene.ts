@@ -111,6 +111,10 @@ export class MissionScene extends Phaser.Scene {
       return;
     }
 
+    if (p.kind === 'count' && p.arriving) {
+      this.arrivingPrompt(p.key, p.n);
+      return;
+    }
     if (p.kind === 'count') {
       const spacing = Math.min(130, 1000 / p.n);
       const x0 = 640 - (spacing * (p.n - 1)) / 2;
@@ -147,6 +151,45 @@ export class MissionScene extends Phaser.Scene {
       }
       this.layer.add(cloud);
     }
+  }
+
+  /**
+   * たし算の問題（さいごの1台があとから来る）。はじめからいた車は青い枠、
+   * あとから来た1台は「＋」のあとの黄色い枠に入れて、ふえた分が見て分かるようにする。
+   */
+  private arrivingPrompt(key: string, n: number): void {
+    const before = n - 1;
+    const spacing = Math.min(110, 600 / before);
+    const boxA = spacing * (before - 1) + 96 + 40;
+    const boxB = 150;
+    const plus = 70;
+    const left = 640 - (boxA + plus + boxB) / 2;
+    const y = 205;
+    const g = this.add.graphics();
+    g.fillStyle(0xffffff, 0.9).fillRoundedRect(left, y - 62, boxA, 124, 20);
+    g.lineStyle(6, 0x3b82f6).strokeRoundedRect(left, y - 62, boxA, 124, 20);
+    const bx = left + boxA + plus;
+    g.fillStyle(0xfffbeb, 0.95).fillRoundedRect(bx, y - 62, boxB, 124, 20);
+    g.lineStyle(6, 0xf59e0b).strokeRoundedRect(bx, y - 62, boxB, 124, 20);
+    // ＋のしるし
+    const px = left + boxA + plus / 2;
+    g.fillStyle(0x22c55e).fillRoundedRect(px - 22, y - 7, 44, 14, 6).fillRoundedRect(px - 7, y - 22, 14, 44, 6);
+    this.layer.add(g);
+
+    const x0 = left + 20 + 48;
+    for (let i = 0; i < before; i++) {
+      const img = this.add.image(x0 + i * spacing, y + 4, key).setInteractive();
+      img.on('pointerup', () => this.countTap(img));
+      this.layer.add(img);
+    }
+    // あとから来る1台は、黄色い枠に走りこむ
+    const late = this.add.image(1400, y + 4, key).setInteractive();
+    late.on('pointerup', () => this.countTap(late));
+    this.layer.add(late);
+    const tx = bx + boxB / 2;
+    this.tweens.add({ targets: late, x: tx, duration: 1100, delay: 2600, ease: 'Cubic.easeOut' });
+    this.time.delayedCall(2600, () => sfx.honk());
+    this.time.delayedCall(3700, () => this.tweens.add({ targets: late, scale: 1.2, duration: 160, yoyo: true, repeat: 1 }));
   }
 
   private countTap(img: Phaser.GameObjects.Image): void {

@@ -7,7 +7,7 @@ export const RIVER_COL = 5;
 export const MAX_VEHICLES = 14;
 
 export type Ground = 'grass' | 'water';
-export type Building = 'house' | 'tree' | 'station' | 'firestation' | null;
+export type Building = 'house' | 'tree' | 'station' | 'firestation' | 'policestation' | null;
 export type Layer = 'road' | 'rail';
 export type Shape = 'straight' | 'curve';
 
@@ -38,12 +38,12 @@ export interface Tile {
   road: number; // 出口のビット。0 なら道なし
   rail: number;
   building: Building;
-  parked?: boolean; // 消防署の中に消防車が入っているか
+  parked?: boolean; // 消防署・警察署の中に、消防車・パトカーが入っているか
 }
 
-export type VehicleKind = 'car' | 'bus' | 'train' | 'fire' | 'ambulance';
+export type VehicleKind = 'car' | 'bus' | 'train' | 'fire' | 'ambulance' | 'police';
 export type TrackKind = 'road' | 'roadCurve' | 'rail' | 'railCurve' | 'roadBridge' | 'railBridge';
-export type CardKind = TrackKind | 'station' | 'house' | 'tree' | 'firestation' | VehicleKind;
+export type CardKind = TrackKind | 'station' | 'house' | 'tree' | 'firestation' | 'policestation' | VehicleKind;
 export type Category = 'track' | 'building' | 'vehicle';
 
 export interface HandCard {
@@ -78,11 +78,13 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   house: { name: 'おうち', uses: 1, category: 'building' },
   tree: { name: 'き', uses: 1, category: 'building' },
   firestation: { name: 'しょうぼうしょ', uses: 1, category: 'building' },
+  policestation: { name: 'けいさつしょ', uses: 1, category: 'building' },
   car: { name: 'くるま', uses: 1, category: 'vehicle' },
   bus: { name: 'バス', uses: 1, category: 'vehicle' },
   train: { name: 'でんしゃ', uses: 1, category: 'vehicle' },
   fire: { name: 'しょうぼうしゃ', uses: 1, category: 'vehicle' },
   ambulance: { name: 'きゅうきゅうしゃ', uses: 1, category: 'vehicle' },
+  police: { name: 'パトカー', uses: 1, category: 'vehicle' },
 };
 
 // bridge: 川の上にだけ置けるピース。ふつうの道・線路は川には置けない
@@ -167,6 +169,7 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
     case 'house':
     case 'tree':
     case 'firestation':
+    case 'policestation':
       return tile.ground === 'grass' && !tile.road && !tile.rail && tile.building === null;
     default:
       return vehicleCount < MAX_VEHICLES && tile[layerOf(kind as VehicleKind)] !== 0;
@@ -192,24 +195,36 @@ export function rotateTile(tile: Tile): boolean {
   return true;
 }
 
-/** 消防車を入れられる（空いている）消防署か */
-export const canPark = (tile: Tile) => tile.building === 'firestation' && !tile.parked;
+// 出動する乗り物（消防車・パトカー）と、その乗り物が入る建物
+export type Responder = 'fire' | 'police';
+export const RESPONDERS: Responder[] = ['fire', 'police'];
+export const STATION_OF: Record<Responder, 'firestation' | 'policestation'> = { fire: 'firestation', police: 'policestation' };
+export const isResponder = (kind: CardKind): kind is Responder => kind === 'fire' || kind === 'police';
+/** その建物に入る乗り物。消防署・警察署でなければ null */
+export function responderOf(building: Building): Responder | null {
+  return RESPONDERS.find((r) => STATION_OF[r] === building) ?? null;
+}
 
-/** 消防署が街にあるか。消防車は消防署がないと置けない */
-export const hasFireStation = (tiles: Tile[]) => tiles.some((t) => t.building === 'firestation');
+/** 乗り物 kind を入れられる（空いている）建物か */
+export const canPark = (tile: Tile, kind: Responder) => tile.building === STATION_OF[kind] && !tile.parked;
 
-/** canPlace に加えて、街全体の条件（消防車には消防署がいる）も見る */
+/** その乗り物の建物が街にあるか。消防車・パトカーは、建物がないと置けない */
+export const hasStation = (tiles: Tile[], kind: Responder) => tiles.some((t) => t.building === STATION_OF[kind]);
+
+/** canPlace に加えて、街全体の条件（消防車には消防署、パトカーには警察署がいる）も見る */
 export function canPlaceInTown(kind: CardKind, tiles: Tile[], tile: Tile, vehicleCount: number, mask?: number): boolean {
-  if (kind === 'fire' && !hasFireStation(tiles)) return false;
-  // 消防車のカードは、空いている消防署にじかに入れてもよい
-  if (kind === 'fire' && canPark(tile)) return true;
+  if (isResponder(kind)) {
+    if (!hasStation(tiles, kind)) return false;
+    // 空いている消防署・警察署に、カードからじかに入れてもよい
+    if (canPark(tile, kind)) return true;
+  }
   return canPlace(kind, tile, vehicleCount, mask);
 }
 
 /** なぜ置けないかを音声で伝えるためのヒント */
 export function hintFor(kind: CardKind, tiles: Tile[], vehicleCount: number): string | null {
   if (isVehicle(kind) && vehicleCount >= MAX_VEHICLES) return 'のりものが いっぱいだよ';
-  if (kind === 'fire' && !hasFireStation(tiles)) return 'さきに しょうぼうしょを おいてね';
+  if (isResponder(kind) && !hasStation(tiles, kind)) return `さきに ${CARD_INFO[STATION_OF[kind]].name}を おいてね`;
   if (kind === 'station' || kind === 'train') {
     if (!tiles.some((t) => t.rail)) return 'さきに せんろを おいてね';
   }
@@ -224,6 +239,7 @@ const FIRST_HAND: CardKind[] = ['road', 'roadCurve', 'house', 'car'];
 const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 const OTHER_WEIGHTS: Array<[CardKind, number]> = [
   ['station', 2], ['house', 2], ['tree', 2], ['car', 2], ['bus', 2], ['train', 2], ['fire', 1], ['ambulance', 1], ['firestation', 1],
+  ['police', 1], ['policestation', 1],
 ];
 
 export function makeCard(kind: CardKind): HandCard {
@@ -257,19 +273,29 @@ function companionOf(kind: VehicleKind, hasRail: boolean): TrackKind {
  * ミッションのごほうびに並べる3つ。1つは必ず道・線路・橋にして、街を広げられるようにする。
  * 乗り物を選んでも道や線路が増えるよう、乗り物にはおまけを付ける。
  * 線路がまだないときは、まがる線路や線路の橋より先に、まっすぐの線路を出す。
- * 消防車は消防署ができてから出す。need（火事を消すのに足りないカード）があれば必ず並べる。
+ * 消防車・パトカーは、消防署・警察署ができてから出す。need（事件を片づけるのに足りないカード）があれば必ず並べる。
  */
 export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Reward[] {
   const hasRail = tiles.some((t) => t.rail);
-  const station = hasFireStation(tiles);
+  // 建物がまだない乗り物は出さず、建物を出やすくする。建物が建ったら、乗り物を出す
+  const skip = new Set<CardKind>();
+  const boost = new Set<CardKind>();
+  for (const r of RESPONDERS) {
+    if (hasStation(tiles, r)) skip.add(STATION_OF[r]);
+    else {
+      skip.add(r);
+      boost.add(STATION_OF[r]);
+    }
+  }
   const trackPool: Array<[CardKind, number]> = hasRail
     ? [['road', 2], ['roadCurve', 2], ['rail', 2], ['railCurve', 2], ['roadBridge', 1], ['railBridge', 1]]
     : [['road', 2], ['rail', 3], ['roadBridge', 1]];
   const kinds: CardKind[] = [weighted(trackPool)];
   if (need && !kinds.includes(need)) kinds.push(need);
   while (kinds.length < 3) {
-    const pool = OTHER_WEIGHTS.filter(([k]) => !kinds.includes(k) && (station ? k !== 'firestation' : k !== 'fire'))
-      .map(([k, w]): [CardKind, number] => [k, k === 'firestation' ? 2 : w]);
+    const pool = OTHER_WEIGHTS.filter(([k]) => !kinds.includes(k) && !skip.has(k)).map(
+      ([k, w]): [CardKind, number] => [k, boost.has(k) ? 2 : w],
+    );
     kinds.push(weighted(pool));
   }
   return kinds
