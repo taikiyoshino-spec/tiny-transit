@@ -14,6 +14,7 @@ import {
   createMap,
   dirsOf,
   addToStock,
+  returnToStock,
   normalizeStock,
   rewardChoices,
   firstHand,
@@ -51,6 +52,8 @@ const CARD_W = 270;
 const CARD_H = 130;
 const CARD_X = 1125; // カードの中心
 const cardY = (slot: number) => 135 + slot * 144;
+// 地図から持ち上げた物をここ（カード置き場）で離すと、カードに戻る
+const RETURN_X = CARD_X - CARD_W / 2 - 20;
 const SLOTS = 4; // 一度に見せるカードの数
 const PAGE_UP = { x: CARD_X, y: 34 };
 const PAGE_DOWN = { x: CARD_X, y: 684 };
@@ -118,6 +121,7 @@ export class GameScene extends Phaser.Scene {
 
   private mapGfx!: Phaser.GameObjects.Graphics;
   private glowGfx!: Phaser.GameObjects.Graphics;
+  private returnGfx!: Phaser.GameObjects.Graphics; // 動かしている間、カード置き場を「もどせるよ」と光らせる
   private undoBtn!: Phaser.GameObjects.Container;
   private buildingSprites = new Map<number, Phaser.GameObjects.Image>();
   private parkedSprites: Phaser.GameObjects.Image[] = []; // 消防署の車庫に見える消防車
@@ -159,6 +163,7 @@ export class GameScene extends Phaser.Scene {
 
     this.mapGfx = this.add.graphics().setDepth(0);
     this.glowGfx = this.add.graphics().setDepth(1);
+    this.returnGfx = this.add.graphics().setDepth(1001);
     this.tweens.add({ targets: this.glowGfx, alpha: 0.45, duration: 600, yoyo: true, repeat: -1 });
 
     this.createUndoButton();
@@ -528,6 +533,10 @@ export class GameScene extends Phaser.Scene {
     const m = this.moving;
     if (!m) return;
     this.moving = null;
+    if (px >= RETURN_X) {
+      this.recover(m);
+      return;
+    }
     const tile = this.tileAt(px, py);
     const ok = !!tile && this.canDrop(m, tile.x, tile.y);
     // 置けないところで離したら、元の場所に戻す
@@ -572,6 +581,56 @@ export class GameScene extends Phaser.Scene {
       sfx.soft();
     }
     this.refreshCards();
+    this.save();
+  }
+
+  /** 持ち上げた物をカード置き場で離したら、カードに戻す。乗っていた乗り物や車庫の消防車も一緒に戻す */
+  private recover(m: Moving): void {
+    const back: Array<{ kind: CardKind; rot: number }> = [];
+    const flying: Phaser.GameObjects.Image[] = [];
+    const takeVehicle = (v: Vehicle) => {
+      this.vehicles = this.vehicles.filter((w) => w !== v);
+      v.sprite.setVisible(true);
+      flying.push(v.sprite);
+      back.push({ kind: v.kind, rot: 0 });
+    };
+    if (m.vehicle) takeVehicle(m.vehicle);
+    if (m.building) {
+      back.push({ kind: m.building, rot: 0 });
+      if (m.parked) back.push({ kind: 'fire', rot: 0 });
+    }
+    if (m.track) {
+      const shapes = isStraight(m.track.mask) ? SHAPES.straight : SHAPES.curve;
+      back.push({ kind: m.track.kind, rot: Math.max(0, shapes.indexOf(m.track.mask)) });
+      m.track.carried.forEach(takeVehicle);
+    }
+    if (m.ghost) flying.push(m.ghost);
+
+    // 動かす前に戻せるようにしておく
+    this.history.push(m.before);
+    if (this.history.length > 30) this.history.shift();
+    this.undoBtn.setAlpha(1);
+
+    // 先に回収したものがいちばん上に来るよう、逆順に積む
+    for (const b of [...back].reverse()) this.hand = returnToStock(this.hand, b.kind, b.rot);
+    this.page = 0;
+    for (const obj of flying) {
+      this.tweens.add({
+        targets: obj,
+        x: CARD_X,
+        y: cardY(0),
+        scale: 0.3,
+        alpha: 0.2,
+        duration: 300,
+        onComplete: () => obj.destroy(),
+      });
+    }
+    this.redrawMap();
+    this.renderAllCards();
+    this.renderCard(0, true);
+    this.refreshCards();
+    sfx.pop();
+    say('カードに もどったよ');
     this.save();
   }
 
@@ -913,6 +972,13 @@ export class GameScene extends Phaser.Scene {
     const g = this.glowGfx;
     g.clear();
     const moving = this.moving;
+    this.returnGfx.clear();
+    if (moving) {
+      // カード置き場にも戻せることを見せる
+      const r = this.returnGfx;
+      r.fillStyle(0xfff59d, 0.3).fillRoundedRect(RETURN_X + 6, 70, 1280 - RETURN_X - 12, 590, 20);
+      r.lineStyle(6, 0xfacc15).strokeRoundedRect(RETURN_X + 6, 70, 1280 - RETURN_X - 12, 590, 20);
+    }
     let ok: (t: Tile, i: number) => boolean;
     if (moving) {
       // 動かしている物を置けるマス

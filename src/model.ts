@@ -302,6 +302,14 @@ export function addToStock(stock: HandCard[], kind: CardKind): HandCard[] {
   return [card, ...rest];
 }
 
+/** 地図から回収したものを、1回ぶんのカードとしてストックに戻す。いちばん上に出す */
+export function returnToStock(stock: HandCard[], kind: CardKind, rot = 0): HandCard[] {
+  const same = stock.find((c) => c.kind === kind);
+  const rest = stock.filter((c) => c !== same);
+  const card = same ? { ...same, uses: same.uses + 1 } : { kind, uses: 1, rot };
+  return [card, ...rest];
+}
+
 export function loadSave(): SaveData | null {
   try {
     localStorage.removeItem('tiny-transit-v1'); // 試作1版の保存は形が違うので捨てる
