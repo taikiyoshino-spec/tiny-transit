@@ -467,6 +467,9 @@ export function makeTextures(scene: Phaser.Scene): void {
   icon('icon-roadCurve', (g) => drawRoadPiece(g, 50, 50, 100, CURVE_ES));
   icon('icon-rail', (g) => drawRailPiece(g, 50, 50, 100, STRAIGHT_H));
   icon('icon-railCurve', (g) => drawRailPiece(g, 50, 50, 100, CURVE_ES));
+  icon('icon-roadTee', (g) => drawRoadPiece(g, 50, 50, 100, TEE_EWS));
+  icon('icon-roadCross', (g) => drawRoadPiece(g, 50, 50, 100, CROSS));
+  icon('icon-railTee', (g) => drawRailPiece(g, 50, 50, 100, TEE_EWS));
   // 橋のカードは川の色の上に描いて、ふつうの道・線路と見分けられるようにする
   const bridgeIcon = (key: string, piece: (g: G) => void) =>
     bake(scene, key, 100, 100, (g) => {
@@ -526,6 +529,16 @@ export function makeTextures(scene: Phaser.Scene): void {
 const STRAIGHT_H = 0b0011; // 東西
 const CURVE_ES = 0b0101; // 東と南
 const isStraightMask = (m: number) => m === 0b0011 || m === 0b1100;
+const TEE_EWS = 0b0111; // 東・西・南（南に分かれる T字）
+const CROSS = 0b1111;
+const bitCount = (m: number) => [1, 2, 4, 8].filter((b) => m & b).length;
+// 向き（東=1 西=2 南=4 北=8）ごとの、マスのまんなかから辺へのずれ
+const DIR_VEC: Array<[number, number, number]> = [
+  [1, 1, 0],
+  [2, -1, 0],
+  [4, 0, 1],
+  [8, 0, -1],
+];
 
 /** カーブの中心（マスの角）と、弧の始まりと広がり */
 function curveGeom(cx: number, cy: number, s: number, mask: number) {
@@ -546,6 +559,24 @@ function arc(g: G, ox: number, oy: number, r: number, from: number, sweep: numbe
 export function drawRoadPiece(g: G, cx: number, cy: number, s: number, mask: number): void {
   const half = s / 2;
   const w = s * 0.5;
+  if (bitCount(mask) >= 3) {
+    // 分かれ道（T字路・十字路）：まんなかの四角から、出口の辺へ道をのばす
+    g.fillStyle(COLOR.road).fillRect(cx - w / 2, cy - w / 2, w, w);
+    for (const [b, dx, dy] of DIR_VEC) {
+      if (!(mask & b)) continue;
+      if (dx) g.fillRect(dx > 0 ? cx : cx - half, cy - w / 2, half, w);
+      else g.fillRect(cx - w / 2, dy > 0 ? cy : cy - half, w, half);
+    }
+    // 白い線は、まんなかの四角の外（辺に近いほう）だけ
+    g.fillStyle(COLOR.roadLine);
+    for (const [b, dx, dy] of DIR_VEC) {
+      if (!(mask & b)) continue;
+      const o = w / 2 + (half - w / 2 - s * 0.16) / 2;
+      if (dx) g.fillRect(cx + dx * o - (dx > 0 ? 0 : s * 0.16), cy - 3, s * 0.16, 6);
+      else g.fillRect(cx - 3, cy + dy * o - (dy > 0 ? 0 : s * 0.16), 6, s * 0.16);
+    }
+    return;
+  }
   if (isStraightMask(mask)) {
     const horiz = mask === STRAIGHT_H;
     g.fillStyle(COLOR.road);
@@ -569,6 +600,34 @@ export function drawRoadPiece(g: G, cx: number, cy: number, s: number, mask: num
 export function drawRailPiece(g: G, cx: number, cy: number, s: number, mask: number): void {
   const half = s / 2;
   const gauge = s * 0.13;
+  if (bitCount(mask) >= 3) {
+    // 分岐：まっすぐの線路と、そこから分かれるカーブを重ねる
+    const straight = (mask & 0b0011) === 0b0011 ? 0b0011 : 0b1100;
+    const branch = mask & ~straight;
+    // 枕木は、まっすぐの線路と、分かれる側の半分だけに並べる（カーブの枕木まで描くと、ごちゃごちゃになる）
+    for (const [b, dx, dy] of DIR_VEC) {
+      if (!(branch & b)) continue;
+      g.fillStyle(COLOR.tie);
+      for (const k of [3, 5]) {
+        const o = (k * s) / 12;
+        if (dx) g.fillRect(cx + dx * o - 4, cy - gauge - 9, 8, gauge * 2 + 18);
+        else g.fillRect(cx - gauge - 9, cy + dy * o - 4, gauge * 2 + 18, 8);
+      }
+    }
+    drawRailPiece(g, cx, cy, s, straight);
+    // 分かれるレール（カーブ）
+    g.lineStyle(6, COLOR.rail);
+    for (const b of [1, 2, 4, 8]) {
+      if (!(branch & b)) continue;
+      for (const a of [1, 2, 4, 8]) {
+        if (!(straight & a)) continue;
+        const { ox, oy, a1, sweep, r } = curveGeom(cx, cy, s, b | a);
+        arc(g, ox, oy, r - gauge, a1, sweep);
+        arc(g, ox, oy, r + gauge, a1, sweep);
+      }
+    }
+    return;
+  }
   if (isStraightMask(mask)) {
     const horiz = mask === STRAIGHT_H;
     g.fillStyle(COLOR.tie);
@@ -659,5 +718,7 @@ export function iconKey(kind: string): string {
   if (kind === 'station') return 'station-h'; // 駅のカードは横向きの絵
   if (kind === 'pier') return 'pier-e';
   if (kind === 'river') return 'icon-river';
-  return ['road', 'roadCurve', 'rail', 'railCurve', 'roadBridge', 'railBridge'].includes(kind) ? `icon-${kind}` : kind;
+  return ['road', 'roadCurve', 'roadTee', 'roadCross', 'rail', 'railCurve', 'railTee', 'roadBridge', 'railBridge'].includes(kind)
+    ? `icon-${kind}`
+    : kind;
 }

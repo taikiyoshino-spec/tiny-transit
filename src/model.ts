@@ -25,7 +25,7 @@ export type Building =
   | 'pier'
   | null;
 export type Layer = 'road' | 'rail';
-export type Shape = 'straight' | 'curve';
+export type Shape = 'straight' | 'curve' | 'tee' | 'cross';
 
 // 方向。DIRS の並びと同じ番号。道や線路は「どの辺に出口があるか」をビットで持つ
 export const E = 0;
@@ -46,8 +46,18 @@ export const dirsOf = (mask: number) => [E, W, S, N].filter((d) => mask & bit(d)
 export const SHAPES: Record<Shape, number[]> = {
   straight: [bit(E) | bit(W), bit(N) | bit(S)],
   curve: [bit(E) | bit(S), bit(S) | bit(W), bit(W) | bit(N), bit(N) | bit(E)],
+  // T字（分かれ道）：出口が3つ。最初は南に分かれる形
+  tee: [bit(E) | bit(W) | bit(S), bit(W) | bit(N) | bit(S), bit(E) | bit(W) | bit(N), bit(N) | bit(S) | bit(E)],
+  cross: [bit(E) | bit(W) | bit(S) | bit(N)],
 };
 export const isStraight = (mask: number) => SHAPES.straight.includes(mask);
+/** 出口の並びから、ピースの形を返す */
+export function shapeOf(mask: number): Shape {
+  const n = dirsOf(mask).length;
+  if (n >= 4) return 'cross';
+  if (n === 3) return 'tee';
+  return isStraight(mask) ? 'straight' : 'curve';
+}
 
 export interface Tile {
   ground: Ground;
@@ -66,7 +76,7 @@ export interface Tile {
 }
 
 export type VehicleKind = 'car' | 'bus' | 'train' | 'fire' | 'ambulance' | 'police' | 'boat';
-export type TrackKind = 'road' | 'roadCurve' | 'rail' | 'railCurve' | 'roadBridge' | 'railBridge';
+export type TrackKind = 'road' | 'roadCurve' | 'roadTee' | 'roadCross' | 'rail' | 'railCurve' | 'railTee' | 'roadBridge' | 'railBridge';
 export type CardKind =
   | TrackKind
   | 'station'
@@ -111,8 +121,11 @@ export interface SaveData {
 export const CARD_INFO: Record<CardKind, { name: string; uses: number; category: Category }> = {
   road: { name: 'まっすぐの どうろ', uses: 3, category: 'track' },
   roadCurve: { name: 'まがる どうろ', uses: 2, category: 'track' },
+  roadTee: { name: 'ティーじろ', uses: 2, category: 'track' },
+  roadCross: { name: 'じゅうじろ', uses: 1, category: 'track' },
   rail: { name: 'まっすぐの せんろ', uses: 3, category: 'track' },
   railCurve: { name: 'まがる せんろ', uses: 2, category: 'track' },
+  railTee: { name: 'せんろの ぶんき', uses: 2, category: 'track' },
   roadBridge: { name: 'どうろの はし', uses: 2, category: 'track' },
   railBridge: { name: 'せんろの はし', uses: 2, category: 'track' },
   station: { name: 'えき', uses: 1, category: 'building' },
@@ -140,8 +153,11 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
 const TRACK: Record<TrackKind, { layer: Layer; shape: Shape; bridge: boolean }> = {
   road: { layer: 'road', shape: 'straight', bridge: false },
   roadCurve: { layer: 'road', shape: 'curve', bridge: false },
+  roadTee: { layer: 'road', shape: 'tee', bridge: false },
+  roadCross: { layer: 'road', shape: 'cross', bridge: false },
   rail: { layer: 'rail', shape: 'straight', bridge: false },
   railCurve: { layer: 'rail', shape: 'curve', bridge: false },
+  railTee: { layer: 'rail', shape: 'tee', bridge: false },
   roadBridge: { layer: 'road', shape: 'straight', bridge: true },
   railBridge: { layer: 'rail', shape: 'straight', bridge: true },
 };
@@ -153,13 +169,19 @@ export const otherLayer = (l: Layer): Layer => (l === 'road' ? 'rail' : 'road');
 /** 地図のピース（層と形、川の上か）から、それにあたるカードの種類を返す */
 export function trackKindOf(layer: Layer, mask: number, onWater = false): TrackKind {
   if (onWater) return layer === 'road' ? 'roadBridge' : 'railBridge';
-  const straight = isStraight(mask);
-  if (layer === 'road') return straight ? 'road' : 'roadCurve';
-  return straight ? 'rail' : 'railCurve';
+  const shape = shapeOf(mask);
+  if (layer === 'road') return shape === 'straight' ? 'road' : shape === 'curve' ? 'roadCurve' : shape === 'tee' ? 'roadTee' : 'roadCross';
+  return shape === 'straight' ? 'rail' : shape === 'curve' ? 'railCurve' : 'railTee';
 }
 
 export function trackOf(kind: CardKind): { layer: Layer; shape: Shape; bridge: boolean } | null {
   return kind in TRACK ? TRACK[kind as TrackKind] : null;
+}
+
+/** 回せるピースのカードか（十字路は回しても同じなので回さない） */
+export function canRotate(kind: CardKind): boolean {
+  const track = trackOf(kind);
+  return !!track && SHAPES[track.shape].length > 1;
 }
 
 export function isVehicle(kind: CardKind): kind is VehicleKind {
@@ -366,7 +388,8 @@ export function rotateTile(tile: Tile): boolean {
   if ((tile.road && tile.rail) || tile.deck) return false;
   const layer: Layer | null = tile.road ? 'road' : tile.rail ? 'rail' : null;
   if (!layer) return false;
-  const list = isStraight(tile[layer]) ? SHAPES.straight : SHAPES.curve;
+  const list = SHAPES[shapeOf(tile[layer])];
+  if (list.length <= 1) return false; // 十字路は回しても同じ
   const i = list.indexOf(tile[layer]);
   tile[layer] = list[(i + 1) % list.length];
   return true;
@@ -509,8 +532,8 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
     }
   }
   const trackPool: Array<[CardKind, number]> = hasRail
-    ? [['road', 2], ['roadCurve', 2], ['rail', 2], ['railCurve', 2], ['roadBridge', 1], ['railBridge', 1], ['river', 1]]
-    : [['road', 2], ['rail', 3], ['roadBridge', 1], ['river', 1]];
+    ? [['road', 2], ['roadCurve', 2], ['roadTee', 1], ['roadCross', 1], ['rail', 2], ['railCurve', 2], ['railTee', 1], ['roadBridge', 1], ['railBridge', 1], ['river', 1]]
+    : [['road', 2], ['roadTee', 1], ['roadCross', 1], ['rail', 3], ['roadBridge', 1], ['river', 1]];
   const kinds: CardKind[] = [weighted(trackPool)];
   if (need && !kinds.includes(need)) kinds.push(need);
   // カードの種類が多いので、5つの中から選べるようにする

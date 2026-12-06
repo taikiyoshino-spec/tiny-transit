@@ -53,6 +53,8 @@ import {
   rotateCard,
   rotateTile,
   SHAPES,
+  shapeOf,
+  canRotate,
   trackKindOf,
   trackOf,
   writeSave,
@@ -514,7 +516,8 @@ export class GameScene extends Phaser.Scene {
     const kind = card.kind;
     if (this.selected === slot) {
       // 道・線路のカードは、もう一度さわるとピースが回る。それ以外は選ぶのをやめる
-      if (trackOf(kind)) this.spinCard(slot);
+      if (canRotate(kind)) this.spinCard(slot);
+      else if (trackOf(kind)) say(CARD_INFO[kind].name);
       else {
         this.select(null);
         sfx.soft();
@@ -736,7 +739,7 @@ export class GameScene extends Phaser.Scene {
         }
         const kind = trackKindOf(layer, mask, bridge);
         const ghost = this.inLayer('top', () => this.add.image(c.x, c.y, iconKey(kind)));
-        ghost.angle = (isStraight(mask) ? SHAPES.straight : SHAPES.curve).indexOf(mask) * 90;
+        ghost.angle = SHAPES[shapeOf(mask)].indexOf(mask) * 90;
         this.moving = { from, before, track: { kind, layer, mask, carried, deck: !!deck }, ghost };
       }
       this.redrawMap();
@@ -861,7 +864,7 @@ export class GameScene extends Phaser.Scene {
       if (m.homeCar) back.push({ kind: 'car', rot: 0 });
     }
     if (m.track) {
-      const shapes = isStraight(m.track.mask) ? SHAPES.straight : SHAPES.curve;
+      const shapes = SHAPES[shapeOf(m.track.mask)];
       back.push({ kind: m.track.kind, rot: Math.max(0, shapes.indexOf(m.track.mask)) });
       m.track.carried.forEach(takeVehicle);
     }
@@ -1308,9 +1311,11 @@ export class GameScene extends Phaser.Scene {
     if (trackOf(card.kind)) {
       // ピースはカードの上で向きを決める。いまの向きで絵を描き、回せる印を付ける
       icon.angle = card.rot * 90;
-      const badge = this.add.image(-CARD_W / 2 + 32, CARD_H / 2 - 28, 'rotate').setScale(0.65);
-      c.add(badge);
-      c.setData('badge', badge);
+      if (canRotate(card.kind)) {
+        const badge = this.add.image(-CARD_W / 2 + 32, CARD_H / 2 - 28, 'rotate').setScale(0.65);
+        c.add(badge);
+        c.setData('badge', badge);
+      }
     }
 
     // あと何回置けるか（同じカードを重ねてためられる）
@@ -1359,7 +1364,7 @@ export class GameScene extends Phaser.Scene {
       sfx.select();
       const kind = selectedCard.kind;
       // 道・線路のカードを初めて選んだときは、回せることを声で伝える
-      if (trackOf(kind) && !this.rotateHintSaid) {
+      if (canRotate(kind) && !this.rotateHintSaid) {
         this.rotateHintSaid = true;
         say(`${CARD_INFO[kind].name}。もういちど さわると まわるよ`);
       } else {
