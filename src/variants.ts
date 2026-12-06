@@ -57,7 +57,7 @@ export const VARIANTS: Variant[] = [
     look: 'はしごが途中で「く」の字に曲がって、少し持ち上がっている',
     checked: false,
   },
-  { key: 'v-chemical', name: 'かがくしょうぼうしゃ', label: '化学消防車', family: 'fire', look: '屋根に泡を出す大きなノズル、黄色い帯、丸いタンク', checked: false },
+  { key: 'v-chemical', name: 'かがくしょうぼうしゃ', label: '化学消防車', family: 'fire', look: '黒い線で引きしめた赤い車体。屋根に大きな泡のノズル、黄色と黒の帯', checked: false },
   {
     key: 'v-rescue',
     name: 'きゅうじょこうさくしゃ',
@@ -307,18 +307,40 @@ export function makeVariantTextures(scene: Phaser.Scene): void {
     wheels(g, [26, 46, 124], 68, 9);
   });
 
-  // 化学消防車：屋根に泡を出す大きなノズル、黄色い帯、丸いタンク
-  bake(scene, 'v-chemical', 110, 64, (g) => {
-    fireBody(g, 4, 20, 102, 30);
-    fireCab(g, 72, 8);
-    g.fillStyle(0xb91c1c).fillRoundedRect(10, 12, 56, 12, 6);
-    g.fillStyle(0xfacc15).fillRect(4, 38, 102, 4);
-    // ノズル（放水銃）
-    g.fillStyle(0x6b7280).fillRect(34, 4, 6, 10);
-    g.fillStyle(0xd1d5db).fillRoundedRect(36, 2, 26, 6, 3);
-    // 泡
-    g.fillStyle(0xffffff).fillCircle(66, 4, 3).fillCircle(71, 2, 2.5);
-    wheels(g, [22, 86], 51);
+  // 化学消防車：黒い線で引きしめた、かっこいい形。屋根に大きな泡のノズル、黄色と黒の帯、丸いタンク
+  bake(scene, 'v-chemical', 120, 66, (g) => {
+    // 車体（赤）と、下の黒いすそ
+    g.fillStyle(0xdc2626).fillRoundedRect(4, 18, 112, 34, 5);
+    g.fillStyle(0x111827).fillRect(4, 44, 112, 8);
+    // 運転席：黒い窓わくと、角ばった窓
+    g.fillStyle(0xdc2626).fillRoundedRect(82, 6, 34, 30, { tl: 4, tr: 10, bl: 0, br: 0 });
+    g.fillStyle(0x111827).fillRoundedRect(88, 10, 24, 14, { tl: 3, tr: 7, bl: 3, br: 3 });
+    g.fillStyle(0x7dd3fc).fillRoundedRect(90, 12, 20, 10, { tl: 2, tr: 6, bl: 2, br: 2 });
+    g.fillStyle(0xffffff, 0.6).fillTriangle(92, 13, 100, 13, 92, 19);
+    g.fillStyle(0x111827).fillRect(80, 18, 3, 10); // ミラー
+    g.fillStyle(0xfde047).fillCircle(114, 40, 3);
+    // 丸いタンクと、その上の通路
+    g.fillStyle(0xb91c1c).fillRoundedRect(10, 10, 66, 14, 7);
+    g.lineStyle(2, 0x111827).strokeRoundedRect(10, 10, 66, 14, 7);
+    g.fillStyle(0x111827).fillRect(14, 8, 58, 2);
+    // 横の道具箱（黒いシャッターの線）
+    g.lineStyle(1.5, 0x111827, 0.8);
+    for (const x of [8, 30, 52]) g.strokeRoundedRect(x, 26, 20, 12, 2);
+    g.lineStyle(1, 0x7f1d1d);
+    for (let y = 29; y < 38; y += 3) g.lineBetween(9, y, 27, y).lineBetween(31, y, 49, y).lineBetween(53, y, 71, y);
+    // 黄色と黒の帯
+    g.fillStyle(0xfacc15).fillRect(4, 39, 112, 4);
+    g.fillStyle(0x111827);
+    for (let x = 6; x < 114; x += 12) g.fillTriangle(x, 43, x + 5, 39, x + 8, 39).fillTriangle(x, 43, x + 8, 39, x + 3, 43);
+    // 大きな泡のノズル（放水銃）
+    g.fillStyle(0x374151).fillRect(40, 0, 7, 11);
+    g.fillStyle(0x9ca3af).fillRoundedRect(42, 0, 32, 6, 3);
+    g.fillStyle(0x111827).fillRect(70, 0, 5, 6);
+    g.fillStyle(0xffffff).fillCircle(80, 3, 3).fillCircle(86, 5, 2.5).fillCircle(84, 0, 2);
+    siren(g, 90, 0, 18);
+    // 輪郭
+    g.lineStyle(2, 0x111827, 0.7).strokeRoundedRect(4, 18, 112, 34, 5);
+    wheels(g, [24, 48, 98], 53, 10);
   });
 
   // 救助工作車：背の高い箱型。横にシャッター、前にウインチ、後ろにクレーン
