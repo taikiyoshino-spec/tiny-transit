@@ -1234,7 +1234,9 @@ export class GameScene extends Phaser.Scene {
     if (!hasStation(this.tiles, r)) return has(STATION_OF[r]) ? null : STATION_OF[r];
     if (r === 'ambulance' && !hasHospital(this.tiles)) return has('hospital') ? null : 'hospital';
     const ready = this.anyInGarage(r) || this.vehicles.some((v) => v.kind === r) || has(r);
-    return ready ? null : r;
+    if (!ready) return r;
+    if (this.anyInGarage(r) && this.routeGap(r) && !has('road') && !has('roadCurve')) return 'road';
+    return null;
   }
 
   /** 事件を片づけるために、いま何をすればよいか */
@@ -1242,7 +1244,12 @@ export class GameScene extends Phaser.Scene {
     const station = nameOf(STATION_OF[r]);
     if (!hasStation(this.tiles, r)) return `${station}を おいてね`;
     if (r === 'ambulance' && !hasHospital(this.tiles)) return 'びょういんを おいてね';
-    if (this.anyInGarage(r)) return `${station}を さわってね`;
+    if (this.anyInGarage(r)) {
+      const gap = this.routeGap(r);
+      if (gap === 'house') return `${station}と おうちを どうろで つないでね`;
+      if (gap === 'hospital') return 'おうちと びょういんを どうろで つないでね';
+      return `${station}を さわってね`;
+    }
     return `${nameOf(r)}を ${station}に いれてね`;
   }
 
@@ -1311,8 +1318,12 @@ export class GameScene extends Phaser.Scene {
     const inc = [...this.incidents.values()].find((v) => rs.includes(v.type));
     if (inc) {
       const r = inc.type;
-      if (inGarage(t, r) && (r !== 'ambulance' || hasHospital(this.tiles))) this.dispatch(x, y, r);
-      else {
+      const target = this.incidentOf(r)!;
+      if (inGarage(t, r) && (r !== 'ambulance' || hasHospital(this.tiles))) {
+        const plan = this.planRoute(r, x, y, target % COLS, Math.floor(target / COLS));
+        if ('gap' in plan) this.showGap(r, x, y, target % COLS, Math.floor(target / COLS), plan.gap);
+        else this.dispatch(x, y, r);
+      } else {
         sfx.soft();
         say(this.advice(r));
       }
@@ -1361,7 +1372,8 @@ export class GameScene extends Phaser.Scene {
 
   /** car が (fx, fy) から建物 (sx, sy) に帰って中に入る */
   private returnHome(car: Phaser.GameObjects.Image, fx: number, fy: number, sx: number, sy: number, r: Responder): void {
-    const path = fx === sx && fy === sy ? [] : [...this.routeTo(fx, fy, sx, sy), { x: sx, y: sy }];
+    const back = this.roadRoute(fx, fy, sx, sy) ?? this.routeTo(fx, fy, sx, sy);
+    const path = fx === sx && fy === sy ? [] : [...back, { x: sx, y: sy }];
     this.driveAlong(car, path, () => {
       this.tweens.add({
         targets: car,
@@ -1393,7 +1405,8 @@ export class GameScene extends Phaser.Scene {
     this.redrawMap();
     const hx = target % COLS;
     const hy = Math.floor(target / COLS);
-    const route = this.routeTo(sx, sy, hx, hy);
+    const plan = this.planRoute(r, sx, sy, hx, hy);
+    const route = 'toHouse' in plan ? plan.toHouse : this.routeTo(sx, sy, hx, hy);
     const last = route.length ? route[route.length - 1] : { x: sx, y: sy };
 
     const start = center(sx, sy);
@@ -1438,11 +1451,17 @@ export class GameScene extends Phaser.Scene {
       this.returnHome(car, fx, fy, sx, sy, 'ambulance');
       return;
     }
+    // 道でいちばん近い病院へ。途中で道が切れたときだけ、近い病院へまっすぐ向かう
+    let best: { h: number; route: Array<{ x: number; y: number }> } | null = null;
+    for (const h of hospitals) {
+      const r = this.roadRoute(fx, fy, h % COLS, Math.floor(h / COLS));
+      if (r && (!best || r.length < best.route.length)) best = { h, route: r };
+    }
     const dist = (i: number) => Math.abs((i % COLS) - fx) + Math.abs(Math.floor(i / COLS) - fy);
-    const h = hospitals.reduce((a, b) => (dist(b) < dist(a) ? b : a));
+    const h = best ? best.h : hospitals.reduce((a, b) => (dist(b) < dist(a) ? b : a));
     const px = h % COLS;
     const py = Math.floor(h / COLS);
-    const route = this.routeTo(fx, fy, px, py);
+    const route = best ? best.route : this.routeTo(fx, fy, px, py);
     const last = route.length ? route[route.length - 1] : { x: fx, y: fy };
     sfx.ambulance();
     this.driveAlong(car, route, () => {
@@ -1508,7 +1527,113 @@ export class GameScene extends Phaser.Scene {
   }
 
   /**
-   * 消防署・警察署から、おうちのとなりのマスまでの道順（建物のマスは含まない）。
+   * (sx, sy) から、つながった道だけを通って (tx, ty) のとなりの道まで行く道順。
+   * (sx, sy) が建物なら、となりの道から走り出す。たどり着けなければ null。
+   */
+  private roadRoute(sx: number, sy: number, tx: number, ty: number): Array<{ x: number; y: number }> | null {
+    const startI = idx(sx, sy);
+    const s0 = this.tiles[startI];
+    const starts =
+      s0.road && !s0.building
+        ? [startI]
+        : DIRS.map(([dx, dy]) => ({ x: sx + dx, y: sy + dy }))
+            .filter((p) => inBounds(p.x, p.y) && this.tiles[idx(p.x, p.y)].road !== 0 && !this.tiles[idx(p.x, p.y)].building)
+            .map((p) => idx(p.x, p.y));
+    const isGoal = (i: number) => Math.abs((i % COLS) - tx) + Math.abs(Math.floor(i / COLS) - ty) === 1;
+    const prev = new Map<number, number>();
+    const queue: number[] = [];
+    for (const i of starts) {
+      prev.set(i, -1);
+      queue.push(i);
+    }
+    let goal = -1;
+    while (queue.length) {
+      const u = queue.shift()!;
+      if (isGoal(u)) {
+        goal = u;
+        break;
+      }
+      const ux = u % COLS;
+      const uy = Math.floor(u / COLS);
+      for (let d = 0; d < 4; d++) {
+        if (!linked(this.tiles, ux, uy, 'road', d)) continue;
+        const v = idx(ux + DIRS[d][0], uy + DIRS[d][1]);
+        if (prev.has(v)) continue;
+        prev.set(v, u);
+        queue.push(v);
+      }
+    }
+    if (goal < 0) return null;
+    const path: Array<{ x: number; y: number }> = [];
+    for (let i = goal; i >= 0; i = prev.get(i)!) {
+      if (i === startI) break;
+      path.unshift({ x: i % COLS, y: Math.floor(i / COLS) });
+    }
+    return path;
+  }
+
+  /**
+   * 建物 (sx, sy) から事件のおうちまで（救急車は、そこから病院まで）道でつながっているか。
+   * つながっていれば道順を、つながっていなければ、どこが切れているかを返す。
+   */
+  private planRoute(
+    r: Responder,
+    sx: number,
+    sy: number,
+    hx: number,
+    hy: number,
+  ): { toHouse: Array<{ x: number; y: number }> } | { gap: 'house' | 'hospital' } {
+    const toHouse = this.roadRoute(sx, sy, hx, hy);
+    if (!toHouse) return { gap: 'house' };
+    if (r === 'ambulance') {
+      const last = toHouse.length ? toHouse[toHouse.length - 1] : { x: sx, y: sy };
+      const ok = this.tiles.some((t, i) => t.building === 'hospital' && this.roadRoute(last.x, last.y, i % COLS, Math.floor(i / COLS)));
+      if (!ok) return { gap: 'hospital' };
+    }
+    return { toHouse };
+  }
+
+  /** 道がつながっていないことを、声と光で知らせる */
+  private showGap(r: Responder, sx: number, sy: number, hx: number, hy: number, gap: 'house' | 'hospital'): void {
+    sfx.soft();
+    const station = nameOf(STATION_OF[r]);
+    say(
+      gap === 'house'
+        ? `みちが つながって いないよ。${station}と おうちを どうろで つないでね`
+        : 'びょういんまで みちが つながって いないよ。どうろで つないでね',
+      true,
+    );
+    const spots = [{ x: sx, y: sy }, { x: hx, y: hy }];
+    if (gap === 'hospital') {
+      spots.shift();
+      this.tiles.forEach((t, i) => {
+        if (t.building === 'hospital') spots.push({ x: i % COLS, y: Math.floor(i / COLS) });
+      });
+    }
+    // つなぐ2つの場所を、オレンジの枠でちかちかさせる
+    for (const p of spots) {
+      const c = center(p.x, p.y);
+      const frame = this.add.rectangle(c.x, c.y, TILE - 8, TILE - 8).setStrokeStyle(7, 0xf97316).setDepth(1800);
+      this.tweens.add({ targets: frame, alpha: 0.15, duration: 300, yoyo: true, repeat: 4, onComplete: () => frame.destroy() });
+    }
+  }
+
+  /** いま入っている乗り物で、道を通って出動できる建物があるか。なければ、どこが切れているか */
+  private routeGap(r: Responder): 'house' | 'hospital' | null {
+    const target = this.incidentOf(r);
+    if (target === null) return null;
+    let gap: 'house' | 'hospital' | null = 'house';
+    this.tiles.forEach((t, i) => {
+      if (gap === null || t.building !== STATION_OF[r] || !inGarage(t, r)) return;
+      const plan = this.planRoute(r, i % COLS, Math.floor(i / COLS), target % COLS, Math.floor(target / COLS));
+      if ('toHouse' in plan) gap = null;
+      else if (plan.gap === 'hospital') gap = 'hospital';
+    });
+    return gap;
+  }
+
+  /**
+   * （道が切れて帰れないときだけ使う）消防署・警察署から、おうちのとなりのマスまでの道順（建物のマスは含まない）。
    * つながった道を通るのがいちばん近い。草の上や川、建物の上は遠回り扱いにして、道がなくても通れるようにする。
    */
   private routeTo(sx: number, sy: number, hx: number, hy: number): Array<{ x: number; y: number }> {
