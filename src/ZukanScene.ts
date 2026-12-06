@@ -40,16 +40,20 @@ export class ZukanScene extends Phaser.Scene {
       const num = this.add
         .text(-w / 2 + 14, -h / 2 + 10, String(i + 1), { fontFamily: 'sans-serif', fontSize: '28px', color: '#64748b', fontStyle: 'bold' })
         .setOrigin(0, 0);
+      // 正しい名前（漢字）と、その下に読み上げる よみ
       const name = this.add
-        .text(0, 40, v.name, { fontFamily: 'sans-serif', fontSize: '24px', color: '#0f172a', fontStyle: 'bold' })
+        .text(0, 32, v.label, { fontFamily: 'sans-serif', fontSize: '24px', color: '#0f172a', fontStyle: 'bold' })
+        .setOrigin(0.5);
+      const reading = this.add
+        .text(0, 58, v.label === v.name ? '' : v.name, { fontFamily: 'sans-serif', fontSize: '16px', color: '#334155' })
         .setOrigin(0.5);
       const look = this.add
-        .text(0, 64, v.look, { fontFamily: 'sans-serif', fontSize: '15px', color: '#475569', wordWrap: { width: w - 30, useAdvancedWrap: true } })
+        .text(0, 76, v.look, { fontFamily: 'sans-serif', fontSize: '15px', color: '#475569', wordWrap: { width: w - 30, useAdvancedWrap: true } })
         .setOrigin(0.5, 0);
       const mark = this.add
         .text(w / 2 - 14, -h / 2 + 12, v.checked ? 'OK' : 'かくにん', { fontFamily: 'sans-serif', fontSize: '18px', color: v.checked ? '#16a34a' : '#d97706', fontStyle: 'bold' })
         .setOrigin(1, 0);
-      c.add([img, num, name, look, mark]);
+      c.add([img, num, name, reading, look, mark]);
       c.setSize(w, h).setInteractive({ useHandCursor: true });
       c.on('pointerup', () => {
         sfx.pop();

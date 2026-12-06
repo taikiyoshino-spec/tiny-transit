@@ -9,7 +9,8 @@ export type Family = 'ambulance' | 'fire' | 'police' | 'highway';
 
 export interface Variant {
   key: string; // 絵のキー
-  name: string; // 子どもに読む名前
+  name: string; // 子どもに読む名前（正しい名前のよみ）
+  label: string; // 画面に出す正しい名前（漢字）
   family: Family;
   look: string; // 見分けるための目印（保護者の確認用）
   checked: boolean; // 保護者が「分かる」と確認したか
@@ -23,25 +24,27 @@ export const FAMILY_NAME: Record<Family, string> = {
 };
 
 export const VARIANTS: Variant[] = [
-  { key: 'ambulance', name: 'きゅうきゅうしゃ', family: 'ambulance', look: '白い箱型、オレンジの帯、屋根に赤いランプ', checked: true },
+  { key: 'ambulance', name: 'きゅうきゅうしゃ', label: '救急車', family: 'ambulance', look: '白い箱型、オレンジの帯、屋根に赤いランプ', checked: true },
   {
     key: 'v-superambulance',
     name: 'スーパーアンビュランス',
+    label: 'スーパーアンビュランス',
     family: 'ambulance',
     look: 'バスのように長い。横の部屋が広がる（点線と矢印）。後ろのタイヤが2つ並ぶ',
     checked: false,
   },
-  { key: 'v-doctorcar', name: 'ドクターカー', family: 'ambulance', look: '白いワゴン（乗用車の形）、赤い帯、屋根に赤いランプ、ハートのしるし', checked: false },
+  { key: 'v-doctorcar', name: 'ドクターカー', label: 'ドクターカー', family: 'ambulance', look: '白いワゴン（乗用車の形）、赤い帯、屋根に赤いランプ、ハートのしるし', checked: false },
   {
     key: 'v-babyambulance',
-    name: 'あかちゃん きゅうきゅうしゃ',
+    name: 'しんせいじ きゅうきゅうしゃ',
+    label: '新生児救急車',
     family: 'ambulance',
     look: '救急車の形でピンクの帯。窓から保育器の中の赤ちゃんが見える',
     checked: false,
   },
-  { key: 'v-ambbike', name: 'きゅうきゅうバイク', family: 'ambulance', look: '白いバイク。後ろに道具の箱と赤いランプの棒、前に風よけ', checked: false },
-  { key: 'v-doctorheli', name: 'ドクターヘリ', family: 'ambulance', look: '白いヘリコプターに赤い帯、ハートのしるし、足はスキッド', checked: false },
-  { key: 'v-bloodcar', name: 'けつえき うんぱんしゃ', family: 'ambulance', look: '白いワンボックス、赤い帯、赤いランプ、血のしずくのしるし', checked: false },
+  { key: 'v-ambbike', name: 'きゅうきゅうバイク', label: '救急バイク', family: 'ambulance', look: '白いバイク。後ろに道具の箱と赤いランプの棒、前に風よけ', checked: false },
+  { key: 'v-doctorheli', name: 'ドクターヘリ', label: 'ドクターヘリ', family: 'ambulance', look: '白いヘリコプターに赤い帯、ハートのしるし、足はスキッド', checked: false },
+  { key: 'v-bloodcar', name: 'けつえき うんぱんしゃ', label: '血液運搬車', family: 'ambulance', look: '白いワンボックス、赤い帯、赤いランプ、血のしずくのしるし', checked: false },
 ];
 
 function bake(scene: Phaser.Scene, key: string, w: number, h: number, draw: (g: G) => void): void {
