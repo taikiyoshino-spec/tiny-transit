@@ -330,14 +330,15 @@ export class GameScene extends Phaser.Scene {
   private families: Partial<Record<Family, string>> = {};
   private owned: string[] = [];
   private presentToday = false; // きょうのプレゼントを もらったか
-  // 消防車が着いて、子どもが炎をさわるのを待っているところ
-  private fireTask: {
-    i: number;
-    car: Phaser.GameObjects.Image;
+  // 出動した車が着いて、子どもがさわるのを待っているところ（炎・どろぼう・けがをした人・病院）
+  private tapTask: {
+    i: number; // さわってほしいマス
+    at: { x: number; y: number }; // 光らせる場所
     ring: Phaser.GameObjects.Arc;
-    left: Phaser.GameObjects.Image[];
     hintAt: number;
-    done: () => void;
+    onTap: () => void;
+    lost: () => boolean; // おうちや病院がなくなったら true
+    onLost: () => void;
   } | null = null;
   // 消防署をさわったときの、中の車を選ぶ画面
   private picker: { objs: Phaser.GameObjects.GameObject[]; hits: Array<{ x: number; y: number; w: number; h: number; skin: string }>; sx: number; sy: number } | null = null;
@@ -406,11 +407,14 @@ export class GameScene extends Phaser.Scene {
     if (this.sleeping) return;
     if (this.nightPending && this.readyForNight()) this.startNight(true);
     this.updateGates(dt);
-    // 炎をさわるのを待っているとき：しばらくさわらなければ声で教える。おうちがなくなったら終わり
-    if (this.fireTask) {
-      if (!this.incidents.has(this.fireTask.i)) this.finishFire();
-      else if (this.time.now > this.fireTask.hintAt) {
-        this.fireTask.hintAt = this.time.now + 9000;
+    // さわるのを待っているとき：しばらくさわらなければ声で教える。おうちや病院がなくなったら先へ進む
+    if (this.tapTask) {
+      const task = this.tapTask;
+      if (task.lost()) {
+        this.endTap();
+        task.onLost();
+      } else if (this.time.now > task.hintAt) {
+        task.hintAt = this.time.now + 9000;
         say('ひかっている ところを さわってね');
       }
     }
@@ -437,7 +441,7 @@ export class GameScene extends Phaser.Scene {
       this.onSleepingDown(p);
       return;
     }
-    if (this.fireTask && !this.moving && this.selected === null && this.onFireTap(p.x, p.y)) {
+    if (this.tapTask && !this.moving && this.selected === null && this.onTaskTap(p.x, p.y)) {
       this.press = null;
       return;
     }
@@ -2644,17 +2648,18 @@ export class GameScene extends Phaser.Scene {
           // 炎をさわると水が飛んで、1つずつ消える。ぜんぶ消えたら帰る
           this.awaitFireTap(car, () => this.returnHome(car, last.x, last.y, sx, sy, r, skin));
         } else if (r === 'police') {
-          const wait = this.board(car, 'police');
-          this.time.delayedCall(wait, () => {
+          // どろぼうをさわると、パトカーに乗りこむ
+          this.awaitBoard(car, 'police', () => {
             sfx.correct();
             say(INCIDENT.police.done, true);
+            this.time.delayedCall(600, () => this.returnHome(car, last.x, last.y, sx, sy, r, skin));
           });
-          this.time.delayedCall(wait + 600, () => this.returnHome(car, last.x, last.y, sx, sy, r, skin));
         } else {
-          // けがをした人を乗せて、いちばん近い病院へ
-          const wait = this.board(car, 'ambulance');
-          this.time.delayedCall(wait, () => say('びょういんへ いくよ'));
-          this.time.delayedCall(wait + 500, () => this.toHospital(car, last.x, last.y, sx, sy, skin));
+          // けがをした人をさわると救急車に乗り、いちばん近い病院へ
+          this.awaitBoard(car, 'ambulance', () => {
+            say('びょういんへ いくよ');
+            this.time.delayedCall(500, () => this.toHospital(car, last.x, last.y, sx, sy, skin));
+          });
         }
       }),
     );
@@ -2681,8 +2686,32 @@ export class GameScene extends Phaser.Scene {
     const route = best ? best.route : this.routeTo(fx, fy, px, py);
     const last = route.length ? route[route.length - 1] : { x: fx, y: fy };
     sfx.ambulance();
-    this.driveAlong(car, route, () => {
-      // なおった人が、にこにこで病院から出てくる
+    this.driveAlong(car, route, () =>
+      this.awaitTap(
+        h,
+        center(px, py),
+        'びょういんに ついたよ。びょういんを さわって、おろしてあげてね',
+        () => {
+          this.endTap();
+          this.unloadAtHospital(car, px, py, last, sx, sy, skin);
+        },
+        () => this.tiles[h].building !== 'hospital',
+        () => this.returnHome(car, last.x, last.y, sx, sy, 'ambulance', skin),
+      ),
+    );
+  }
+
+  /** 病院で、けがをした人をおろす。なおって にこにこで出てきたら、救急車は帰る */
+  private unloadAtHospital(
+    car: Phaser.GameObjects.Image,
+    px: number,
+    py: number,
+    last: { x: number; y: number },
+    sx: number,
+    sy: number,
+    skin: string,
+  ): void {
+    {
       const c = center(px, py);
       const p = this.add.image(car.x, car.y - 10, 'person').setOrigin(0.5, 1).setScale(0.3).setDepth(1990);
       this.tweens.add({ targets: p, x: c.x + 30, y: c.y + 40, scale: 0.9, duration: 600, ease: 'Back.easeOut' });
@@ -2700,7 +2729,7 @@ export class GameScene extends Phaser.Scene {
         this.tweens.add({ targets: p, alpha: 0, duration: 400, onComplete: () => p.destroy() });
         this.returnHome(car, last.x, last.y, sx, sy, 'ambulance', skin);
       });
-    });
+    }
   }
 
   /** どろぼう・けがをした人が car にぴょんと乗りこむ。終わるまでのミリ秒を返す */
@@ -2906,7 +2935,40 @@ export class GameScene extends Phaser.Scene {
     return path;
   }
 
-  /** 消防車が着いた。燃えているおうちを光らせて、子どもが炎をさわるのを待つ */
+  /**
+   * 着いたあと、子どもがさわるのを待つ。i のマス（at のあたり）を光らせて、さわったら onTap。
+   * おうちや病院がなくなったら（lost）、onLost で先へ進む
+   */
+  private awaitTap(i: number, at: { x: number; y: number }, words: string, onTap: () => void, lost: () => boolean, onLost: () => void): void {
+    this.showTile(i % COLS, Math.floor(i / COLS));
+    const ring = this.add.circle(at.x, at.y, TILE * 0.42).setStrokeStyle(7, 0xfacc15).setDepth(1700);
+    this.tweens.add({ targets: ring, scale: 1.12, alpha: 0.5, duration: 450, yoyo: true, repeat: -1 });
+    this.tapTask = { i, at, ring, hintAt: this.time.now + 5000, onTap, lost, onLost };
+    say(words, true);
+  }
+
+  private endTap(): void {
+    const task = this.tapTask;
+    if (!task) return;
+    this.tapTask = null;
+    this.tweens.killTweensOf(task.ring);
+    task.ring.destroy();
+  }
+
+  /** 待っているマスか、光っている所の近くをさわったら onTap */
+  private onTaskTap(px: number, py: number): boolean {
+    const task = this.tapTask;
+    if (!task) return false;
+    const tile = this.tileAt(px, py);
+    const w = this.toWorld(px, py);
+    const near = Phaser.Math.Distance.Between(w.x, w.y, task.at.x, task.at.y) <= TILE * 0.7;
+    if (tile?.i !== task.i && !near) return false;
+    task.hintAt = this.time.now + 8000;
+    task.onTap();
+    return true;
+  }
+
+  /** 消防車が着いた。燃えているおうちを光らせて、炎をさわるたびに水をかける。ぜんぶ消えたら done */
   private awaitFireTap(car: Phaser.GameObjects.Image, done: () => void): void {
     const i = this.incidentOf('fire');
     const inc = i === null ? undefined : this.incidents.get(i);
@@ -2914,38 +2976,30 @@ export class GameScene extends Phaser.Scene {
       this.time.delayedCall(600, done);
       return;
     }
-    this.showTile(i % COLS, Math.floor(i / COLS));
-    const c = center(i % COLS, Math.floor(i / COLS));
-    const ring = this.add.circle(c.x, c.y - 10, TILE * 0.46).setStrokeStyle(7, 0xfacc15).setDepth(1700);
-    this.tweens.add({ targets: ring, scale: 1.12, alpha: 0.5, duration: 450, yoyo: true, repeat: -1 });
     const left = inc.marker.list.filter((o): o is Phaser.GameObjects.Image => o instanceof Phaser.GameObjects.Image);
-    this.fireTask = { i, car, ring, left, hintAt: this.time.now + 5000, done };
-    say('ほのおを さわって、みずを かけてね', true);
+    const c = center(i % COLS, Math.floor(i / COLS));
+    this.awaitTap(
+      i,
+      { x: c.x, y: c.y - 10 },
+      'ほのおを さわって、みずを かけてね',
+      () =>
+        this.sprayFlame(car, left, () => {
+          this.endTap();
+          this.finishFire(done);
+        }),
+      () => !this.incidents.has(i),
+      done,
+    );
   }
 
-  /** 炎を待っているあいだ：おうちのマスか炎の近くをさわったら、水をかける */
-  private onFireTap(px: number, py: number): boolean {
-    const task = this.fireTask;
-    if (!task) return false;
-    const tile = this.tileAt(px, py);
-    const w = this.toWorld(px, py);
-    const c = center(task.i % COLS, Math.floor(task.i / COLS));
-    const near = Phaser.Math.Distance.Between(w.x, w.y, c.x, c.y - 20) <= TILE * 0.7;
-    if (tile?.i !== task.i && !near) return false;
-    this.sprayFlame();
-    return true;
-  }
-
-  /** 消防車から、残っている炎の1つに水を飛ばして消す */
-  private sprayFlame(): void {
-    const task = this.fireTask;
-    const flame = task?.left.pop();
-    if (!task || !flame) return;
-    task.hintAt = this.time.now + 8000;
+  /** 消防車から、残っている炎の1つに水を飛ばして消す。最後の炎なら onLast */
+  private sprayFlame(car: Phaser.GameObjects.Image, left: Phaser.GameObjects.Image[], onLast: () => void): void {
+    const flame = left.pop();
+    if (!flame) return;
     const marker = flame.parentContainer;
     const to = { x: marker.x + flame.x, y: marker.y + flame.y - 24 };
-    const from = { x: task.car.x, y: task.car.y - 40 };
-    if (Math.abs(to.x - task.car.x) > 1) task.car.setFlipX(to.x < task.car.x);
+    const from = { x: car.x, y: car.y - 40 };
+    if (Math.abs(to.x - car.x) > 1) car.setFlipX(to.x < car.x);
     sfx.water();
     for (let k = 0; k < 8; k++) {
       const drop = this.add.circle(from.x, from.y, 7, 0x38bdf8).setDepth(1990);
@@ -2962,31 +3016,53 @@ export class GameScene extends Phaser.Scene {
         onComplete: () => drop.destroy(),
       });
     }
-    const last = task.left.length === 0;
+    const last = left.length === 0;
     this.time.delayedCall(650, () => {
       this.tweens.killTweensOf(flame);
       this.tweens.add({ targets: flame, alpha: 0, scale: 0.2, duration: 300 });
       const puff = this.add.circle(to.x, to.y, 12, 0xffffff, 0.8).setDepth(1600);
       this.tweens.add({ targets: puff, y: puff.y - 50, alpha: 0, scale: 1.8, duration: 800, onComplete: () => puff.destroy() });
       sfx.pop();
-      if (last) this.finishFire();
+      if (last) onLast();
     });
   }
 
-  /** 炎がぜんぶ消えた（おうちがなくなったときも、ここで終わる） */
-  private finishFire(): void {
-    const task = this.fireTask;
-    if (!task) return;
-    this.fireTask = null;
-    this.tweens.killTweensOf(task.ring);
-    task.ring.destroy();
+  /** 炎がぜんぶ消えた */
+  private finishFire(done: () => void): void {
     for (const [i, marker] of this.takeIncidents('fire')) {
       this.time.delayedCall(300, () => marker.destroy());
       this.sparkle(i % COLS, Math.floor(i / COLS));
     }
     sfx.correct();
     say(INCIDENT.fire.done, true);
-    this.time.delayedCall(900, task.done);
+    this.time.delayedCall(900, done);
+  }
+
+  /** パトカー・救急車が着いた。どろぼう・けがをした人を光らせて、さわったら車に乗りこむ。乗ったら done */
+  private awaitBoard(car: Phaser.GameObjects.Image, type: 'police' | 'ambulance', done: () => void): void {
+    const i = this.incidentOf(type);
+    const inc = i === null ? undefined : this.incidents.get(i);
+    if (i === null || !inc) {
+      this.time.delayedCall(600, done);
+      return;
+    }
+    const who = inc.marker.getData('who') as Phaser.GameObjects.Image | undefined;
+    const c = center(i % COLS, Math.floor(i / COLS));
+    const at = who ? { x: inc.marker.x + who.x, y: inc.marker.y + who.y - 30 } : { x: c.x, y: c.y - 10 };
+    const words =
+      type === 'police' ? 'どろぼうを さわって、パトカーに のせてね' : 'けがを した ひとを さわって、きゅうきゅうしゃに のせてね';
+    this.awaitTap(
+      i,
+      at,
+      words,
+      () => {
+        this.endTap();
+        const wait = this.board(car, type);
+        this.time.delayedCall(wait, done);
+      },
+      () => !this.incidents.has(i),
+      done,
+    );
   }
 
   // ───────────────────────── ミッション
