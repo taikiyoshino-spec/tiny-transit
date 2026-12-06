@@ -18,8 +18,8 @@ export class ZukanScene extends Phaser.Scene {
 
     this.add.rectangle(640, 360, 1280, 720, 0xf0f9ff);
     this.add
-      .text(640, 40, FAMILY_NAME[family] ?? '', { fontFamily: 'sans-serif', fontSize: '40px', color: '#0f172a', fontStyle: 'bold' })
-      .setOrigin(0.5);
+      .text(30, 40, FAMILY_NAME[family] ?? '', { fontFamily: 'sans-serif', fontSize: '36px', color: '#0f172a', fontStyle: 'bold' })
+      .setOrigin(0, 0.5);
 
     // ほかのなかまへ切りかえるボタン（右上）
     const families = [...new Set(VARIANTS.map((v) => v.family))];
