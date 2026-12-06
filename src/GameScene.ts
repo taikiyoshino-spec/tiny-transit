@@ -8,6 +8,15 @@ import {
   canPlace,
   canPlaceInTown,
   canPark,
+  CHUNK,
+  DIR_LIST,
+  VIEW_COLS,
+  VIEW_ROWS,
+  fillRatio,
+  growMap,
+  grownRegion,
+  regionOf,
+  type Dir,
   canParkHome,
   MAX_VEHICLES,
   hasStation,
@@ -71,6 +80,18 @@ const PAGE_H = 48;
 const UNDO = { x: 60, y: 100, r: 46 };
 const MISSION = { x: 60, y: 604, r: 50 };
 const DRAG_START = 18;
+// 地図の見える窓（この中で、広い世界の一部を見せる）
+const VIEW_W = VIEW_COLS * TILE;
+const VIEW_H = VIEW_ROWS * TILE;
+// 地図のふちの矢印ボタン（見る場所を動かす／まちを広げる）
+const ARROW_R = 30;
+const ARROW_POS: Record<Dir, { x: number; y: number }> = {
+  left: { x: 60, y: 352 },
+  right: { x: MAP_X + VIEW_W - 12, y: MAP_Y + VIEW_H / 2 },
+  up: { x: MAP_X + VIEW_W / 2, y: MAP_Y - 14 },
+  down: { x: MAP_X + VIEW_W / 2, y: MAP_Y + VIEW_H + 14 },
+};
+const GROW_AT = 2 / 3; // 草のマスがこれだけ うまったら、広げられる
 
 const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fire: 1.5, ambulance: 1.5, police: 1.5 };
 // 事件（火事・どろぼう）が起きるまでの秒数（おうちがあるときだけ数える）
@@ -147,8 +168,9 @@ const OVER_DEPTH = 60;
 const STOP_FOR: Partial<Record<VehicleKind, Tile['building']>> = { train: 'station', bus: 'busstop' };
 
 interface Press {
-  kind: 'card' | 'map' | 'undo' | 'mission' | 'pageUp' | 'pageDown';
+  kind: 'card' | 'map' | 'undo' | 'mission' | 'pageUp' | 'pageDown' | 'arrow';
   slot: number;
+  dir?: Dir;
   x: number;
   y: number;
 }
@@ -223,12 +245,21 @@ export class GameScene extends Phaser.Scene {
   private lastIncident: Responder | null = null;
   private dispatching = false; // 消防車・パトカーが出動中
 
+  // 画面は3つのカメラで描く。地図のカメラは窓の中だけを写して、広い世界の中を動く
+  private mapCam!: Phaser.Cameras.Scene2D.Camera;
+  private topCam!: Phaser.Cameras.Scene2D.Camera; // 引っぱっている物など、地図の上に重ねる物
+  private layerMode: 'map' | 'ui' | 'top' = 'map'; // これから作る物を、どのカメラで写すか
+  private view = { x: 0, y: 0 }; // 見えている場所の左上のマス
+  private arrows = new Map<Dir, { state: 'move' | 'grow'; view: Phaser.GameObjects.Container }>();
+  private growHintSaid = false;
+
   constructor() {
     super('game');
   }
 
   create(): void {
     makeTextures(this);
+    this.setupCameras();
 
     const saved = loadSave();
     if (saved) {
@@ -242,12 +273,22 @@ export class GameScene extends Phaser.Scene {
 
     this.mapGfx = this.add.graphics().setDepth(0);
     this.glowGfx = this.add.graphics().setDepth(1);
-    this.returnGfx = this.add.graphics().setDepth(1001);
+    this.returnGfx = this.inLayer('top', () => this.add.graphics().setDepth(1001));
     this.tweens.add({ targets: this.glowGfx, alpha: 0.45, duration: 600, yoyo: true, repeat: -1 });
 
-    this.createUndoButton();
-    this.createMissionButton();
-    this.createPageButtons();
+    this.inLayer('ui', () => {
+      // 地図の窓のふち
+      this.add
+        .graphics()
+        .lineStyle(6, 0x6aa84f)
+        .strokeRoundedRect(MAP_X - 3, MAP_Y - 3, VIEW_W + 6, VIEW_H + 6, 10);
+      this.createUndoButton();
+      this.createMissionButton();
+      this.createPageButtons();
+    });
+    const r = regionOf(this.tiles);
+    this.view = saved?.view ? { ...saved.view } : { x: r.x0, y: r.y0 };
+    this.applyView(false);
     this.redrawMap();
     this.renderAllCards();
     this.refreshCards();
@@ -275,6 +316,11 @@ export class GameScene extends Phaser.Scene {
     this.dragging = false;
     this.painting = false;
     this.paintedCount = 0;
+    const dir = this.arrowAt(p.x, p.y);
+    if (dir) {
+      this.press = { kind: 'arrow', slot: -1, x: p.x, y: p.y, dir };
+      return;
+    }
     const slot = this.cardAt(p.x, p.y);
     if (slot !== null) {
       this.press = { kind: 'card', slot, x: p.x, y: p.y };
@@ -346,7 +392,7 @@ export class GameScene extends Phaser.Scene {
       if (!this.hasValidTile(card.kind)) return;
       this.dragging = true;
       this.select(slot);
-      this.ghost = this.add.image(p.x, p.y, iconKey(card.kind)).setDepth(2000).setAlpha(0.85).setScale(0.9);
+      this.ghost = this.inLayer('top', () => this.add.image(p.x, p.y, iconKey(card.kind)).setDepth(2000).setAlpha(0.85).setScale(0.9));
       if (trackOf(card.kind)) this.ghost.angle = card.rot * 90;
     }
     this.ghost?.setPosition(p.x, p.y - 30);
@@ -405,6 +451,8 @@ export class GameScene extends Phaser.Scene {
       this.turnPage(press.kind === 'pageUp' ? -1 : 1);
     } else if (press.kind === 'mission') {
       if (this.hitMission(p.x, p.y)) this.openMission();
+    } else if (press.kind === 'arrow') {
+      if (press.dir && this.arrowAt(p.x, p.y) === press.dir) this.onArrow(press.dir);
     } else {
       this.onMapTap(p.x, p.y);
     }
@@ -579,17 +627,27 @@ export class GameScene extends Phaser.Scene {
     const tile = this.tileAt(px, py);
     if (v) {
       v.wait = Infinity;
-      this.moving = { from: { x: v.x, y: v.y }, before, vehicle: v };
+      // 乗り物は地図からかくして、指の下には上のカメラの絵を出す（カード置き場まで運べるように）
+      v.sprite.setVisible(false);
+      const ghost = this.inLayer('top', () => this.add.image(px, py, v.sprite.texture.key).setFlipX(v.sprite.flipX));
+      this.moving = { from: { x: v.x, y: v.y }, before, vehicle: v, ghost };
     } else if (tile) {
       const t = this.tiles[tile.i];
       const from = { x: tile.x, y: tile.y };
-      const c = center(tile.x, tile.y);
+      const c = this.toScreen(center(tile.x, tile.y));
       if (t.gate) {
-        this.moving = { from, before, gate: true, ghost: this.add.image(c.x, c.y, 'crossing') };
+        this.moving = { from, before, gate: true, ghost: this.inLayer('top', () => this.add.image(c.x, c.y, 'crossing')) };
         t.gate = false;
       } else if (t.building) {
         const key = this.buildingSprites.get(tile.i)?.texture.key ?? t.building;
-        this.moving = { from, before, building: t.building, garage: t.garage, homeCar: t.homeCar, ghost: this.add.image(c.x, c.y, key) };
+        this.moving = {
+          from,
+          before,
+          building: t.building,
+          garage: t.garage,
+          homeCar: t.homeCar,
+          ghost: this.inLayer('top', () => this.add.image(c.x, c.y, key)),
+        };
         t.building = null;
         t.garage = undefined;
         t.homeCar = undefined;
@@ -612,7 +670,7 @@ export class GameScene extends Phaser.Scene {
           w.sprite.setVisible(false);
         }
         const kind = trackKindOf(layer, mask, bridge);
-        const ghost = this.add.image(c.x, c.y, iconKey(kind));
+        const ghost = this.inLayer('top', () => this.add.image(c.x, c.y, iconKey(kind)));
         ghost.angle = (isStraight(mask) ? SHAPES.straight : SHAPES.curve).indexOf(mask) * 90;
         this.moving = { from, before, track: { kind, layer, mask, carried, deck: !!deck }, ghost };
       }
@@ -628,8 +686,7 @@ export class GameScene extends Phaser.Scene {
   private dragMoving(px: number, py: number): void {
     const m = this.moving;
     if (!m) return;
-    if (m.vehicle) m.vehicle.sprite.setPosition(px, py + 20).setDepth(2000);
-    m.ghost?.setPosition(px, py - 20);
+    m.ghost?.setPosition(px, m.vehicle ? py + 20 : py - 20);
   }
 
   private canDrop(m: Moving, x: number, y: number): boolean {
@@ -712,9 +769,8 @@ export class GameScene extends Phaser.Scene {
     const back: Array<{ kind: CardKind; rot: number }> = [];
     const flying: Phaser.GameObjects.Image[] = [];
     const takeVehicle = (v: Vehicle) => {
-      this.vehicles = this.vehicles.filter((w) => w !== v);
-      v.sprite.setVisible(true);
-      flying.push(v.sprite);
+      // 地図の乗り物は消して、カードへは上のカメラの絵が飛んでいく
+      this.removeVehicle(v);
       back.push({ kind: v.kind, rot: 0 });
     };
     if (m.vehicle) takeVehicle(m.vehicle);
@@ -767,6 +823,7 @@ export class GameScene extends Phaser.Scene {
       hand: this.hand,
       deckIndex: 0,
       progress: this.progress,
+      view: { ...this.view },
     };
   }
 
@@ -926,10 +983,12 @@ export class GameScene extends Phaser.Scene {
   }
 
   private vehicleAt(px: number, py: number): Vehicle | null {
+    if (!this.inView(px, py)) return null;
+    const w = this.toWorld(px, py);
     let best: Vehicle | null = null;
     let bestD = 60;
     for (const v of this.vehicles) {
-      const d = Phaser.Math.Distance.Between(px, py, v.sprite.x, v.sprite.y - 25);
+      const d = Phaser.Math.Distance.Between(w.x, w.y, v.sprite.x, v.sprite.y - 25);
       if (d < bestD) {
         best = v;
         bestD = d;
@@ -946,6 +1005,7 @@ export class GameScene extends Phaser.Scene {
     for (let y = 0; y < ROWS; y++) {
       for (let x = 0; x < COLS; x++) {
         const t = this.tiles[idx(x, y)];
+        if (t.off) continue;
         const px = MAP_X + x * TILE;
         const py = MAP_Y + y * TILE;
         const c = center(x, y);
@@ -961,7 +1021,6 @@ export class GameScene extends Phaser.Scene {
         if (t.rail) drawRailPiece(g, c.x, c.y, TILE, t.rail);
       }
     }
-    g.lineStyle(6, 0x6aa84f).strokeRoundedRect(MAP_X - 3, MAP_Y - 3, COLS * TILE + 6, ROWS * TILE + 6, 10);
 
     // 立体交差の橋（上を通るほう）
     for (const b of this.overpasses) b.destroy();
@@ -1023,6 +1082,7 @@ export class GameScene extends Phaser.Scene {
         this.parkedSprites.set(`${i}:${r}`, img);
       }
     });
+    this.updateArrows();
     // もどす などでおうちがなくなったら、その事件もおしまい
     for (const [i, inc] of this.incidents) {
       if (this.tiles[i].building !== 'house') {
@@ -1035,6 +1095,10 @@ export class GameScene extends Phaser.Scene {
   // ───────────────────────── カード
 
   private renderCard(slot: number, animateIn: boolean): void {
+    this.inLayer('ui', () => this.renderCardBody(slot, animateIn));
+  }
+
+  private renderCardBody(slot: number, animateIn: boolean): void {
     this.cards[slot]?.destroy();
     const card = this.slotCard(slot);
     const c = this.add.container(CARD_X, cardY(slot)).setDepth(1000);
@@ -1095,6 +1159,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   private select(slot: number | null, withSound = true): void {
+    this.inLayer('ui', () => this.selectBody(slot, withSound));
+  }
+
+  private selectBody(slot: number | null, withSound: boolean): void {
     const prev = this.selected;
     this.selected = slot;
     this.cards.forEach((c, i) => {
@@ -1335,6 +1403,172 @@ export class GameScene extends Phaser.Scene {
       c.list.forEach((h, k) => (h as Phaser.GameObjects.Image).setX(flip ? -seats[k][0] : seats[k][0]));
       c.setPosition(v.sprite.x, v.sprite.y).setDepth(v.sprite.depth + 0.1).setVisible(v.sprite.visible).setScale(v.sprite.scaleX, v.sprite.scaleY);
     }
+  }
+
+  // ───────────────────────── 見る場所と、まちを広げる
+
+  /**
+   * 3つのカメラを用意する。いちばん下が UI（カード・ボタン）、その上に地図の窓、いちばん上に引っぱっている物。
+   * 作った物は、そのときの layerMode のカメラだけに写るようにする（ふだんは地図）。
+   */
+  private setupCameras(): void {
+    const ui = this.cameras.main;
+    this.mapCam = this.cameras.add(MAP_X, MAP_Y, VIEW_W, VIEW_H);
+    this.topCam = this.cameras.add(0, 0, 1280, 720);
+    this.sys.events.on(Phaser.Scenes.Events.ADDED_TO_SCENE, (obj: Phaser.GameObjects.GameObject) => {
+      if (this.layerMode === 'map') {
+        ui.ignore(obj);
+        this.topCam.ignore(obj);
+      } else if (this.layerMode === 'ui') {
+        this.mapCam.ignore(obj);
+        this.topCam.ignore(obj);
+      } else {
+        ui.ignore(obj);
+        this.mapCam.ignore(obj);
+      }
+    });
+  }
+
+  /** fn の中で作った物を、mode のカメラに写す */
+  private inLayer<T>(mode: 'map' | 'ui' | 'top', fn: () => T): T {
+    const prev = this.layerMode;
+    this.layerMode = mode;
+    try {
+      return fn();
+    } finally {
+      this.layerMode = prev;
+    }
+  }
+
+  /** 見る場所を、使える場所の中におさめて、地図のカメラを動かす */
+  private applyView(animate: boolean): void {
+    const r = regionOf(this.tiles);
+    this.view.x = Phaser.Math.Clamp(this.view.x, r.x0, r.x1 + 1 - VIEW_COLS);
+    this.view.y = Phaser.Math.Clamp(this.view.y, r.y0, r.y1 + 1 - VIEW_ROWS);
+    const sx = MAP_X + this.view.x * TILE;
+    const sy = MAP_Y + this.view.y * TILE;
+    this.tweens.killTweensOf(this.mapCam);
+    if (animate) this.tweens.add({ targets: this.mapCam, scrollX: sx, scrollY: sy, duration: 450, ease: 'Sine.easeInOut' });
+    else this.mapCam.setScroll(sx, sy);
+    this.updateArrows();
+  }
+
+  /** マス (x, y) が見えていなければ、見える所まで動く */
+  private showTile(x: number, y: number): void {
+    const v = this.view;
+    if (x >= v.x && x < v.x + VIEW_COLS && y >= v.y && y < v.y + VIEW_ROWS) return;
+    this.view = { x: x - Math.floor(VIEW_COLS / 2), y: y - Math.floor(VIEW_ROWS / 2) };
+    this.applyView(true);
+  }
+
+  /** 矢印ボタンの役目。まだ先が見えるなら動かす、はしまで来ていて まちがうまってきたら広げる */
+  private arrowState(dir: Dir): 'move' | 'grow' | null {
+    const r = regionOf(this.tiles);
+    const v = this.view;
+    const canMove =
+      dir === 'left' ? v.x > r.x0 : dir === 'right' ? v.x + VIEW_COLS - 1 < r.x1 : dir === 'up' ? v.y > r.y0 : v.y + VIEW_ROWS - 1 < r.y1;
+    if (canMove) return 'move';
+    if (grownRegion(r, dir) && fillRatio(this.tiles) >= GROW_AT) return 'grow';
+    return null;
+  }
+
+  /** 矢印ボタンを、いまの役目に合わせて作り直す */
+  private updateArrows(): void {
+    if (!this.mapCam) return;
+    let anyGrow = false;
+    for (const dir of DIR_LIST) {
+      const state = this.arrowState(dir);
+      if (state === 'grow') anyGrow = true;
+      const cur = this.arrows.get(dir);
+      if (cur?.state === state) continue;
+      cur?.view.destroy();
+      this.arrows.delete(dir);
+      if (!state) continue;
+      const view = this.inLayer('top', () => this.makeArrow(dir, state));
+      this.arrows.set(dir, { state, view });
+    }
+    if (anyGrow && !this.growHintSaid) {
+      this.growHintSaid = true;
+      this.time.delayedCall(800, () => say('まちが いっぱいに なってきたね。みどりの ボタンで まちを ひろげられるよ'));
+    }
+  }
+
+  private makeArrow(dir: Dir, state: 'move' | 'grow'): Phaser.GameObjects.Container {
+    const pos = ARROW_POS[dir];
+    const angle = { right: 0, down: 90, left: 180, up: 270 }[dir];
+    const g = this.add.graphics();
+    const grow = state === 'grow';
+    g.fillStyle(0x000000, 0.15).fillCircle(2, 4, ARROW_R);
+    g.fillStyle(grow ? 0x22c55e : 0xffffff).fillCircle(0, 0, ARROW_R);
+    g.lineStyle(4, grow ? 0xffffff : 0x3b82f6).strokeCircle(0, 0, ARROW_R - 2);
+    const mark = this.add.graphics();
+    if (grow) {
+      // ＋ と、広がる向きの小さな三角
+      mark.fillStyle(0xffffff).fillRoundedRect(-14, -4, 22, 8, 3).fillRoundedRect(-7, -11, 8, 22, 3);
+      mark.fillTriangle(12, -8, 12, 8, 22, 0);
+    } else {
+      mark.fillStyle(0x3b82f6).fillTriangle(-8, -14, -8, 14, 14, 0);
+    }
+    mark.angle = angle;
+    const c = this.add.container(pos.x, pos.y, [g, mark]).setDepth(1500);
+    if (grow) {
+      const label = this.add
+        .text(0, ARROW_R + 14, 'ひろげる', { fontFamily: 'sans-serif', fontSize: '18px', color: '#166534', fontStyle: 'bold', stroke: '#ffffff', strokeThickness: 5 })
+        .setOrigin(0.5);
+      // 上下のボタンは画面のはしにあるので、言葉は横に出す
+      if (dir === 'up' || dir === 'down') label.setPosition(ARROW_R + 46, 0);
+      c.add(label);
+      this.tweens.add({ targets: c, scale: 1.1, duration: 500, yoyo: true, repeat: -1 });
+    }
+    return c;
+  }
+
+  private arrowAt(px: number, py: number): Dir | null {
+    for (const [dir] of this.arrows) {
+      const p = ARROW_POS[dir];
+      if (Phaser.Math.Distance.Between(px, py, p.x, p.y) <= ARROW_R + 10) return dir;
+    }
+    return null;
+  }
+
+  private onArrow(dir: Dir): void {
+    const a = this.arrows.get(dir);
+    if (!a) return;
+    if (a.state === 'grow') {
+      say('まちを ひろげるよ。ちょっと むずかしい もんだいだよ', true);
+      this.time.delayedCall(1800, () => this.openMission(dir));
+      return;
+    }
+    sfx.select();
+    const step = { left: [-CHUNK.x, 0], right: [CHUNK.x, 0], up: [0, -CHUNK.y], down: [0, CHUNK.y] }[dir];
+    this.view = { x: this.view.x + step[0], y: this.view.y + step[1] };
+    this.applyView(true);
+    this.save();
+  }
+
+  /** 問題をクリアしたら、dir の向きにまちを広げて、そちらを見せる */
+  private grow(dir: Dir): void {
+    const before = regionOf(this.tiles);
+    if (!growMap(this.tiles, dir)) return;
+    // 広げる前には「もどす」で戻れないようにする
+    this.history = [];
+    this.undoBtn.setAlpha(0.4);
+    this.redrawMap();
+    const step = { left: [-CHUNK.x, 0], right: [CHUNK.x, 0], up: [0, -CHUNK.y], down: [0, CHUNK.y] }[dir];
+    this.view = { x: this.view.x + step[0], y: this.view.y + step[1] };
+    this.applyView(true);
+    // 新しくできた場所を、きらきらさせる
+    const after = regionOf(this.tiles);
+    for (let y = after.y0; y <= after.y1; y++) {
+      for (let x = after.x0; x <= after.x1; x++) {
+        if (x >= before.x0 && x <= before.x1 && y >= before.y0 && y <= before.y1) continue;
+        if (Math.random() < 0.5) this.time.delayedCall(500 + Math.random() * 600, () => this.sparkle(x, y));
+      }
+    }
+    sfx.fanfare();
+    this.time.delayedCall(600, () => say('まちが ひろがったよ！', true));
+    this.refreshCards();
+    this.save();
   }
 
   // ───────────────────────── おうちの車のお出かけ
@@ -1628,6 +1862,7 @@ export class GameScene extends Phaser.Scene {
     const houses = this.tiles.map((t, i) => (t.building === 'house' ? i : -1)).filter((i) => i >= 0);
     if (!houses.length) return;
     const i = houses[Math.floor(Math.random() * houses.length)];
+    this.showTile(i % COLS, Math.floor(i / COLS));
     const c = center(i % COLS, Math.floor(i / COLS));
     const marker = this.add.container(c.x, c.y).setDepth(10 + c.y + 31);
     if (type === 'fire') {
@@ -2126,6 +2361,7 @@ export class GameScene extends Phaser.Scene {
         const v = idx(vx, vy);
         if (v === houseI) continue;
         const t = this.tiles[v];
+        if (t.off) continue;
         const onRoad = t.road !== 0 && (u === startI || linked(this.tiles, ux, uy, 'road', d));
         const cost = onRoad ? 1 : t.ground === 'water' && !t.road && !t.rail ? 8 : t.building ? 6 : 4;
         if (dist[u] + cost < dist[v]) {
@@ -2219,7 +2455,7 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private openMission(): void {
+  private openMission(grow?: Dir): void {
     this.select(null, false);
     this.input.enabled = false;
     const type = nextMissionType(this.lastMission);
@@ -2227,7 +2463,14 @@ export class GameScene extends Phaser.Scene {
     const start: MissionStart = {
       type,
       progress: this.progress[type],
-      rewards: rewardChoices(this.tiles, this.missingForIncident()),
+      harder: !!grow,
+      onGrow: grow
+        ? () => {
+            this.input.enabled = true;
+            this.grow(grow);
+          }
+        : undefined,
+      rewards: grow ? [] : rewardChoices(this.tiles, this.missingForIncident()),
       onAnswer: (firstTry) => {
         this.progress[type] = recordAnswer(this.progress[type], firstTry, MAX_LEVELS[type]);
         this.save();
@@ -2337,10 +2580,28 @@ export class GameScene extends Phaser.Scene {
     return null;
   }
 
+  /** 画面の点が地図の窓の中か */
+  private inView(px: number, py: number): boolean {
+    return px >= MAP_X && px < MAP_X + VIEW_W && py >= MAP_Y && py < MAP_Y + VIEW_H;
+  }
+
+  /** 画面の点 → 世界の点 */
+  private toWorld(px: number, py: number): { x: number; y: number } {
+    return { x: px - MAP_X + this.mapCam.scrollX, y: py - MAP_Y + this.mapCam.scrollY };
+  }
+
+  /** 世界の点 → 画面の点 */
+  private toScreen(p: { x: number; y: number }): { x: number; y: number } {
+    return { x: p.x - this.mapCam.scrollX + MAP_X, y: p.y - this.mapCam.scrollY + MAP_Y };
+  }
+
+  /** 画面の点の下にあるマス（窓の外や、まだ広げていない所なら null） */
   private tileAt(px: number, py: number): { x: number; y: number; i: number } | null {
-    const x = Math.floor((px - MAP_X) / TILE);
-    const y = Math.floor((py - MAP_Y) / TILE);
-    return inBounds(x, y) ? { x, y, i: idx(x, y) } : null;
+    if (!this.inView(px, py)) return null;
+    const w = this.toWorld(px, py);
+    const x = Math.floor((w.x - MAP_X) / TILE);
+    const y = Math.floor((w.y - MAP_Y) / TILE);
+    return inBounds(x, y) && !this.tiles[idx(x, y)].off ? { x, y, i: idx(x, y) } : null;
   }
 
   private spinEffect(x: number, y: number): void {

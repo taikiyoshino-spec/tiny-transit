@@ -1,9 +1,14 @@
 // 地図・カード・山札のデータとルール。描画には依存しない。
 import type { Progresses } from './missions';
 
-export const COLS = 8;
-export const ROWS = 6;
-export const RIVER_COL = 5;
+// 地図は広い「世界」。はじめは まんなかの 8×6 マスだけが使えて、問題をクリアすると広がる
+export const COLS = 24;
+export const ROWS = 18;
+export const VIEW_COLS = 8; // 一度に見えるマス
+export const VIEW_ROWS = 6;
+export const START = { x: 8, y: 6 }; // はじめに使える場所の左上
+export const CHUNK = { x: 4, y: 3 }; // 1回で広がる大きさ（画面の半分）
+export const RIVER_COL = START.x + 5;
 export const MAX_VEHICLES = 14;
 
 export type Ground = 'grass' | 'water';
@@ -39,6 +44,7 @@ export interface Tile {
   rail: number;
   building: Building;
   gate?: boolean; // 道と線路が交わるところに置いた踏切（遮断機）
+  off?: boolean; // まだ広げていない場所（置けない・見えない）
   homeCar?: boolean; // おうちの車（出かけていても、このおうちの車）
   deck?: { layer: Layer; mask: number }; // 立体交差の橋（上の段）。下の道・線路を十字にまたぐ
   over?: Layer; // 古い保存データの名残（上を通るほうの種類）。読みこむときに deck に直す
@@ -83,6 +89,7 @@ export interface SaveData {
   hand: Array<HandCard | null>; // 手札のストック（種類ごとに1つ）。4枚固定だった版では null が空き
   deckIndex: number; // 試作1版の山札の名残。いまは使わない
   progress?: Progresses; // ミッションの種類ごとの難しさ
+  view?: { x: number; y: number }; // 見えている場所の左上のマス
 }
 
 export const CARD_INFO: Record<CardKind, { name: string; uses: number; category: Category }> = {
@@ -148,10 +155,69 @@ export function createMap(): Tile[] {
   const tiles: Tile[] = [];
   for (let y = 0; y < ROWS; y++) {
     for (let x = 0; x < COLS; x++) {
-      tiles.push({ ground: x === RIVER_COL ? 'water' : 'grass', road: 0, rail: 0, building: null });
+      const inStart = x >= START.x && x < START.x + VIEW_COLS && y >= START.y && y < START.y + VIEW_ROWS;
+      const t: Tile = { ground: x === RIVER_COL ? 'water' : 'grass', road: 0, rail: 0, building: null };
+      if (!inStart) t.off = true;
+      tiles.push(t);
     }
   }
   return tiles;
+}
+
+// ───────────────────────── 広げる
+
+export type Dir = 'left' | 'right' | 'up' | 'down';
+export const DIR_LIST: Dir[] = ['left', 'right', 'up', 'down'];
+/** 使える場所（四角）。x1, y1 もふくむ */
+export interface Region {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export function regionOf(tiles: Tile[]): Region {
+  const r = { x0: COLS, y0: ROWS, x1: -1, y1: -1 };
+  tiles.forEach((t, i) => {
+    if (t.off) return;
+    const x = i % COLS;
+    const y = Math.floor(i / COLS);
+    r.x0 = Math.min(r.x0, x);
+    r.y0 = Math.min(r.y0, y);
+    r.x1 = Math.max(r.x1, x);
+    r.y1 = Math.max(r.y1, y);
+  });
+  return r;
+}
+
+/** dir の向きに広げたあとの場所。世界のはしで広げられなければ null */
+export function grownRegion(r: Region, dir: Dir): Region | null {
+  const n = { ...r };
+  if (dir === 'left') n.x0 -= CHUNK.x;
+  if (dir === 'right') n.x1 += CHUNK.x;
+  if (dir === 'up') n.y0 -= CHUNK.y;
+  if (dir === 'down') n.y1 += CHUNK.y;
+  return n.x0 < 0 || n.y0 < 0 || n.x1 >= COLS || n.y1 >= ROWS ? null : n;
+}
+
+/** dir の向きに広げる。広げられたら true */
+export function growMap(tiles: Tile[], dir: Dir): boolean {
+  const n = grownRegion(regionOf(tiles), dir);
+  if (!n) return false;
+  for (let y = n.y0; y <= n.y1; y++) for (let x = n.x0; x <= n.x1; x++) delete tiles[idx(x, y)].off;
+  return true;
+}
+
+/** 草のマスのうち、道・線路・建物で うまっている割合 */
+export function fillRatio(tiles: Tile[]): number {
+  let all = 0;
+  let used = 0;
+  for (const t of tiles) {
+    if (t.off || t.ground !== 'grass') continue;
+    all++;
+    if (t.road || t.rail || t.building) used++;
+  }
+  return all ? used / all : 0;
 }
 
 /** カードのピースのいまの向き（出口のビット） */
@@ -173,6 +239,7 @@ export function rotateCard(card: HandCard): void {
  * mask を省くと「どれかの向きなら置けるか」を返す。
  */
 export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?: number): boolean {
+  if (tile.off) return false;
   const track = trackOf(kind);
   if (track) {
     // 草の上の橋は立体交差：まっすぐの道か線路を1本だけ、十字にまたぐ（道どうし・線路どうしもOK）
@@ -432,6 +499,17 @@ export function loadSave(): SaveData | null {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw) as SaveData;
+    // 地図が 8×6 だったころの保存は、広い世界のまんなかに移す
+    if (data.version === 2 && data.tiles.length === VIEW_COLS * VIEW_ROWS) {
+      const world = createMap();
+      data.tiles.forEach((t, i) => {
+        const w = { ...t };
+        delete w.off;
+        world[idx(START.x + (i % VIEW_COLS), START.y + Math.floor(i / VIEW_COLS))] = w;
+      });
+      data.tiles = world;
+      data.vehicles = data.vehicles.map((v) => ({ ...v, x: v.x + START.x, y: v.y + START.y }));
+    }
     if (data.version !== 2 || data.tiles.length !== COLS * ROWS || !Array.isArray(data.hand)) return null;
     // 古い版の「消防署・警察署に1台入っている」を、入っている乗り物の一覧に直す
     for (const t of data.tiles) {

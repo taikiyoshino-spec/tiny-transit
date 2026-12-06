@@ -21,6 +21,9 @@ export interface MissionStart {
   onAnswer: (firstTry: boolean) => Progress;
   onReward: (kinds: Reward) => void;
   onClose: () => void;
+  /** まちを広げるための、ちょっと難しい問題。クリアするとカードの代わりに onGrow を呼ぶ */
+  harder?: boolean;
+  onGrow?: () => void;
 }
 
 const CATEGORY_COLOR = { track: 0x94a3b8, building: 0xf59e0b, vehicle: 0x3b82f6 };
@@ -88,7 +91,7 @@ export class MissionScene extends Phaser.Scene {
     this.counted.clear();
     this.attempts = 0;
     this.busy = false;
-    this.question = makeQuestion(this.start.type, this.progress.level);
+    this.question = makeQuestion(this.start.type, this.progress.level + (this.start.harder ? 1 : 0));
     this.buildPrompt(this.question);
     this.buildChoices(this.question);
     this.time.delayedCall(300, () => this.ask());
@@ -344,6 +347,15 @@ export class MissionScene extends Phaser.Scene {
     this.tweens.add({ targets: big, scale: 2.2, angle: 360, duration: 700, ease: 'Back.easeOut' });
     this.burst(640, 230, 0xfacc15, 14);
     sfx.fanfare();
+    if (this.start.harder) {
+      // まちを広げる問題：カードの代わりに、まちが広がる
+      say('クリア！ まちが ひろがるよ', true);
+      this.time.delayedCall(1600, () => {
+        this.start.onGrow?.();
+        this.scene.stop();
+      });
+      return;
+    }
     say('ミッション クリア！ カードを ひとつ えらんでね');
 
     this.time.delayedCall(1500, () => {
