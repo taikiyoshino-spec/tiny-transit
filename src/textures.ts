@@ -116,6 +116,27 @@ export function makeTextures(scene: Phaser.Scene): void {
     g.fillStyle(0x4ade80).fillCircle(42, 32, 8);
   });
 
+  // 消防署（オリジナルの絵。赤い車庫の扉と見張り台）
+  bake(scene, 'firestation', 100, 100, (g) => {
+    g.fillStyle(0xf3e8d2).fillRect(30, 38, 62, 52);
+    g.fillStyle(0xdc2626).fillRect(26, 30, 70, 12);
+    g.fillStyle(0xb91c1c).fillRoundedRect(40, 52, 42, 38, { tl: 6, tr: 6, bl: 0, br: 0 });
+    g.fillStyle(0xffffff, 0.8);
+    for (const y of [60, 68, 76, 84]) g.fillRect(44, y, 34, 3);
+    // 見張り台と鐘
+    g.fillStyle(0xe5d5b5).fillRect(8, 20, 20, 70);
+    g.fillStyle(0xdc2626).fillTriangle(4, 22, 18, 6, 32, 22);
+    g.fillStyle(0xfacc15).fillCircle(18, 32, 6);
+    g.fillStyle(0xbfe9ff).fillRect(12, 46, 12, 10).fillRect(12, 64, 12, 10);
+  });
+
+  // 火事の炎と、消火の水
+  bake(scene, 'flame', 60, 70, (g) => {
+    g.fillStyle(0xf97316).fillCircle(30, 46, 22).fillTriangle(10, 40, 30, 0, 50, 40);
+    g.fillStyle(0xfb923c).fillTriangle(6, 52, 14, 22, 26, 44).fillTriangle(54, 52, 46, 22, 34, 44);
+    g.fillStyle(0xfde047).fillCircle(30, 52, 12).fillTriangle(20, 50, 30, 24, 40, 50);
+  });
+
   // 駅は線路の向きに合わせて2種類
   bake(scene, 'station-h', TILE, TILE, (g) => {
     g.fillStyle(0xd1d5db).fillRect(2, 72, TILE - 4, 22);

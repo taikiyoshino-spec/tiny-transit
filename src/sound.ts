@@ -56,6 +56,13 @@ export const sfx = {
     tone(880, 0, 0.25, 'sine', 0.2);
     tone(1046, 0.25, 0.4, 'sine', 0.2);
   },
+  alarm: () => {
+    for (let k = 0; k < 3; k++) {
+      tone(988, k * 0.36, 0.16, 'square', 0.07);
+      tone(784, k * 0.36 + 0.18, 0.16, 'square', 0.07);
+    }
+  },
+  water: () => tone(1400, 0, 0.5, 'sine', 0.12, 300),
   siren: () => {
     tone(740, 0, 0.3, 'triangle', 0.15);
     tone(587, 0.3, 0.3, 'triangle', 0.15);
