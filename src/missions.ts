@@ -775,7 +775,33 @@ function mazeQuestion(level: number): Question {
   };
 }
 
+// 前の問題の答え。同じ場所・同じ答えが続かないように覚えておく
+let lastPos = -1; // 前の問題で、正解が何番目だったか（問題の種類に関係なく）
+const lastAnswer: Partial<Record<MissionType, string>> = {}; // 種類ごとの、前の正解の中身
+
+/** 正解の中身を、くらべられる文字にする（数の問題なら数、色の問題なら色と乗り物） */
+function answerKey(q: Question): string {
+  return JSON.stringify(q.pair ? q.choices[q.pair[0]] : q.choices[q.answer]);
+}
+
+/**
+ * 問題を作る。正解の場所が前の問題と同じになったり、同じ種類で前と同じ答えになったりしたら、作りなおす。
+ * （ランダムだけだと、同じ場所が何回も続くことがあるため）
+ */
 export function makeQuestion(type: MissionType, level: number): Question {
+  let q = makeQuestionOnce(type, level);
+  for (let tries = 0; tries < 40; tries++) {
+    const samePos = q.choices.length > 1 && q.answer === lastPos;
+    const sameAnswer = answerKey(q) === lastAnswer[type];
+    if (!samePos && !sameAnswer) break;
+    q = makeQuestionOnce(type, level);
+  }
+  lastPos = q.answer;
+  lastAnswer[type] = answerKey(q);
+  return q;
+}
+
+function makeQuestionOnce(type: MissionType, level: number): Question {
   const lv = Math.max(1, Math.min(MAX_LEVELS[type], level));
   if (type === 'size') return sizeQuestion(lv);
   if (type === 'pattern') return patternQuestion(lv);
