@@ -49,14 +49,14 @@ export const VARIANTS: Variant[] = [
 
   // ── 消防車のなかま
   { key: 'fire', name: 'ポンプしゃ', label: 'ポンプ車', family: 'fire', look: 'いまの消防車。赤い車体、屋根にはしご、白い帯', checked: true },
-  { key: 'v-ladder', name: 'はしごしゃ', label: 'はしご車', family: 'fire', look: '長い車体の上に、まっすぐの長いはしご。先に白いかご', checked: false },
+  { key: 'v-ladder', name: 'はしごしゃ', label: 'はしご車', family: 'fire', look: '長い車体の上に、まっすぐの長いはしご。先に白いかご', checked: true },
   {
     key: 'v-articladder',
     name: 'くっせつはしごしゃ',
     label: '屈折はしご車',
     family: 'fire',
     look: 'はしごが途中で「く」の字に曲がって、少し持ち上がっている',
-    checked: false,
+    checked: true,
   },
   { key: 'v-chemical', name: 'かがくしょうぼうしゃ', label: '化学消防車', family: 'fire', look: '空港の大きな化学消防車の形。前に大きく傾いた黒い窓、屋根の長い放水銃、銀色のシャッター、大きなタイヤ3列', checked: true },
   {
@@ -65,20 +65,20 @@ export const VARIANTS: Variant[] = [
     label: '救助工作車',
     family: 'fire',
     look: '背の高い箱型。横にシャッター、前にウインチ、後ろにクレーン',
-    checked: false,
+    checked: true,
   },
-  { key: 'v-tanker', name: 'すいそうしゃ', label: '水槽車', family: 'fire', look: '運転席の後ろに、大きな丸い水のタンク', checked: false },
-  { key: 'v-command', name: 'しきしゃ', label: '指揮車', family: 'fire', look: '赤い乗用車（ワゴン）、屋根に赤いランプ、白い帯', checked: false },
-  { key: 'v-firebike', name: 'しょうぼうバイク', label: '消防バイク', family: 'fire', look: '赤いバイク。横に赤い道具の箱、後ろに赤いランプの棒', checked: false },
+  { key: 'v-tanker', name: 'すいそうしゃ', label: '水槽車', family: 'fire', look: '運転席の後ろに、大きな丸い水のタンク', checked: true },
+  { key: 'v-command', name: 'しきしゃ', label: '指揮車', family: 'fire', look: '赤い乗用車（ワゴン）、屋根に赤いランプ、白い帯', checked: true },
+  { key: 'v-firebike', name: 'しょうぼうバイク', label: '消防バイク', family: 'fire', look: '赤いバイク。横に赤い道具の箱、後ろに赤いランプの棒', checked: true },
   {
     key: 'v-salamander',
     name: 'レッドサラマンダー',
     label: 'レッドサラマンダー',
     family: 'fire',
     look: '赤い車体が2つ つながっている。タイヤではなくキャタピラで走る',
-    checked: false,
+    checked: true,
   },
-  { key: 'v-fireboat', name: 'しょうぼうてい', label: '消防艇', family: 'fire', look: '赤い船体の船。上の放水銃から水を出している', checked: false },
+  { key: 'v-fireboat', name: 'しょうぼうてい', label: '消防艇', family: 'fire', look: '赤い船体の船。上の放水銃から水を出している', checked: true },
 
   // ── パトカーのなかま
   { key: 'police', name: 'パトカー', label: 'パトカー', family: 'police', look: 'いまのパトカー。上が白、下が黒、屋根に赤いランプ', checked: true },
