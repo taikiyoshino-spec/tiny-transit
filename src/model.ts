@@ -530,14 +530,21 @@ function companionOf(kind: VehicleKind, hasRail: boolean): CardKind {
   return pick<TrackKind>(['road', 'roadCurve']);
 }
 
-/**
- * ミッションのごほうびに並べる3つ。1つは必ず道・線路・橋にして、街を広げられるようにする。
- * 乗り物を選んでも道や線路が増えるよう、乗り物にはおまけを付ける。
- * 線路がまだないときは、まがる線路や線路の橋より先に、まっすぐの線路を出す。
- * 消防車・パトカーは、消防署・警察署ができてから出す。need（事件を片づけるのに足りないカード）があれば必ず並べる。
- */
-/** ミッションをクリアしたときに並ぶカードの数 */
+/** ミッションをクリアしたときに並ぶカードの数（道2・線路1・建物など2） */
 export const REWARD_COUNT = 5;
+
+// ごほうびの なかま分け。並べるときは、道2つ・線路1つ・建物など2つにする
+const ROAD_POOL: Array<[CardKind, number]> = [['road', 3], ['roadCurve', 3], ['roadTee', 2], ['roadCross', 2], ['roadBridge', 1]];
+const RAIL_POOL: Array<[CardKind, number]> = [['rail', 3], ['railCurve', 3], ['railTee', 2], ['railBridge', 1], ['crossing', 2]];
+const PLACE_POOL: Array<[CardKind, number]> = [...OTHER_WEIGHTS.filter(([k]) => k !== 'crossing'), ['river', 1]];
+const groupOf = (kind: CardKind): 'road' | 'rail' | 'place' =>
+  ROAD_POOL.some(([k]) => k === kind) ? 'road' : RAIL_POOL.some(([k]) => k === kind) ? 'rail' : 'place';
+
+/**
+ * ミッションのごほうびに並べる5つ：道が2つ、線路が1つ、建物など（えき・おうち・き・おみせ・ちゅうしゃじょう・かわ）が2つ。
+ * 線路がまだないときは、まっすぐの線路を出す。
+ * need（事件を片づけるのに足りないカード）があれば、同じ なかまの1つと入れかえて必ず並べる。
+ */
 
 export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Reward[] {
   const hasRail = tiles.some((t) => t.rail);
@@ -550,22 +557,31 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
     skip.add('parking');
   }
   if (need && !isRewardKind(need)) need = null;
-  const trackPool: Array<[CardKind, number]> = hasRail
-    ? [['road', 2], ['roadCurve', 2], ['roadTee', 1], ['roadCross', 1], ['rail', 2], ['railCurve', 2], ['railTee', 1], ['roadBridge', 1], ['railBridge', 1], ['river', 1]]
-    : [['road', 2], ['roadTee', 1], ['roadCross', 1], ['rail', 3], ['roadBridge', 1], ['river', 1]];
-  const kinds: CardKind[] = [weighted(trackPool)];
-  if (need && !kinds.includes(need)) kinds.push(need);
-  // カードの種類が多いので、5つの中から選べるようにする
-  while (kinds.length < REWARD_COUNT) {
-    const pool = OTHER_WEIGHTS.filter(([k]) => !kinds.includes(k) && !skip.has(k)).map(
-      ([k, w]): [CardKind, number] => [k, boost.has(k) ? 2 : w],
-    );
-    if (!pool.length) break;
-    kinds.push(weighted(pool));
+  // 線路がまだないときは、まっすぐの線路だけ
+  const railPool: Array<[CardKind, number]> = hasRail ? RAIL_POOL : [['rail', 1]];
+  /** pool から、まだ並べていない物を1つ（選べる物がなければ null） */
+  const draw = (pool: Array<[CardKind, number]>, taken: CardKind[]): CardKind | null => {
+    const left = pool.filter(([k]) => !taken.includes(k) && !skip.has(k)).map(([k, w]): [CardKind, number] => [k, boost.has(k) ? 2 : w]);
+    return left.length ? weighted(left) : null;
+  };
+  const kinds: CardKind[] = [];
+  const plan: Array<Array<[CardKind, number]>> = [ROAD_POOL, ROAD_POOL, railPool, PLACE_POOL, PLACE_POOL];
+  for (const pool of plan) {
+    const k = draw(pool, kinds);
+    if (k) kinds.push(k);
   }
-  return kinds
-    .map((k): Reward => (isVehicle(k) ? [k, companionOf(k, hasRail)] : [k]))
-    .sort(() => Math.random() - 0.5);
+  // 事件に足りないカードは、同じ なかまの いちばん後ろと入れかえる
+  if (need && !kinds.includes(need)) {
+    const g = groupOf(need);
+    let at = -1;
+    kinds.forEach((k, i) => {
+      if (groupOf(k) === g) at = i;
+    });
+    if (at >= 0) kinds[at] = need;
+    else kinds.push(need);
+  }
+  // 道・線路・建物の順に並べる
+  return kinds.map((k): Reward => (isVehicle(k) ? [k, companionOf(k, hasRail)] : [k]));
 }
 
 // 遊び方を大きく変えたので、前の版（tiny-transit-v2）の街は読まずに、最初から始める
