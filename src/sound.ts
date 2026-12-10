@@ -1,5 +1,5 @@
 // 効果音は WebAudio で合成する（素材ファイルなし・オフラインでも鳴る）
-// 音声は試作ではブラウザの読み上げを使う。本番は録音した声に差し替える予定。
+// 声は public/voice の録音（VOICEVOX:ずんだもん など）があればそれを流し、なければブラウザの読み上げを使う。
 
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
@@ -186,84 +186,162 @@ export function voiceNames(): { ja?: string; en?: string } {
   return { ja: bestVoice('ja')?.name, en: bestVoice('en')?.name };
 }
 
+// ───────────────────────── 録音した声
+// public/voice/manifest.json に { ja: { 文: ファイル }, en: { 文: ファイル } } があれば、その声を流す。
+// ない文だけ、ブラウザの読み上げを使う。英語の強く読む部分（stress）は、文の前に * をつけたキーで引く。
+// 開発中は、録音がなかった文を開発サーバーに知らせて voice/missing.json に書き留める（あとで まとめて録音する）
+
+type SpeechPart = { text: string; en?: boolean; stress?: boolean; onStart?: () => void };
+
+const VOICE_BASE = `${import.meta.env.BASE_URL}voice/`;
+let clips: { ja?: Record<string, string>; en?: Record<string, string> } | null = null;
+fetch(`${VOICE_BASE}manifest.json`)
+  .then((r) => (r.ok ? r.json() : null))
+  .then((m) => {
+    clips = m;
+  })
+  .catch(() => {});
+
+const clipKey = (p: SpeechPart) => (p.stress ? '*' : '') + p.text.trim();
+
+function clipOf(p: SpeechPart): string | undefined {
+  const file = clips?.[p.en ? 'en' : 'ja']?.[clipKey(p)];
+  if (file) return VOICE_BASE + file;
+  reportMissing(p);
+  return undefined;
+}
+
+const reported = new Set<string>();
+function reportMissing(p: SpeechPart): void {
+  if (!import.meta.env.DEV || !p.text.trim()) return;
+  const lang = p.en ? 'en' : 'ja';
+  const key = `${lang}:${clipKey(p)}`;
+  if (reported.has(key)) return;
+  reported.add(key);
+  void fetch('/__voice-missing', { method: 'POST', body: JSON.stringify({ lang, text: clipKey(p) }) }).catch(() => {});
+}
+
+let current: HTMLAudioElement | null = null;
+let playToken = 0; // 新しく話しはじめたら増やす。古い声の続きは流さない
+
+function stopSpeech(): void {
+  playToken++;
+  if (current) {
+    current.pause();
+    current = null;
+  }
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+}
+
+/** 1つ分を話す。録音があれば録音、なければ読み上げ。終わったら next（途中で止められたら呼ばない） */
+function speakPart(p: SpeechPart, token: number, next: () => void): void {
+  const url = clipOf(p);
+  if (url) {
+    const audio = new Audio(url);
+    current = audio;
+    let started = false;
+    audio.onplaying = () => {
+      if (!started) {
+        started = true;
+        p.onStart?.();
+      }
+    };
+    // 終わりの合図が来ないときのために、長さ＋少しで先へ進む
+    let moved = false;
+    const go = () => {
+      if (moved || token !== playToken) return;
+      moved = true;
+      next();
+    };
+    audio.onended = go;
+    audio.onloadedmetadata = () => {
+      if (Number.isFinite(audio.duration)) setTimeout(go, audio.duration * 1000 + 1500);
+    };
+    // 読めなかったら、読み上げで代わりに話す
+    audio.onerror = () => {
+      if (token === playToken) speakTts(p, token, next);
+    };
+    audio.play().catch(() => {
+      if (token === playToken) speakTts(p, token, next);
+    });
+    return;
+  }
+  speakTts(p, token, next);
+}
+
+function speakTts(p: SpeechPart, token: number, next: () => void): void {
+  if (!('speechSynthesis' in window)) {
+    setTimeout(() => token === playToken && next(), 300);
+    return;
+  }
+  const u = new SpeechSynthesisUtterance(p.text);
+  u.lang = p.en ? 'en-US' : 'ja-JP';
+  // stress：色や乗り物の名前。ゆっくり、少し高く読んで目立たせる
+  const voice = bestVoice(p.en ? 'en' : 'ja');
+  u.rate = p.stress ? 0.6 : p.en ? 0.8 : 0.9;
+  u.pitch = pitchOf(voice, p.stress);
+  if (voice) u.voice = voice;
+  if (p.onStart) u.onstart = p.onStart;
+  // 読み終わりの合図が来ない端末もあるので、文字数からの見積もりでも先へ進む
+  let moved = false;
+  const go = () => {
+    if (moved || token !== playToken) return;
+    moved = true;
+    next();
+  };
+  u.onend = go;
+  setTimeout(go, 1200 + p.text.length * (p.stress ? 140 : p.en ? 90 : 220) + (p.stress ? 300 : 0));
+  speechSynthesis.speak(u);
+}
+
+/** parts を順に話す。ぜんぶ終わったら onEnd */
+function speakAll(parts: SpeechPart[], onEnd: () => void): void {
+  stopSpeech();
+  const token = playToken;
+  const step = (i: number) => {
+    if (i >= parts.length) {
+      onEnd();
+      return;
+    }
+    speakPart(parts[i], token, () => step(i + 1));
+  };
+  step(0);
+}
+
+/** 読み終わりの合図が来なくても、この時刻には守りを外す（文字数からの見積もり） */
+const guardTime = (text: string) => performance.now() + 2500 + text.length * 250;
+
 let lastSay = '';
 let lastSayAt = 0;
 let protectedUntil = 0; // この時刻までは、大事な声を、ほかの声でさえぎらない
 
 /**
- * 声で読み上げる。important（事件が起きた・片づいたなど、子どもに聞かせたい声）は、
- * 読み終わるまで、ほかのふつうの声（さわった物の名前など）で消されないようにする。
- */
-/**
  * 日本語と英語をつづけて読む（「えいごで きくよ」→「Where is the bus?」）。
  * 問題文なので、ほかの声に消されないようにする
  */
-export function sayParts(
-  parts: Array<{ text: string; en?: boolean; stress?: boolean; onStart?: () => void }>,
-  onEnd?: () => void,
-): void {
-  // 読み終わったら onEnd を1回だけ呼ぶ（合図が来ない端末のために、長さの見積もりでも呼ぶ）
-  let done = false;
-  const finish = () => {
-    if (done || !onEnd) return;
-    done = true;
-    onEnd();
-  };
-  if (!('speechSynthesis' in window)) {
-    setTimeout(finish, 300);
-    return;
-  }
-  speechSynthesis.cancel();
-  const ja = bestVoice('ja');
-  const en = bestVoice('en');
-  let length = 0;
-  parts.forEach((p, i) => {
-    const u = new SpeechSynthesisUtterance(p.text);
-    u.lang = p.en ? 'en-US' : 'ja-JP';
-    // stress：色や乗り物の名前。ゆっくり、少し高く読んで目立たせる
-    const voice = p.en ? en : ja;
-    u.rate = p.stress ? 0.6 : p.en ? 0.8 : 0.9;
-    u.pitch = pitchOf(voice, p.stress);
-    if (p.onStart) u.onstart = p.onStart;
-    if (voice) u.voice = voice;
-    length += p.text.length * (p.stress ? 140 : p.en ? 90 : 220) + (p.stress ? 300 : 0);
-    if (i === parts.length - 1) {
-      u.onend = () => {
-        protectedUntil = Math.min(protectedUntil, performance.now() + 300);
-        finish();
-      };
-    }
-    speechSynthesis.speak(u);
-  });
-  setTimeout(finish, 1200 + length);
+export function sayParts(parts: SpeechPart[], onEnd?: () => void): void {
   lastSay = parts.map((p) => p.text).join(' ');
   lastSayAt = performance.now();
-  protectedUntil = performance.now() + 1500 + length;
+  protectedUntil = guardTime(parts.map((p) => p.text).join(''));
+  speakAll(parts, () => {
+    protectedUntil = performance.now() + 300;
+    onEnd?.();
+  });
 }
 
+/**
+ * 声で読み上げる。important（事件が起きた・片づいたなど、子どもに聞かせたい声）は、
+ * 読み終わるまで、ほかのふつうの声（さわった物の名前など）で消されないようにする。
+ */
 export function say(text: string, important = false): void {
-  if (!('speechSynthesis' in window)) return;
   const now = performance.now();
   if (!important && now < protectedUntil) return;
   // 連打で同じ言葉が何度も重ならないようにする
   if (text === lastSay && now - lastSayAt < 1200) return;
   lastSay = text;
   lastSayAt = now;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'ja-JP';
-  u.rate = 0.9;
-  const ja = bestVoice('ja');
-  u.pitch = pitchOf(ja);
-  if (ja) u.voice = ja;
-  if (important) {
-    // 読み終わりの合図が来ない端末もあるので、文字数からおおよその長さも見ておく
-    protectedUntil = now + 1500 + text.length * 220;
-    u.onend = () => {
-      protectedUntil = Math.min(protectedUntil, performance.now() + 300);
-    };
-  } else {
-    protectedUntil = 0;
-  }
-  speechSynthesis.speak(u);
+  protectedUntil = important ? guardTime(text) : 0;
+  speakAll([{ text }], () => {
+    if (important) protectedUntil = performance.now() + 300;
+  });
 }

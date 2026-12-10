@@ -1,2 +1,5 @@
 node_modules
 dist
+
+# 開発中に書き留めた、録音がなかった文（作業用）
+voice/missing.json
