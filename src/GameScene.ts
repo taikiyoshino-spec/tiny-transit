@@ -122,6 +122,12 @@ const ARROW_POS: Record<Dir, { x: number; y: number }> = {
   up: { x: MAP_X + VIEW_W / 2, y: MAP_Y - 14 },
   down: { x: MAP_X + VIEW_W / 2, y: MAP_Y + VIEW_H + 14 },
 };
+// 消防車の なかまを もらい終わったあと、プレゼントで もらう なかま（この順番）
+const FAMILY_STARTERS: Array<{ family: Family; items: CardKind[]; words: string }> = [
+  { family: 'police', items: ['police', 'policestation'], words: 'パトカーと けいさつしょ！ まちに おいてね' },
+  { family: 'ambulance', items: ['ambulance', 'hospital'], words: 'きゅうきゅうしゃと びょういん！ まちに おいてね' },
+  { family: 'bus', items: ['bus', 'busstop'], words: 'バスと バスてい！ まちに おいてね' },
+];
 const GROW_AT = 1 / 2; // 草のマスがこれだけ うまったら、広げられる
 
 const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fire: 1.5, ambulance: 1.5, police: 1.5, boat: 0.55 };
@@ -3140,7 +3146,8 @@ export class GameScene extends Phaser.Scene {
   /**
    * きょうのプレゼント（3つめの問題をクリアしたときにもらう）。
    * いちばん最初は消防車と消防署。そのあとは、手に入れた なかまの車を、ずかんの順に1日1台。
-   * 保護者が絵を確認した（checked）車だけを出す。出せる車がなければ null（ふつうのカードを選ぶ）
+   * 保護者が絵を確認した（checked）車だけを出す。出せる車がなくなったら、次の なかま（FAMILY_STARTERS）を
+   * 建物といっしょに。それも ぜんぶ もらったら null（ふつうのカードを選ぶ）
    */
   private todaysPresent(): { present: Present; take: () => void } | null {
     if (!this.families.fire) {
@@ -3159,7 +3166,20 @@ export class GameScene extends Phaser.Scene {
     }
     const fams = Object.keys(this.families) as Family[];
     const next = VARIANTS.find((v) => fams.includes(v.family) && v.checked && v.key !== v.family && !this.owned.includes(v.key));
-    if (!next) return null;
+    if (!next) {
+      // 持っている なかまの車を ぜんぶ もらったら、次の なかま（パトカー → 救急車 → バス）を、建物といっしょに もらう
+      const starter = FAMILY_STARTERS.find((st) => !this.families[st.family]);
+      if (!starter) return null;
+      return {
+        present: {
+          items: starter.items.map((kind) => ({ kind, tex: kind, name: nameOf(kind) })),
+          words: starter.words,
+        },
+        take: () => {
+          this.families[starter.family] = this.dayDate;
+        },
+      };
+    }
     return {
       present: {
         items: [{ kind: kindOfSkin(next.key), skin: next.key, tex: next.key, name: next.name }],
