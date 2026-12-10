@@ -530,10 +530,10 @@ function companionOf(kind: VehicleKind, hasRail: boolean): CardKind {
   return pick<TrackKind>(['road', 'roadCurve']);
 }
 
-/** ミッションをクリアしたときに並ぶカードの数（道2・線路1・建物など2） */
-export const REWARD_COUNT = 5;
+/** ミッションをクリアしたときに並ぶカードの数（道2・線路2・建物など2） */
+export const REWARD_COUNT = 6;
 
-// ごほうびの なかま分け。並べるときは、道2つ・線路1つ・建物など2つにする
+// ごほうびの なかま分け。並べるときは、道2つ・線路2つ・建物など2つにする
 const ROAD_POOL: Array<[CardKind, number]> = [['road', 3], ['roadCurve', 3], ['roadTee', 2], ['roadCross', 2], ['roadBridge', 1]];
 const RAIL_POOL: Array<[CardKind, number]> = [['rail', 3], ['railCurve', 3], ['railTee', 2], ['railBridge', 1], ['crossing', 2]];
 const PLACE_POOL: Array<[CardKind, number]> = [...OTHER_WEIGHTS.filter(([k]) => k !== 'crossing'), ['river', 1]];
@@ -541,8 +541,8 @@ const groupOf = (kind: CardKind): 'road' | 'rail' | 'place' =>
   ROAD_POOL.some(([k]) => k === kind) ? 'road' : RAIL_POOL.some(([k]) => k === kind) ? 'rail' : 'place';
 
 /**
- * ミッションのごほうびに並べる5つ：道が2つ、線路が1つ、建物など（えき・おうち・き・おみせ・ちゅうしゃじょう・かわ）が2つ。
- * 線路がまだないときは、まっすぐの線路を出す。
+ * ミッションのごほうびに並べる6つ：道が2つ、線路が2つ、建物など（えき・おうち・き・おみせ・ちゅうしゃじょう・かわ）が2つ。
+ * この順（道・道・線路・線路・建物・建物）で返す。線路がまだないときは、1つめを まっすぐの線路にする。
  * need（事件を片づけるのに足りないカード）があれば、同じ なかまの1つと入れかえて必ず並べる。
  */
 
@@ -557,15 +557,15 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
     skip.add('parking');
   }
   if (need && !isRewardKind(need)) need = null;
-  // 線路がまだないときは、まっすぐの線路だけ
-  const railPool: Array<[CardKind, number]> = hasRail ? RAIL_POOL : [['rail', 1]];
+  // 線路がまだないときは、1つめを まっすぐの線路にする
+  const firstRail: Array<[CardKind, number]> = hasRail ? RAIL_POOL : [['rail', 1]];
   /** pool から、まだ並べていない物を1つ（選べる物がなければ null） */
   const draw = (pool: Array<[CardKind, number]>, taken: CardKind[]): CardKind | null => {
     const left = pool.filter(([k]) => !taken.includes(k) && !skip.has(k)).map(([k, w]): [CardKind, number] => [k, boost.has(k) ? 2 : w]);
     return left.length ? weighted(left) : null;
   };
   const kinds: CardKind[] = [];
-  const plan: Array<Array<[CardKind, number]>> = [ROAD_POOL, ROAD_POOL, railPool, PLACE_POOL, PLACE_POOL];
+  const plan: Array<Array<[CardKind, number]>> = [ROAD_POOL, ROAD_POOL, firstRail, RAIL_POOL, PLACE_POOL, PLACE_POOL];
   for (const pool of plan) {
     const k = draw(pool, kinds);
     if (k) kinds.push(k);
@@ -580,7 +580,7 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
     if (at >= 0) kinds[at] = need;
     else kinds.push(need);
   }
-  // 道・線路・建物の順に並べる
+  // 道・道・線路・線路・建物・建物の順（画面では、なかまごとに縦に並ぶ）
   return kinds.map((k): Reward => (isVehicle(k) ? [k, companionOf(k, hasRail)] : [k]));
 }
 

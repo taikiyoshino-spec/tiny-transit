@@ -709,10 +709,8 @@ export class MissionScene extends Phaser.Scene {
 
     this.time.delayedCall(1500, () => {
       this.tweens.add({ targets: big, y: 130, scale: 1.2, duration: 400 });
-      // 5枚まで横に並べる。枚数が少なくてもまんなかにそろえる
-      const n = this.start.rewards.length;
-      const step = 248;
-      this.start.rewards.forEach((kind, i) => this.rewardCard(kind, 640 + (i - (n - 1) / 2) * step, 470));
+      // 3列×2段。左の列が道、まんなかが線路、右が建物など（rewards は この順に2つずつ並んでいる）
+      this.start.rewards.forEach((kind, i) => this.rewardCard(kind, 640 + (Math.floor(i / 2) - 1) * 300, i % 2 === 0 ? 345 : 588));
       this.busy = false;
     });
   }
