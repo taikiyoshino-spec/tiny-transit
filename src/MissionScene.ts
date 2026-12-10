@@ -685,7 +685,7 @@ export class MissionScene extends Phaser.Scene {
     sfx.fanfare();
     if (this.start.present) {
       // その日のプレゼント（まちを広げる問題なら、もらったあとに広がる）
-      say('クリア！ きょうの プレゼントだよ！ さわって あけてね', true);
+      say('クリア！ プレゼントだよ！ さわって あけてね', true);
       this.time.delayedCall(1500, () => {
         this.tweens.add({ targets: big, y: 110, scale: 1, duration: 400 });
         this.showPresent(() => {
