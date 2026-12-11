@@ -33,6 +33,24 @@ function voiceMissing(): Plugin {
           res.end();
         });
       });
+      // 話す文の一覧（src/voiceList.ts が作る）を voice/phrases.json に書く
+      server.middlewares.use('/__voice-list', (req, res) => {
+        let body = '';
+        req.on('data', (c) => (body += c));
+        req.on('end', () => {
+          try {
+            const list = JSON.parse(body) as { ja: string[]; en: string[] };
+            if (Array.isArray(list.ja) && Array.isArray(list.en)) {
+              if (!existsSync('voice')) mkdirSync('voice');
+              writeFileSync('voice/phrases.json', JSON.stringify(list, null, 2));
+            }
+          } catch {
+            // 読めない一覧は捨てる
+          }
+          res.statusCode = 204;
+          res.end();
+        });
+      });
     },
   };
 }

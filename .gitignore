@@ -3,3 +3,5 @@ dist
 
 # 開発中に書き留めた、録音がなかった文（作業用）
 voice/missing.json
+# 録音した声（scripts/make-voice.mjs で作る。大きいので、軽い形式にするまでは git に入れない）
+public/voice/

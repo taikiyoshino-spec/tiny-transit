@@ -202,7 +202,27 @@ fetch(`${VOICE_BASE}manifest.json`)
   })
   .catch(() => {});
 
-const clipKey = (p: SpeechPart) => (p.stress ? '*' : '') + p.text.trim();
+/** 録音を引くキー。前後の空白と、最後の「。」は除く。英語の強く読む部分は前に * */
+const clipKey = (p: SpeechPart) => (p.stress ? '*' : '') + p.text.trim().replace(/。+$/, '');
+
+/** 日本語は「。」で文に分けて録音する。長い文は、まるごとの録音がなければ文ごとに分けて流す */
+export const splitSentences = (text: string) =>
+  text
+    .split(/(?<=。)/)
+    .map((t) => t.trim())
+    .filter((t) => t.replace(/。/g, '').length > 0);
+
+/** 録音で流せるように分ける。まるごと録音があれば そのまま、なければ文ごと（日本語だけ） */
+function expandParts(parts: SpeechPart[]): SpeechPart[] {
+  return parts.flatMap((p) => {
+    if (p.en || hasClip(p)) return [p];
+    const pieces = splitSentences(p.text);
+    if (pieces.length < 2) return [p];
+    return pieces.map((text, i) => ({ text, onStart: i === 0 ? p.onStart : undefined }));
+  });
+}
+
+const hasClip = (p: SpeechPart) => !!clips?.[p.en ? 'en' : 'ja']?.[clipKey(p)];
 
 function clipOf(p: SpeechPart): string | undefined {
   const file = clips?.[p.en ? 'en' : 'ja']?.[clipKey(p)];
@@ -295,8 +315,9 @@ function speakTts(p: SpeechPart, token: number, next: () => void): void {
 }
 
 /** parts を順に話す。ぜんぶ終わったら onEnd */
-function speakAll(parts: SpeechPart[], onEnd: () => void): void {
+function speakAll(input: SpeechPart[], onEnd: () => void): void {
   stopSpeech();
+  const parts = expandParts(input);
   const token = playToken;
   const step = (i: number) => {
     if (i >= parts.length) {

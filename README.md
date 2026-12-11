@@ -109,6 +109,12 @@ npm run build
 
 ## 読み上げの声
 
-- 端末に入っている声から、いちばん自然な声を自動で選ぶ（Edge の「Natural」の声、iPhone・iPad の「拡張」「プレミアム」の声、Android の Google の声を優先。iPhone の「おもしろ声」は選ばない）
-- 自然な声は高くするとゆがむので、声の高さは控えめにする
-- もっときれいな声にしたいときは、端末にきれいな声を追加する（iPhone・iPad：設定 → アクセシビリティ → 読み上げコンテンツ → 声 → 日本語 / 英語 から「拡張」や「プレミアム」の声をダウンロード）
+- 声は録音した音声ファイル（public/voice）を流す。日本語は VOICEVOX の「ずんだもん」、英語は Piper の「Kristin」（LibriVox のパブリックドメインの声）
+- 録音がない文だけ、ブラウザの読み上げで話す（端末の中から いちばん自然な声を選ぶ）。日本語の長い文は「。」で文に分けて、文ごとの録音を つないで流す
+- クレジット：はじめの画面の右下に「VOICEVOX:ずんだもん」を出す（VOICEVOX の決まり）。ずんだもんの絵は使わない
+- 録音の作りかた
+  1. VOICEVOX のアプリを開いておく。Piper と英語の声は ../voice-tools に置く（piper/piper.exe と en_US-kristin-medium.onnx）
+  2. 開発中のブラウザで `await (await import('/src/voiceList.ts')).sendVoiceList()` を呼ぶと、話す文の一覧が voice/phrases.json にできる
+  3. `node scripts/make-voice.mjs` で、まだ録音のない文だけ作る（`--all` でぜんぶ作りなおす）
+- 開発中に遊んで録音がなかった文は voice/missing.json に たまる。ときどき 3 をやりなおすと、その文も録音される
+- 名前の入ることば（〇〇 しゅつどう！ など）は src/voiceList.ts に同じ形で書いてある。GameScene のことばを変えたら、そちらも直す

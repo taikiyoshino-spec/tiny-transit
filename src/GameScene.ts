@@ -3203,7 +3203,7 @@ export class GameScene extends Phaser.Scene {
   ): { present: Present; take: () => void } | null {
     if (!a || !b) return a ?? b;
     return {
-      present: { items: [...a.present.items, ...b.present.items], words: `${a.present.words} ${b.present.words}` },
+      present: { items: [...a.present.items, ...b.present.items], words: `${a.present.words}。${b.present.words}` },
       take: () => {
         a.take();
         b.take();
