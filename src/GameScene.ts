@@ -3166,7 +3166,10 @@ export class GameScene extends Phaser.Scene {
     const fams = Object.keys(this.families) as Family[];
     const left = VARIANTS.filter((v) => fams.includes(v.family) && v.checked && v.key !== v.family && !this.owned.includes(v.key));
     if (!left.length) return null;
-    const next = Phaser.Utils.Array.GetRandom(left);
+    // まず なかま（消防車・パトカー…）を同じ確率で選び、その中から1台。
+    // 残りの多い なかまばかりが出ないように（車の数で選ぶと、消防車ばかりになりやすい）
+    const fam = Phaser.Utils.Array.GetRandom([...new Set(left.map((v) => v.family))]);
+    const next = Phaser.Utils.Array.GetRandom(left.filter((v) => v.family === fam));
     return {
       present: {
         items: [{ kind: kindOfSkin(next.key), skin: next.key, tex: next.key, name: next.name }],
