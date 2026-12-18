@@ -68,7 +68,7 @@ export const VARIANTS: Variant[] = [
     checked: true,
   },
   { key: 'v-tanker', name: 'すいそうしゃ', label: '水槽車', family: 'fire', look: '運転席の後ろに、大きな丸い水のタンク', checked: true },
-  { key: 'v-command', name: 'しきしゃ', label: '指揮車', family: 'fire', look: '赤い乗用車（ワゴン）、屋根に赤いランプ、白い帯', checked: true },
+  { key: 'v-command', name: 'しきしゃ', label: '指揮車', family: 'fire', look: '赤い大きな四駆（背が高く角ばった形）。屋根に横長の赤いランプと白い表示板、後ろにスペアタイヤ', checked: false },
   { key: 'v-firebike', name: 'しょうぼうバイク', label: '消防バイク', family: 'fire', look: '赤いバイク。横に赤い道具の箱、後ろに赤いランプの棒', checked: true },
   {
     key: 'v-salamander',
@@ -488,18 +488,47 @@ export function makeVariantTextures(scene: Phaser.Scene): void {
     wheels(g, [22, 42, 88], 52);
   });
 
-  // 指揮車：赤い乗用車（ワゴン）、屋根に赤いランプ、白い帯
-  bake(scene, 'v-command', 96, 64, (g) => {
-    g.fillStyle(0xdc2626).fillRoundedRect(6, 26, 86, 24, 8);
-    g.fillStyle(0xdc2626).fillRoundedRect(12, 12, 62, 22, { tl: 6, tr: 12, bl: 0, br: 0 });
+  // 指揮車：赤い大きな四駆（背が高く角ばった形）。屋根に横長の赤いランプと白い表示板、後ろにスペアタイヤ
+  bake(scene, 'v-command', 100, 64, (g) => {
+    // 後ろのスペアタイヤ
+    g.fillStyle(0x1f2937).fillCircle(8, 34, 7);
+    g.fillStyle(0x6b7280).fillCircle(8, 34, 3);
+    // 車体（下）と、角ばった上の部分（前の窓だけ少しななめ）
+    g.fillStyle(0xdc2626).fillRoundedRect(10, 28, 82, 20, 4);
+    g.fillStyle(0xdc2626).fillPoints(
+      [
+        { x: 12, y: 13 },
+        { x: 74, y: 13 },
+        { x: 84, y: 29 },
+        { x: 12, y: 29 },
+      ],
+      true,
+    );
     g.fillStyle(0xbfe9ff)
-      .fillRoundedRect(16, 16, 16, 12, 3)
-      .fillRoundedRect(36, 16, 16, 12, 3)
-      .fillRoundedRect(56, 16, 14, 12, { tl: 3, tr: 8, bl: 3, br: 3 });
-    g.fillStyle(0xffffff).fillRect(7, 37, 84, 4);
-    siren(g, 34, 6, 20);
-    g.fillStyle(0xfde047).fillCircle(89, 33, 3);
-    wheels(g, [26, 72], 51);
+      .fillRoundedRect(16, 16, 17, 10, 2)
+      .fillRoundedRect(37, 16, 17, 10, 2)
+      .fillPoints(
+        [
+          { x: 58, y: 16 },
+          { x: 72, y: 16 },
+          { x: 79, y: 26 },
+          { x: 58, y: 26 },
+        ],
+        true,
+      );
+    g.fillStyle(0xffffff).fillRect(10, 35, 82, 4);
+    // 前のバンパーとライト
+    g.fillStyle(0x374151).fillRoundedRect(88, 40, 9, 8, 2);
+    g.fillStyle(0xfde047).fillCircle(89, 32, 3);
+    // 屋根：荷台の棒、白い表示板（赤いふち）、横長の赤いランプ、アンテナ
+    g.fillStyle(0x6b7280).fillRect(14, 11, 60, 2);
+    g.fillStyle(0xdc2626).fillRect(18, 0, 26, 11);
+    g.fillStyle(0xffffff).fillRect(20, 2, 22, 7);
+    g.fillStyle(0x6b7280).fillRect(29, 9, 4, 3);
+    g.fillStyle(0xef4444).fillRoundedRect(48, 5, 26, 7, 3);
+    g.fillStyle(0xfecaca).fillRoundedRect(51, 6, 5, 3, 1).fillRoundedRect(66, 6, 5, 3, 1);
+    g.lineStyle(1.5, 0x374151).lineBetween(14, 13, 12, 1);
+    wheels(g, [28, 74], 50, 11);
   });
 
   // 消防バイク：赤いバイク。横に赤い道具の箱、後ろに赤いランプの棒
