@@ -195,6 +195,8 @@ interface Vehicle {
   wait: number;
   stopped: boolean; // このマスの駅にもう止まったか
   noPark?: number; // 消防署から出たばかりの消防車が、すぐ入り直さないための秒数
+  home?: number; // 出てきた建物のマス（-1 は決まっていない）。しばらく走ったら、ここへ帰る
+  homeAfter?: number; // 帰りはじめるまでの秒数（0 になったら、道をたどって建物へ向かう）
   riders?: Rider[]; // 乗っているお客さん（バス・電車）
 }
 
@@ -212,6 +214,8 @@ const SEATS: Partial<Record<VehicleKind, Array<[number, number]>>> = {
   boat: [[-18, -26], [0, -26], [18, -26]],
 };
 // おうちの車の止める場所と、お店・駐車場の止める場所（マスのまんなかからのずれ）
+// 遊びに出た はたらく車が、帰りはじめるまでの秒数
+const HOME_AFTER = 25;
 const HOME_SLOT = { dx: 34, dy: 40, scale: 0.36 };
 const LOT_SLOTS: Record<'shop' | 'parking', Array<[number, number]>> = {
   shop: [[-23, 31], [23, 31]],
@@ -1043,6 +1047,11 @@ export class GameScene extends Phaser.Scene {
   private spawnVehicle(kind: VehicleKind, x: number, y: number, animate: boolean, up = false, skin?: string): void {
     const sprite = this.add.image(0, 0, this.texOf(skin ?? kind)).setOrigin(0.5, 0.85);
     const v: Vehicle = { kind, skin, sprite, x, y, ent: 0, ex: 1, t: 0.5, wait: animate ? 0.4 : 0, stopped: false };
+    // はたらく車は、しばらく走ったら いちばん近い（道でつながった）建物へ帰る。消防署から出た車は sendOut で その建物にする
+    if (isResponder(kind)) {
+      v.home = -1;
+      v.homeAfter = HOME_AFTER;
+    }
     v.up = this.levelFor(this.tiles[idx(x, y)], layerOf(kind), up);
     this.pickPath(v, Math.random() < 0.5);
     this.vehicles.push(v);
@@ -1112,13 +1121,17 @@ export class GameScene extends Phaser.Scene {
       if (inBounds(nx, ny) && (this.gates.get(idx(nx, ny))?.down ?? 0) > 0.05) v.t = STOP;
     }
     if (v.noPark) v.noPark = Math.max(0, v.noPark - dt);
+    if (v.homeAfter) v.homeAfter = Math.max(0, v.homeAfter - dt);
 
-    // 消防車・パトカーは、空いている自分の建物のとなりのマスのまんなかまで来たら、中に入る
+    // 消防車・パトカーは、空いている自分の建物のとなりのマスのまんなかまで来たら、中に入る。
+    // 帰る時間になった車は、同じ種類の車が中にいても入る（車庫がいっぱいでなければ）
     if (isResponder(v.kind) && !v.noPark && before < 0.5 && v.t >= 0.5) {
+      const r = v.kind;
+      const goingHome = v.home !== undefined && !v.homeAfter;
       for (const [dx, dy] of DIRS) {
         const nx = v.x + dx;
         const ny = v.y + dy;
-        if (inBounds(nx, ny) && canPark(this.tiles[idx(nx, ny)], v.kind) && !inGarage(this.tiles[idx(nx, ny)], v.kind)) {
+        if (inBounds(nx, ny) && canPark(this.tiles[idx(nx, ny)], r) && (goingHome || !inGarage(this.tiles[idx(nx, ny)], r))) {
           this.driveIntoStation(v, nx, ny);
           return;
         }
@@ -1144,6 +1157,8 @@ export class GameScene extends Phaser.Scene {
         v.up = entryLevel(this.tiles[idx(v.x, v.y)], layer, v.ent) === true;
         const exits = dirsOf(pieceOf(this.tiles[idx(v.x, v.y)], layer, v.up)).filter((d) => d !== v.ent);
         v.ex = exits.length ? Phaser.Utils.Array.GetRandom(exits) : v.ent;
+        const home = this.homeDir(v, exits);
+        if (home !== null) v.ex = home;
       } else {
         // 行き止まりでは折り返す
         [v.ent, v.ex] = [v.ex, v.ent];
@@ -1152,6 +1167,27 @@ export class GameScene extends Phaser.Scene {
       v.stopped = false;
     }
     this.positionVehicle(v);
+  }
+
+  /**
+   * 遊びに出た はたらく車が、しばらく走ったあと、建物へ帰るための向き。
+   * 出てきた建物（いっぱいなら、空いている同じ種類の建物）まで道をたどる。道がつながっていなければ null（そのまま走る）
+   */
+  private homeDir(v: Vehicle, exits: number[]): number | null {
+    if (v.home === undefined || v.homeAfter || !isResponder(v.kind) || !exits.length) return null;
+    const r = v.kind;
+    const free = (i: number) => canPark(this.tiles[i], r);
+    const others = this.tiles.map((_, i) => i).filter((i) => i !== v.home && free(i));
+    const goals = v.home >= 0 && free(v.home) ? [v.home, ...others] : others;
+    for (const g of goals) {
+      const route = this.roadRoute(v.x, v.y, g % COLS, Math.floor(g / COLS));
+      if (!route) continue;
+      // もう建物のとなりにいる（このマスのまんなかで入る）なら、向きはそのまま
+      if (!route.length) return null;
+      const d = exits.find((e) => v.x + DIRS[e][0] === route[0].x && v.y + DIRS[e][1] === route[0].y);
+      if (d !== undefined) return d;
+    }
+    return null;
   }
 
   /** (x, y) の上下左右で、川がつづいている向き */
@@ -2503,7 +2539,11 @@ export class GameScene extends Phaser.Scene {
     this.removeFromGarage(x, y, skin);
     this.redrawMap();
     this.spawnVehicle(kind, road.x, road.y, true, false, cardSkin(skin));
-    this.vehicles[this.vehicles.length - 1].noPark = 12;
+    const out = this.vehicles[this.vehicles.length - 1];
+    out.noPark = 12;
+    // まちを しばらく走ったら、自分で建物へ帰ってくる
+    out.home = idx(x, y);
+    out.homeAfter = HOME_AFTER;
     if (isResponder(kind)) sirenOf(kind)();
     say(`${skinName(skin)} いってらっしゃい`);
     this.refreshCards();
