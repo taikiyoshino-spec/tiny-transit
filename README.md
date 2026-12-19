@@ -109,11 +109,11 @@ npm run build
 
 ## 読み上げの声
 
-- 声は録音した音声ファイル（public/voice）を流す。日本語は VOICEVOX の「ずんだもん」、英語は Piper の「Kristin」（LibriVox のパブリックドメインの声）。日本語は、ことばの あいだの空白で止まらないようにして作る（空白は子どもが読みやすいためのもの）。英語は、明るく聞こえるように声を少し高くして作る
+- 声は録音した音声ファイル（public/voice）を流す。日本語は VOICEVOX の「ずんだもん」、英語は Piper の「LJ Speech」（パブリックドメインの女性の声。子どもに聞きとりやすいので、聞きくらべて選んだ）。日本語は、ことばの あいだの空白で止まらないようにして作る（空白は子どもが読みやすいためのもの）。英語の声だけ作りなおすときは --en をつける
 - 録音がない文だけ、ブラウザの読み上げで話す（端末の中から いちばん自然な声を選ぶ）。日本語の長い文は「。」で文に分けて、文ごとの録音を つないで流す
 - クレジット：はじめの画面の右下に「VOICEVOX:ずんだもん」を出す（VOICEVOX の決まり）。ずんだもんの絵は使わない
 - 録音の作りかた
-  1. VOICEVOX のアプリを開いておく。Piper と英語の声は ../voice-tools に置く（piper/piper.exe と en_US-kristin-medium.onnx）
+  1. VOICEVOX のアプリを開いておく。Piper と英語の声は ../voice-tools に置く（piper/piper.exe と en_US-ljspeech-medium.onnx）
   2. 開発中のブラウザで `await (await import('/src/voiceList.ts')).sendVoiceList()` を呼ぶと、話す文の一覧が voice/phrases.json にできる
   3. `node scripts/make-voice.mjs` で、まだ録音のない文だけ作る（`--all` でぜんぶ作りなおす）
 - 開発中に遊んで録音がなかった文は voice/missing.json に たまる。ときどき 3 をやりなおすと、その文も録音される

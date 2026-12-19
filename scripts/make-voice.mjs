@@ -1,11 +1,12 @@
 // 話す文を、録音した声（音声ファイル）にする。
 //   日本語：VOICEVOX（ずんだもん）。VOICEVOX のアプリを開いておく（http://127.0.0.1:50021）
-//   英語　：Piper（en_US-kristin-medium、パブリックドメインの声）。VOICE_TOOLS に piper と声のデータを置く
+//   英語　：Piper（en_US-ljspeech-medium、パブリックドメインの LJ Speech の声）。VOICE_TOOLS に piper と声のデータを置く
 // 読む文：voice/phrases.json（src/voiceList.ts が作る）と voice/missing.json（遊んでいて録音がなかった文）
 // できたもの：public/voice/ja/*.wav, public/voice/en/*.wav と public/voice/manifest.json
 //
 //   node scripts/make-voice.mjs          まだ録音のない文だけ作る
 //   node scripts/make-voice.mjs --all    ぜんぶ作りなおす
+//   node scripts/make-voice.mjs --en     英語だけ ぜんぶ作りなおす
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -16,9 +17,7 @@ const ENGINE = process.env.VOICEVOX_URL ?? 'http://127.0.0.1:50021';
 const SPEAKER = 3; // ずんだもん（ノーマル）
 const TOOLS = resolve(process.env.VOICE_TOOLS ?? '../voice-tools');
 const PIPER = join(TOOLS, 'piper', 'piper.exe');
-const PIPER_VOICE = join(TOOLS, 'en_US-kristin-medium.onnx');
-// 英語の声を明るくする：声を高くする（再生の速さを上げると高くなるので、その分ゆっくり作っておく）
-const EN_PITCH = 1.18;
+const PIPER_VOICE = join(TOOLS, 'en_US-ljspeech-medium.onnx');
 const OUT = 'public/voice';
 const all = process.argv.includes('--all');
 
@@ -26,6 +25,7 @@ const readJson = (f, fallback) => (existsSync(f) ? JSON.parse(readFileSync(f, 'u
 const phrases = readJson('voice/phrases.json', { ja: [], en: [] });
 const missing = readJson('voice/missing.json', { ja: [], en: [] });
 const manifest = all ? { ja: {}, en: {} } : readJson(`${OUT}/manifest.json`, { ja: {}, en: {} });
+if (process.argv.includes('--en')) manifest.en = {};
 manifest.ja ??= {};
 manifest.en ??= {};
 
@@ -68,32 +68,17 @@ function english(key, file) {
   // * のついた文（色や乗り物の名前）は、少しゆっくり読む
   const stress = key.startsWith('*');
   const text = stress ? key.slice(1) : key;
-  const length = (stress ? 1.3 : 1.05) * EN_PITCH;
+  const length = stress ? 1.3 : 1.05;
   const path = join(OUT, file);
-  // noise_scale / noise_w を上げると、抑揚が大きく、いきいきした読み方になる
-  const args = ['-m', PIPER_VOICE, '-f', path, '--length_scale', String(length), '--noise_scale', '0.8', '--noise_w', '1.0', '-q'];
+  const args = ['-m', PIPER_VOICE, '-f', path, '--length_scale', String(length), '-q'];
   execFileSync(PIPER, args, { input: text });
-  raisePitch(path, EN_PITCH);
-}
-
-// WAV の「1秒あたりの数」を書きかえて、高く（速く）鳴らす
-function raisePitch(path, factor) {
-  const b = readFileSync(path);
-  let o = 12;
-  while (o < b.length - 8 && b.toString('ascii', o, o + 4) !== 'fmt ') o += 8 + b.readUInt32LE(o + 4);
-  if (o >= b.length - 8) throw new Error('WAV の形がちがう');
-  const rate = Math.round(b.readUInt32LE(o + 12) * factor);
-  const blockAlign = b.readUInt16LE(o + 20);
-  b.writeUInt32LE(rate, o + 12);
-  b.writeUInt32LE(rate * blockAlign, o + 16);
-  writeFileSync(path, b);
 }
 
 let made = 0;
 for (const lang of ['ja', 'en']) {
   const texts = [...new Set([...phrases[lang], ...missing[lang]])];
   for (const text of texts) {
-    if (manifest[lang][text] && !all) continue;
+    if (manifest[lang][text]) continue;
     const file = fileOf(lang, text);
     try {
       if (lang === 'ja') await japanese(text, file);
