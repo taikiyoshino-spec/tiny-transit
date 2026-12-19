@@ -68,7 +68,7 @@ export const VARIANTS: Variant[] = [
     checked: true,
   },
   { key: 'v-tanker', name: 'すいそうしゃ', label: '水槽車', family: 'fire', look: '運転席の後ろに、大きな丸い水のタンク', checked: true },
-  { key: 'v-command', name: 'しきしゃ', label: '指揮車', family: 'fire', look: '赤い大きな四駆（背が高く角ばった形）。屋根に横長の赤いランプと白い表示板、後ろにスペアタイヤ', checked: false },
+  { key: 'v-command', name: 'しきしゃ', label: '指揮車', family: 'fire', look: '赤い大きな四駆（背が高く角ばった形）。屋根に横長の赤いランプと白い表示板、後ろにスペアタイヤ', checked: true },
   { key: 'v-firebike', name: 'しょうぼうバイク', label: '消防バイク', family: 'fire', look: '赤いバイク。横に赤い道具の箱、後ろに赤いランプの棒', checked: true },
   {
     key: 'v-salamander',
