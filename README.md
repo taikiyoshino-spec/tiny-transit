@@ -118,3 +118,9 @@ npm run build
   3. `node scripts/make-voice.mjs` で、まだ録音のない文だけ作る（`--all` でぜんぶ作りなおす）
 - 開発中に遊んで録音がなかった文は voice/missing.json に たまる。ときどき 3 をやりなおすと、その文も録音される
 - 名前の入ることば（〇〇 しゅつどう！ など）は src/voiceList.ts に同じ形で書いてある。GameScene のことばを変えたら、そちらも直す
+
+## インターネットで遊ぶ（公開）
+
+- 遊べるページ：https://taikiyoshino-spec.github.io/tiny-transit/ （GitHub Pages。リポジトリ taikiyoshino-spec/tiny-transit は公開）
+- 出しなおすときは `npm run deploy`。組み立てたもの（録音した声もふくむ）だけを gh-pages ブランチに まるごと置きかえる。声は大きいので master には入れない
+- 遊んだ記録はブラウザに残るので、アドレスがちがう（家の中の 192.168.0.4 と、公開のページ）と、べつべつになる
