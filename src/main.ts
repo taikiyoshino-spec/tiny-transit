@@ -4,11 +4,16 @@ import { GameScene } from './GameScene';
 import { MissionScene } from './MissionScene';
 import { ZukanScene } from './ZukanScene';
 import { unlockAudio } from './sound';
+import { receiveSave, setupTransfer } from './transfer';
 
 // 長押しメニュー・ダブルタップ拡大・ピンチ拡大を止める
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
 document.addEventListener('gesturestart', (e) => e.preventDefault());
+
+// リンクで記録が届いていたら、ゲームを作る前に取りこむ
+await receiveSave();
+setupTransfer();
 
 const game = new Phaser.Game({
   type: Phaser.AUTO,

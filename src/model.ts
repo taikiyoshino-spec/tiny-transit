@@ -585,7 +585,7 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
 }
 
 // 遊び方を大きく変えたので、前の版（tiny-transit-v2）の街は読まずに、最初から始める
-const SAVE_KEY = 'tiny-transit-v3';
+export const SAVE_KEY = 'tiny-transit-v3';
 
 /**
  * 手札（ストック）を整える。空き(null)を除き、同じ種類のカードは1つにまとめて残り回数を足す。

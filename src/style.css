@@ -49,6 +49,61 @@ body {
   display: none;
 }
 
+/* 保護者用「きろくを おくる」。はじめの画面のときだけ、左下に小さく出す */
+#transfer {
+  position: fixed;
+  left: 12px;
+  bottom: 10px;
+  z-index: 11;
+  font: 12px sans-serif;
+  color: #475569;
+  padding: 8px 10px;
+  border-radius: 8px;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+#transfer.pressing {
+  background: rgba(79, 70, 229, 0.2);
+  transition: background 1.5s linear;
+}
+
+#start.hidden ~ #transfer {
+  display: none;
+}
+
+#transfer-box {
+  display: none;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(560px, 90vw);
+  z-index: 30;
+  background: #ffffff;
+  border-radius: 14px;
+  padding: 16px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+  font: 16px sans-serif;
+}
+
+#transfer-box.open {
+  display: block;
+}
+
+#transfer-box textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: 12px monospace;
+}
+
+#transfer-box button {
+  font-size: 16px;
+  margin: 8px 8px 0 0;
+  padding: 8px 16px;
+}
+
 #start svg {
   animation: pulse 1.4s ease-in-out infinite;
   filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.15));
