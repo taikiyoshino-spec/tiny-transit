@@ -9,6 +9,7 @@ import { CARD_INFO, skinName, type CardKind } from './model';
 import { MAX_LEVELS, PRAISE, makeQuestion, type MissionType } from './missions';
 import { splitSentences } from './sound';
 import { FAMILY_NAME, VARIANTS } from './variants';
+import { ANIMALS } from './animals';
 
 const RESPONDERS = ['fire', 'police', 'ambulance'] as const;
 const STATION = { fire: 'firestation', police: 'policestation', ambulance: 'hospital' } as const;
@@ -71,6 +72,10 @@ export function collectPhrases(): { ja: string[]; en: string[] } {
   for (const v of VARIANTS) {
     if (v.key === v.family) continue;
     addJa(`${v.name}！ ${FAMILY_NAME[v.family]}だよ。まちに おいてね`);
+  }
+  for (const a of ANIMALS) {
+    addJa(a.name);
+    addJa(`${a.name}！ ${FAMILY_NAME.zoo}だよ。まちに おいてね`);
   }
 
   // 6. 問題：それぞれの段で たくさん作って、出てくる文を集める

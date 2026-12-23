@@ -93,6 +93,7 @@ import {
 } from './missions';
 import type { MissionStart, Present } from './MissionScene';
 import { FAMILY_NAME, VARIANTS, makeVariantTextures, type Family } from './variants';
+import { ANIMALS, makeAnimalTextures } from './animals';
 
 // 画面の配置（1280×720 を基準に端末へ合わせて拡大縮小する）
 const MAP_X = 120;
@@ -122,9 +123,11 @@ const ARROW_POS: Record<Dir, { x: number; y: number }> = {
   up: { x: MAP_X + VIEW_W / 2, y: MAP_Y - 14 },
   down: { x: MAP_X + VIEW_W / 2, y: MAP_Y + VIEW_H + 14 },
 };
-// まちを広げたときに もらう なかま（この順番）。建物と、その なかまの車1台をセットで もらう
-const FAMILY_STARTERS: Array<{ family: Family; items: CardKind[]; words: string }> = [
+// まちを広げたときに もらう なかま（この順番）。建物と、その なかまの車1台（動物園は ぞう）をセットで もらう
+type StarterItem = CardKind | { kind: CardKind; skin: string };
+const FAMILY_STARTERS: Array<{ family: Family; items: StarterItem[]; words: string }> = [
   { family: 'police', items: ['police', 'policestation'], words: 'けいさつしょと パトカー！ まちに おいてね' },
+  { family: 'zoo', items: [{ kind: 'animal', skin: 'a-elephant' }, 'zoo'], words: 'どうぶつえんと ぞう！ まちに おいてね' },
   { family: 'ambulance', items: ['ambulance', 'hospital'], words: 'びょういんと きゅうきゅうしゃ！ まちに おいてね' },
   { family: 'bus', items: ['bus', 'busstop'], words: 'バスていと バス！ まちに おいてね' },
 ];
@@ -229,8 +232,16 @@ const BOAT_DEPTH = 7;
 const WATER_BRIDGE_DEPTH = 8;
 // おうちの車が、人を送っていく施設（人が降りて中に入り、しばらくして戻ってくる）。
 // 一般の人が行く施設を足したら、ここにも加える
-const VISIT_PLACES: Array<Tile['building']> = ['hospital'];
-const VISIT_WORDS: Partial<Record<Exclude<Tile['building'], null>, string>> = { hospital: 'びょういんに ついたよ' };
+const VISIT_PLACES: Array<Tile['building']> = ['hospital', 'zoo'];
+const VISIT_WORDS: Partial<Record<Exclude<Tile['building'], null>, string>> = {
+  hospital: 'びょういんに ついたよ',
+  zoo: 'どうぶつえんに ついたよ',
+};
+/** 動物のマスに描く動物の大きさ（絵は 200×168） */
+const ANIMAL_SCALE = 0.46;
+const animalName = (key?: string) => ANIMALS.find((a) => a.key === key)?.name ?? CARD_INFO.animal.name;
+/** 柵でつながる、動物園のマスか */
+const isZooTile = (t: Tile) => t.building === 'animal' || t.building === 'zoo';
 
 // 立体交差の橋を、下をくぐる乗り物より手前に描くための深さ
 const OVER_DEPTH = 60;
@@ -255,12 +266,31 @@ interface Moving {
   garage?: string[]; // 動かしている消防署・警察署に入っていた乗り物
   homeCar?: boolean; // 動かしている おうちの車
   level?: number; // 動かしている建物のパワーアップの段
+  animal?: string; // 動かしている動物のマスの動物
   gate?: boolean; // 踏切（遮断機）を動かしている
   track?: { kind: CardKind; layer: Layer; mask: number; carried: Vehicle[]; deck: boolean };
   ghost?: Phaser.GameObjects.Image;
 }
 
 const center = (x: number, y: number) => ({ x: MAP_X + x * TILE + TILE / 2, y: MAP_Y + y * TILE + TILE / 2 });
+
+/** 動物のマスの d の辺に、木の柵を描く（px, py はマスの左上） */
+function drawFence(g: Phaser.GameObjects.Graphics, px: number, py: number, d: number): void {
+  const horizontal = d === 2 || d === 3; // 南・北の辺
+  const at = d === 0 ? px + TILE - 5 : d === 1 ? px + 5 : d === 2 ? py + TILE - 5 : py + 5;
+  // 横木2本と、くい
+  g.fillStyle(0xb45309);
+  for (const off of [-3, 3]) {
+    if (horizontal) g.fillRect(px, at + off - 1.5, TILE, 3);
+    else g.fillRect(at + off - 1.5, py, 3, TILE);
+  }
+  for (let k = 0; k <= 5; k++) {
+    const along = (k / 5) * (TILE - 8) + 4;
+    g.fillStyle(0x78350f);
+    if (horizontal) g.fillRoundedRect(px + along - 3, at - 8, 6, 16, 2);
+    else g.fillRoundedRect(at - 3, py + along - 8, 6, 16, 2);
+  }
+}
 
 export class GameScene extends Phaser.Scene {
   private tiles: Tile[] = [];
@@ -360,6 +390,7 @@ export class GameScene extends Phaser.Scene {
   create(): void {
     makeTextures(this);
     makeVariantTextures(this);
+    makeAnimalTextures(this);
     this.setupCameras();
 
     const saved = loadSave();
@@ -649,6 +680,13 @@ export class GameScene extends Phaser.Scene {
     if (!tile) return;
     const t = this.tiles[tile.i];
     const sprite = this.buildingSprites.get(tile.i);
+    if (sprite && t.building === 'animal') {
+      // 動物をさわると、ぴょんと はねて名前
+      this.hop(sprite);
+      sfx.pop();
+      say(animalName(t.animal));
+      return;
+    }
     if (sprite && t.building) {
       this.bounce(sprite);
       const rs = respondersOf(t.building);
@@ -716,10 +754,12 @@ export class GameScene extends Phaser.Scene {
         tile.dug = true;
       } else if (card.kind === 'crossing') tile.gate = true;
       else tile.building = card.kind as Tile['building'];
+      if (card.kind === 'animal') tile.animal = card.skin;
       this.redrawMap();
       const sprite = this.buildingSprites.get(idx(x, y));
       if (sprite) this.popIn(sprite);
       this.sparkle(x, y);
+      if (card.kind === 'animal') say(animalName(card.skin));
       // 事件のときに、その事件に使う建物（消防署・警察署・病院）を置いたら、次にすることを教える
       const inc = [...this.incidents.values()][0];
       const useful = inc && (STATION_OF[inc.type] === tile.building || (inc.type === 'ambulance' && tile.building === 'hospital'));
@@ -808,9 +848,11 @@ export class GameScene extends Phaser.Scene {
           garage: t.garage,
           homeCar: t.homeCar,
           level: t.level,
-          ghost: this.inLayer('top', () => this.add.image(c.x, c.y, key)),
+          animal: t.animal,
+          ghost: this.inLayer('top', () => this.add.image(c.x, c.y, key).setScale(t.building === 'animal' ? ANIMAL_SCALE : 1)),
         };
         t.level = undefined;
+        t.animal = undefined;
         t.building = null;
         t.garage = undefined;
         t.homeCar = undefined;
@@ -909,6 +951,7 @@ export class GameScene extends Phaser.Scene {
       destTile.garage = m.garage;
       destTile.homeCar = m.homeCar;
       destTile.level = m.level;
+      destTile.animal = m.animal;
     }
     if (m.gate) destTile.gate = true;
     if (m.river) {
@@ -952,7 +995,7 @@ export class GameScene extends Phaser.Scene {
     if (m.gate) back.push({ kind: 'crossing', rot: 0 });
     if (m.river) back.push({ kind: 'river', rot: 0 });
     if (m.building) {
-      back.push({ kind: m.building, rot: 0 });
+      back.push({ kind: m.building, rot: 0, skin: m.animal });
       // パワーアップした建物は、重ねた数だけカードに戻る
       for (let k = 1; k < (m.level ?? 1); k++) back.push({ kind: m.building, rot: 0 });
       for (const g of m.garage ?? []) back.push({ kind: kindOfSkin(g), rot: 0, skin: cardSkin(g) });
@@ -1324,6 +1367,17 @@ export class GameScene extends Phaser.Scene {
         } else {
           g.fillStyle((x + y) % 2 ? COLOR.grassAlt : COLOR.grass).fillRect(px, py, TILE, TILE);
         }
+        if (t.building === 'animal') {
+          // 動物のマス：土の地面と、外がわだけの柵（となりの動物・入口とは柵がつながって、ひとつの動物園になる）
+          g.fillStyle(0xe9d8a6).fillRect(px, py, TILE, TILE);
+          g.fillStyle(0xd6c08a).fillEllipse(px + 30, py + 70, 34, 10).fillEllipse(px + 74, py + 30, 26, 8);
+          for (const d of [0, 1, 2, 3]) {
+            const nx = x + DIRS[d][0];
+            const ny = y + DIRS[d][1];
+            const n = inBounds(nx, ny) ? this.tiles[idx(nx, ny)] : null;
+            if (!n || n.off || !isZooTile(n)) drawFence(g, px, py, d);
+          }
+        }
         if (t.road) drawRoadPiece(g, c.x, c.y, TILE, t.road);
         if (t.rail) drawRailPiece(g, c.x, c.y, TILE, t.rail);
       }
@@ -1366,7 +1420,14 @@ export class GameScene extends Phaser.Scene {
               : 'busstop-v'
             : t.building === 'pier'
               ? `pier-${SIDE_KEY[pierSide(this.tiles, i)]}`
-              : t.building;
+              : t.building === 'animal'
+                ? (t.animal ?? 'a-elephant')
+                : t.building;
+      if (t.building === 'animal') {
+        const s = this.add.image(c.x, c.y + 6, key).setScale(ANIMAL_SCALE).setDepth(10 + c.y + 30);
+        this.buildingSprites.set(i, s);
+        return;
+      }
       const flat = t.building === 'station' || t.building === 'busstop' || t.building === 'pier';
       // パワーアップした建物：専用の絵があればそれ、なければ旗や星のしるしをつける
       const lv = levelOf(t);
@@ -3205,10 +3266,26 @@ export class GameScene extends Phaser.Scene {
     }
     const fams = Object.keys(this.families) as Family[];
     const left = VARIANTS.filter((v) => fams.includes(v.family) && v.checked && v.key !== v.family && !this.owned.includes(v.key));
-    if (!left.length) return null;
-    // まず なかま（消防車・パトカー…）を同じ確率で選び、その中から1台。
+    // 動物園をもらっていれば、まだいない動物も候補（動物園も1つの なかまとして数える）
+    const animals = this.families.zoo ? ANIMALS.filter((a) => a.checked && !this.owned.includes(a.key)) : [];
+    const groups: Family[] = [...new Set(left.map((v) => v.family))];
+    if (animals.length) groups.push('zoo');
+    if (!groups.length) return null;
+    // まず なかま（消防車・パトカー・動物園…）を同じ確率で選び、その中から1つ。
     // 残りの多い なかまばかりが出ないように（車の数で選ぶと、消防車ばかりになりやすい）
-    const fam = Phaser.Utils.Array.GetRandom([...new Set(left.map((v) => v.family))]);
+    const fam = Phaser.Utils.Array.GetRandom(groups);
+    if (fam === 'zoo') {
+      const a = Phaser.Utils.Array.GetRandom(animals);
+      return {
+        present: {
+          items: [{ kind: 'animal', skin: a.key, tex: a.key, name: a.name }],
+          words: `${a.name}！ ${FAMILY_NAME.zoo}だよ。まちに おいてね`,
+        },
+        take: () => {
+          this.owned.push(a.key);
+        },
+      };
+    }
     const next = Phaser.Utils.Array.GetRandom(left.filter((v) => v.family === fam));
     return {
       present: {
@@ -3230,11 +3307,17 @@ export class GameScene extends Phaser.Scene {
     if (!starter) return null;
     return {
       present: {
-        items: [...starter.items].reverse().map((kind) => ({ kind, tex: kind, name: nameOf(kind) })),
+        items: [...starter.items]
+          .reverse()
+          .map((it) =>
+            typeof it === 'string' ? { kind: it, tex: it, name: nameOf(it) } : { kind: it.kind, skin: it.skin, tex: it.skin, name: skinName(it.skin) },
+          ),
         words: starter.words,
       },
       take: () => {
         this.families[starter.family] = this.dayDate;
+        // いっしょにもらった動物（ぞう）は、きょうのプレゼントには もう出さない
+        for (const it of starter.items) if (typeof it !== 'string') this.owned.push(it.skin);
       },
     };
   }
@@ -3630,8 +3713,19 @@ export class GameScene extends Phaser.Scene {
   }
 
   private popIn(obj: Phaser.GameObjects.Image | Phaser.GameObjects.Container): void {
-    obj.setScale(0.2);
-    this.tweens.add({ targets: obj, scale: 1, duration: 320, ease: 'Back.easeOut' });
+    // もとの大きさ（動物は小さめに描いている）まで、ぽんと大きくなる
+    const to = obj.scale;
+    obj.setScale(to * 0.2);
+    this.tweens.add({ targets: obj, scale: to, duration: 320, ease: 'Back.easeOut' });
+  }
+
+  /** 動物が、ぴょんと はねる */
+  private hop(obj: Phaser.GameObjects.Image): void {
+    this.tweens.killTweensOf(obj);
+    const base = obj.getData('baseY') ?? obj.y;
+    obj.setData('baseY', base).setY(base).setScale(ANIMAL_SCALE);
+    this.tweens.add({ targets: obj, y: base - 22, duration: 180, ease: 'Quad.easeOut', yoyo: true, repeat: 1 });
+    this.tweens.add({ targets: obj, scaleX: ANIMAL_SCALE * 1.12, scaleY: ANIMAL_SCALE * 0.92, duration: 90, yoyo: true, repeat: 3 });
   }
 
   private bounce(obj: Phaser.GameObjects.Image | Phaser.GameObjects.Container): void {

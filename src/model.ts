@@ -1,6 +1,7 @@
 // 地図・カード・山札のデータとルール。描画には依存しない。
 import type { MissionType, Progresses } from './missions';
 import { VARIANTS, type Family } from './variants';
+import { ANIMALS } from './animals';
 
 // 地図は広い「世界」。はじめは まんなかの 8×6 マスだけが使えて、問題をクリアすると広がる
 export const COLS = 24;
@@ -24,6 +25,8 @@ export type Building =
   | 'policestation'
   | 'hospital'
   | 'pier'
+  | 'zoo' // 動物園の入口
+  | 'animal' // 動物園の動物のマス（1マスに1匹。となりどうしで柵がつながる）
   | null;
 export type Layer = 'road' | 'rail';
 export type Shape = 'straight' | 'curve' | 'tee' | 'cross';
@@ -74,6 +77,7 @@ export interface Tile {
   garage?: string[]; // 消防署・警察署の中に入っている乗り物の絵のキー（なかまの車も入る。消防署には救急車も入る）
   parked?: boolean; // 古い保存データの名残。読みこむときに garage に直す
   dug?: boolean; // 川のカードで足した川（カードに戻せる）
+  animal?: string; // 動物のマスにいる動物（絵のキー）
 }
 
 export type VehicleKind = 'car' | 'bus' | 'train' | 'fire' | 'ambulance' | 'police' | 'boat';
@@ -92,6 +96,8 @@ export type CardKind =
   | 'crossing'
   | 'river'
   | 'pier'
+  | 'zoo'
+  | 'animal'
   | VehicleKind;
 export type Category = 'track' | 'building' | 'vehicle';
 
@@ -147,6 +153,8 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   crossing: { name: 'ふみきり', uses: 1, category: 'building' },
   river: { name: 'かわ', uses: 3, category: 'track' },
   pier: { name: 'ふなつきば', uses: 1, category: 'building' },
+  zoo: { name: 'どうぶつえん', uses: 1, category: 'building' },
+  animal: { name: 'どうぶつ', uses: 1, category: 'building' },
   car: { name: 'くるま', uses: 1, category: 'vehicle' },
   bus: { name: 'バス', uses: 1, category: 'vehicle' },
   train: { name: 'でんしゃ', uses: 1, category: 'vehicle' },
@@ -356,6 +364,8 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
     case 'shop':
     case 'parking':
     case 'pier':
+    case 'zoo':
+    case 'animal':
       return tile.ground === 'grass' && !tile.road && !tile.rail && tile.building === null;
     case 'river':
       // 川は、何もない草のマスに（となりに川があるかは canPlaceInTown で見る）
@@ -431,6 +441,8 @@ export function responderOfSkin(skin: string): Responder | null {
 /** なかまの車の、子どもに読む名前 */
 export function skinName(skin: string): string {
   if ((CARD_INFO as Record<string, unknown>)[skin]) return CARD_INFO[skin as CardKind].name;
+  const animal = ANIMALS.find((a) => a.key === skin);
+  if (animal) return animal.name;
   return VARIANTS.find((x) => x.key === skin)?.name ?? '';
 }
 /** 1つの建物に入れられる車の数 */
@@ -453,6 +465,8 @@ export const levelOf = (tile: Tile) => tile.level ?? 1;
 
 /** kind の建物を、このマスの建物に重ねてパワーアップできるか */
 export function canMerge(kind: CardKind, tile: Tile): boolean {
+  // 動物園の入口と動物は重ねない（動物はとなりに並べて広げる）
+  if (kind === 'zoo' || kind === 'animal') return false;
   return !tile.off && tile.building !== null && tile.building === kind && levelOf(tile) < MAX_BUILDING_LEVEL;
 }
 
