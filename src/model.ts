@@ -65,6 +65,7 @@ export function shapeOf(mask: number): Shape {
 
 export interface Tile {
   ground: Ground;
+  fresh?: boolean; // いちばん最近 広げた場所のマス（次に広げられるかは、ここのうまりぐあいで決まる）
   road: number; // 出口のビット。0 なら道なし
   rail: number;
   building: Building;
@@ -291,20 +292,54 @@ export function growCount(tiles: Tile[]): number {
 export function growMap(tiles: Tile[], dir: Dir): boolean {
   const n = grownRegion(regionOf(tiles), dir);
   if (!n) return false;
-  for (let y = n.y0; y <= n.y1; y++) for (let x = n.x0; x <= n.x1; x++) delete tiles[idx(x, y)].off;
+  for (const t of tiles) delete t.fresh;
+  for (let y = n.y0; y <= n.y1; y++) {
+    for (let x = n.x0; x <= n.x1; x++) {
+      const t = tiles[idx(x, y)];
+      if (t.off) t.fresh = true;
+      delete t.off;
+    }
+  }
   return true;
 }
 
-/** 草のマスのうち、道・線路・建物で うまっている割合 */
-export function fillRatio(tiles: Tile[]): number {
-  let all = 0;
-  let used = 0;
-  for (const t of tiles) {
-    if (t.off || t.ground !== 'grass') continue;
-    all++;
-    if (t.road || t.rail || t.building) used++;
-  }
-  return all ? used / all : 0;
+/** 草のマスの数と、そのうち道・線路・建物で うまっている数 */
+function fillOf(tiles: Tile[]): { all: number; used: number } {
+  const grass = tiles.filter((t) => !t.off && t.ground === 'grass');
+  return { all: grass.length, used: grass.filter((t) => t.road || t.rail || t.building).length };
+}
+
+/** いちばん最近 広げた場所のマス。まだ広げていなければ、まち全体 */
+function newestArea(tiles: Tile[]): Tile[] {
+  const fresh = tiles.filter((t) => t.fresh);
+  if (fresh.length) return fresh;
+  // 印がない前の版の記録では、広げた分のはしのうち、いちばん空いている所を最近の場所とみなす
+  const r = regionOf(tiles);
+  const area = (x0: number, y0: number, x1: number, y1: number) =>
+    tiles.filter((_, i) => {
+      const x = i % COLS;
+      const y = Math.floor(i / COLS);
+      return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+    });
+  const edges: Tile[][] = [];
+  if (r.x0 < START.x) edges.push(area(r.x0, r.y0, r.x0 + CHUNK.x - 1, r.y1));
+  if (r.x1 >= START.x + VIEW_COLS) edges.push(area(r.x1 - CHUNK.x + 1, r.y0, r.x1, r.y1));
+  if (r.y0 < START.y) edges.push(area(r.x0, r.y0, r.x1, r.y0 + CHUNK.y - 1));
+  if (r.y1 >= START.y + VIEW_ROWS) edges.push(area(r.x0, r.y1 - CHUNK.y + 1, r.x1, r.y1));
+  const used = (e: Tile[]) => fillOf(e).used;
+  return edges.length ? edges.reduce((a, b) => (used(b) < used(a) ? b : a)) : tiles;
+}
+
+/** 広げた場所で うめるマスの数の上限。まちが大きくなっても、次に広げるのが大変にならないように */
+const GROW_NEED_MAX = 12;
+
+/** 次に広げられるほど うまったか。最近広げた場所の半分（多くても12マス）か、まち全体の半分 */
+export function canGrow(tiles: Tile[]): boolean {
+  const whole = fillOf(tiles);
+  if (whole.used >= whole.all / 2) return true;
+  if (!growCount(tiles)) return false;
+  const area = fillOf(newestArea(tiles));
+  return area.used >= Math.min(area.all / 2, GROW_NEED_MAX);
 }
 
 /** カードのピースのいまの向き（出口のビット） */

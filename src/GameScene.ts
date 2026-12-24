@@ -16,7 +16,7 @@ import {
   DIR_LIST,
   VIEW_COLS,
   VIEW_ROWS,
-  fillRatio,
+  canGrow,
   growMap,
   growCount,
   pierSide,
@@ -131,7 +131,6 @@ const FAMILY_STARTERS: Array<{ family: Family; items: StarterItem[]; words: stri
   { family: 'ambulance', items: ['ambulance', 'hospital'], words: 'びょういんと きゅうきゅうしゃ！ まちに おいてね' },
   { family: 'bus', items: ['bus', 'busstop'], words: 'バスていと バス！ まちに おいてね' },
 ];
-const GROW_AT = 1 / 2; // 草のマスがこれだけ うまったら、広げられる
 
 const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fire: 1.5, ambulance: 1.5, police: 1.5, boat: 0.55 };
 // 事件（火事・どろぼう）が起きるまでの秒数（おうちがあるときだけ数える）
@@ -1911,7 +1910,7 @@ export class GameScene extends Phaser.Scene {
     const canMove =
       dir === 'left' ? v.x > r.x0 : dir === 'right' ? v.x + VIEW_COLS - 1 < r.x1 : dir === 'up' ? v.y > r.y0 : v.y + VIEW_ROWS - 1 < r.y1;
     if (canMove) return 'move';
-    if (grownRegion(r, dir) && fillRatio(this.tiles) >= GROW_AT) return 'grow';
+    if (grownRegion(r, dir) && canGrow(this.tiles)) return 'grow';
     return null;
   }
 
