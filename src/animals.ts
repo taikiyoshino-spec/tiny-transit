@@ -42,13 +42,13 @@ function bake(scene: Phaser.Scene, key: string, draw: (g: G) => void): void {
   g.destroy();
 }
 
-type Pts = number[][];
+export type Pts = number[][];
 
 /**
  * 形を描くペン。mode 'out' は、同じ形を少し大きく縁取りの色で塗る（シールのような外まわりの線になる）。
  * 'fill' は、ふつうに色で塗る。
  */
-class Pen {
+export class Pen {
   constructor(
     private g: G,
     private mode: 'out' | 'fill',
@@ -107,14 +107,14 @@ class Pen {
 }
 
 /** ひとまとまりの形を、外まわりに縁取りをつけて描く */
-function sticker(g: G, outline: number, draw: (p: Pen) => void): void {
+export function sticker(g: G, outline: number, draw: (p: Pen) => void): void {
   draw(new Pen(g, 'out', outline));
   draw(new Pen(g, 'fill'));
 }
-const pen = (g: G) => new Pen(g, 'fill');
+export const pen = (g: G) => new Pen(g, 'fill');
 
 /** かたむいた だ円を多角形にする */
-function oval(cx: number, cy: number, rx: number, ry: number, ang: number): Pts {
+export function oval(cx: number, cy: number, rx: number, ry: number, ang: number): Pts {
   const pts: Pts = [];
   for (let i = 0; i < 24; i++) {
     const t = (i / 24) * Math.PI * 2;

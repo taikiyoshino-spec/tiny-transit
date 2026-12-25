@@ -34,6 +34,8 @@ import {
   inGarage,
   hasHospital,
   STATION_OF,
+  cropStage,
+  type Incident,
   type Responder,
   cardMask,
   createMap,
@@ -94,6 +96,7 @@ import {
 import type { MissionStart, Present } from './MissionScene';
 import { FAMILY_NAME, VARIANTS, makeVariantTextures, type Family } from './variants';
 import { ANIMALS, makeAnimalTextures } from './animals';
+import { CROPS, drawSoil, makeFarmTextures } from './farm';
 
 // 画面の配置（1280×720 を基準に端末へ合わせて拡大縮小する）
 const MAP_X = 120;
@@ -123,16 +126,17 @@ const ARROW_POS: Record<Dir, { x: number; y: number }> = {
   up: { x: MAP_X + VIEW_W / 2, y: MAP_Y - 14 },
   down: { x: MAP_X + VIEW_W / 2, y: MAP_Y + VIEW_H + 14 },
 };
-// まちを広げたときに もらう なかま（この順番）。建物と、その なかまの車1台（動物園は ぞう）をセットで もらう
+// まちを広げたときに もらう なかま（この順番）。建物と、その なかまの車1台（動物園は ぞう、畑は トラクターと とまと）をセットで もらう
 type StarterItem = CardKind | { kind: CardKind; skin: string };
 const FAMILY_STARTERS: Array<{ family: Family; items: StarterItem[]; words: string }> = [
   { family: 'police', items: ['police', 'policestation'], words: 'けいさつしょと パトカー！ まちに おいてね' },
   { family: 'zoo', items: [{ kind: 'animal', skin: 'a-elephant' }, 'zoo'], words: 'どうぶつえんと ぞう！ まちに おいてね' },
+  { family: 'farm', items: [{ kind: 'crop', skin: 'c-tomato' }, 'tractor', 'barn'], words: 'なやと トラクターと とまと！ まちに おいてね' },
   { family: 'ambulance', items: ['ambulance', 'hospital'], words: 'びょういんと きゅうきゅうしゃ！ まちに おいてね' },
   { family: 'bus', items: ['bus', 'busstop'], words: 'バスていと バス！ まちに おいてね' },
 ];
 
-const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fire: 1.5, ambulance: 1.5, police: 1.5, boat: 0.55 };
+const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fire: 1.5, ambulance: 1.5, police: 1.5, boat: 0.55, tractor: 0.7 };
 // 事件（火事・どろぼう）が起きるまでの秒数（おうちがあるときだけ数える）
 const FIRST_INCIDENT = 20;
 const nextIncident = () => 40 + Math.random() * 30;
@@ -152,7 +156,7 @@ const today = () => {
 };
 
 // 事件ごとの、乗り物・建物・ことば
-const INCIDENT: Record<Responder, { start: string; go: string; done: string }> = {
+const INCIDENT: Record<Incident, { start: string; go: string; done: string }> = {
   ambulance: {
     start: 'たいへん！ けがを した ひとが いるよ。',
     go: 'きゅうきゅうしゃ しゅつどう！',
@@ -165,18 +169,19 @@ const INCIDENT: Record<Responder, { start: string; go: string; done: string }> =
     done: 'どろぼうを つかまえたよ！ ありがとう',
   },
 };
-const sirenOf = (r: Responder) => (r === 'police' ? sfx.police : r === 'ambulance' ? sfx.ambulance : sfx.siren);
+const sirenOf = (r: Responder) => (r === 'police' ? sfx.police : r === 'ambulance' ? sfx.ambulance : r === 'tractor' ? sfx.tractor : sfx.siren);
 // 車庫のどこに、どの大きさで見せるか（建物のまんなかからのずれ）
 const GARAGE_SLOT: Record<Responder, { dx: number; dy: number; w: number; h: number; scale: number }> = {
   fire: { dx: -21, dy: 22, w: 38, h: 40, scale: 0.38 },
   ambulance: { dx: 21, dy: 22, w: 38, h: 40, scale: 0.38 },
   police: { dx: 11, dy: 21, w: 44, h: 38, scale: 0.44 },
+  tractor: { dx: -6, dy: 24, w: 40, h: 40, scale: 0.44 },
 };
 const nameOf = (k: CardKind) => CARD_INFO[k].name;
 /** 車庫の車（絵のキー）を、カードや乗り物の skin にするとき。ふつうの車（ポンプ車など）は skin なし */
 const cardSkin = (s: string): string | undefined => (kindOfSkin(s) === s ? undefined : s);
 /** 事件が起きる順番を決めるときの並び */
-const RESPONDER_ORDER: Responder[] = ['fire', 'police', 'ambulance'];
+const RESPONDER_ORDER: Incident[] = ['fire', 'police', 'ambulance'];
 
 const CATEGORY_COLOR = { track: 0x94a3b8, building: 0xf59e0b, vehicle: 0x3b82f6 };
 
@@ -241,6 +246,9 @@ const ANIMAL_SCALE = 0.46;
 const animalName = (key?: string) => ANIMALS.find((a) => a.key === key)?.name ?? CARD_INFO.animal.name;
 /** 柵でつながる、動物園のマスか */
 const isZooTile = (t: Tile) => t.building === 'animal' || t.building === 'zoo';
+/** 畑のマスに描く野菜の大きさ（絵は 200×200 で、1マスいっぱい） */
+const CROP_SCALE = TILE / 200;
+const cropOf = (key?: string) => CROPS.find((c) => c.key === key) ?? CROPS[0];
 
 // 立体交差の橋を、下をくぐる乗り物より手前に描くための深さ
 const OVER_DEPTH = 60;
@@ -266,6 +274,8 @@ interface Moving {
   homeCar?: boolean; // 動かしている おうちの車
   level?: number; // 動かしている建物のパワーアップの段
   animal?: string; // 動かしている動物のマスの動物
+  crop?: string; // 動かしている畑のマスの野菜と、植えた日
+  cropDay?: string;
   gate?: boolean; // 踏切（遮断機）を動かしている
   track?: { kind: CardKind; layer: Layer; mask: number; carried: Vehicle[]; deck: boolean };
   ghost?: Phaser.GameObjects.Image;
@@ -342,10 +352,11 @@ export class GameScene extends Phaser.Scene {
   private moveCandidate = false;
   private moving: Moving | null = null;
   // 事件（火事・どろぼう）が起きているおうちのマスと、その上の炎やどろぼう。保存はしない（開き直すと消えている）
-  private incidents = new Map<number, { type: Responder; marker: Phaser.GameObjects.Container }>();
+  private incidents = new Map<number, { type: Incident; marker: Phaser.GameObjects.Container }>();
   private incidentTimer = FIRST_INCIDENT;
-  private incidentBag: Responder[] = [];
-  private lastIncident: Responder | null = null;
+  private incidentBag: Incident[] = [];
+  private lastIncident: Incident | null = null;
+  private glintTimer = 4; // 実がなった畑を、ときどき光らせるまでの秒数
   private dispatching = false; // 消防車・パトカーが出動中
 
   // 画面は3つのカメラで描く。地図のカメラは窓の中だけを写して、広い世界の中を動く
@@ -390,6 +401,7 @@ export class GameScene extends Phaser.Scene {
     makeTextures(this);
     makeVariantTextures(this);
     makeAnimalTextures(this);
+    makeFarmTextures(this);
     this.setupCameras();
 
     const saved = loadSave();
@@ -464,6 +476,7 @@ export class GameScene extends Phaser.Scene {
     }
     this.tickRiders(dt);
     this.tickTrips(dt);
+    this.tickCrops(dt);
     this.syncHeads();
     this.tickIncident(dt);
   }
@@ -566,6 +579,8 @@ export class GameScene extends Phaser.Scene {
       this.dragging = true;
       this.select(slot);
       this.ghost = this.inLayer('top', () => this.add.image(p.x, p.y, iconKey(card.skin ?? card.kind)).setDepth(2000).setAlpha(0.85).setScale(0.9));
+      // 動物や野菜の絵は大きく描いてあるので、1マスくらいに そろえる
+      this.ghost.setScale(Math.min(0.9, 110 / this.ghost.width));
       if (trackOf(card.kind)) this.ghost.angle = card.rot * 90;
     }
     this.ghost?.setPosition(p.x, p.y - 30);
@@ -686,6 +701,14 @@ export class GameScene extends Phaser.Scene {
       say(animalName(t.animal));
       return;
     }
+    if (sprite && t.building === 'crop') {
+      // 実がなった畑は とれる。まだのときは、水をあげる
+      if (cropStage(t, this.dayDate) === 2) {
+        this.harvest(tile.i);
+        say(`${cropOf(t.crop).name}！`);
+      } else this.waterCrop(tile.i, sprite);
+      return;
+    }
     if (sprite && t.building) {
       this.bounce(sprite);
       const rs = respondersOf(t.building);
@@ -754,11 +777,16 @@ export class GameScene extends Phaser.Scene {
       } else if (card.kind === 'crossing') tile.gate = true;
       else tile.building = card.kind as Tile['building'];
       if (card.kind === 'animal') tile.animal = card.skin;
+      if (card.kind === 'crop') {
+        tile.crop = card.skin;
+        tile.cropDay = this.dayDate;
+      }
       this.redrawMap();
       const sprite = this.buildingSprites.get(idx(x, y));
       if (sprite) this.popIn(sprite);
       this.sparkle(x, y);
       if (card.kind === 'animal') say(animalName(card.skin));
+      if (card.kind === 'crop') say(cropOf(card.skin).name);
       // 事件のときに、その事件に使う建物（消防署・警察署・病院）を置いたら、次にすることを教える
       const inc = [...this.incidents.values()][0];
       const useful = inc && (STATION_OF[inc.type] === tile.building || (inc.type === 'ambulance' && tile.building === 'hospital'));
@@ -848,10 +876,14 @@ export class GameScene extends Phaser.Scene {
           homeCar: t.homeCar,
           level: t.level,
           animal: t.animal,
-          ghost: this.inLayer('top', () => this.add.image(c.x, c.y, key).setScale(t.building === 'animal' ? ANIMAL_SCALE : 1)),
+          crop: t.crop,
+          cropDay: t.cropDay,
+          ghost: this.inLayer('top', () => this.add.image(c.x, c.y, key).setScale(t.building === 'animal' ? ANIMAL_SCALE : t.building === 'crop' ? CROP_SCALE : 1)),
         };
         t.level = undefined;
         t.animal = undefined;
+        t.crop = undefined;
+        t.cropDay = undefined;
         t.building = null;
         t.garage = undefined;
         t.homeCar = undefined;
@@ -882,7 +914,8 @@ export class GameScene extends Phaser.Scene {
     } else {
       return;
     }
-    this.moving.ghost?.setDepth(2000).setAlpha(0.9).setScale(1.1);
+    const ghost = this.moving.ghost;
+    ghost?.setDepth(2000).setAlpha(0.9).setScale(ghost.scale * 1.1);
     sfx.select();
     this.drawGlow();
   }
@@ -951,6 +984,8 @@ export class GameScene extends Phaser.Scene {
       destTile.homeCar = m.homeCar;
       destTile.level = m.level;
       destTile.animal = m.animal;
+      destTile.crop = m.crop;
+      destTile.cropDay = m.cropDay;
     }
     if (m.gate) destTile.gate = true;
     if (m.river) {
@@ -994,7 +1029,7 @@ export class GameScene extends Phaser.Scene {
     if (m.gate) back.push({ kind: 'crossing', rot: 0 });
     if (m.river) back.push({ kind: 'river', rot: 0 });
     if (m.building) {
-      back.push({ kind: m.building, rot: 0, skin: m.animal });
+      back.push({ kind: m.building, rot: 0, skin: m.animal ?? m.crop });
       // パワーアップした建物は、重ねた数だけカードに戻る
       for (let k = 1; k < (m.level ?? 1); k++) back.push({ kind: m.building, rot: 0 });
       for (const g of m.garage ?? []) back.push({ kind: kindOfSkin(g), rot: 0, skin: cardSkin(g) });
@@ -1164,6 +1199,9 @@ export class GameScene extends Phaser.Scene {
     }
     if (v.noPark) v.noPark = Math.max(0, v.noPark - dt);
     if (v.homeAfter) v.homeAfter = Math.max(0, v.homeAfter - dt);
+
+    // トラクターは、となりの畑に実がなっていたら とる
+    if (v.kind === 'tractor' && !v.up && before < 0.5 && v.t >= 0.5) this.tractorHarvest(v);
 
     // 消防車・パトカーは、空いている自分の建物のとなりのマスのまんなかまで来たら、中に入る。
     // 帰る時間になった車は、同じ種類の車が中にいても入る（車庫がいっぱいでなければ）
@@ -1377,6 +1415,18 @@ export class GameScene extends Phaser.Scene {
             if (!n || n.off || !isZooTile(n)) drawFence(g, px, py, d);
           }
         }
+        if (t.building === 'crop') {
+          // 畑のマス：うねのある土と、外がわだけの ふち（となりの畑とは土がつながって、ひとつの畑になる）
+          drawSoil(g, px, py, TILE);
+          g.fillStyle(0x5f3b20);
+          for (const d of [0, 1, 2, 3]) {
+            const nx = x + DIRS[d][0];
+            const ny = y + DIRS[d][1];
+            if (inBounds(nx, ny) && !this.tiles[idx(nx, ny)].off && this.tiles[idx(nx, ny)].building === 'crop') continue;
+            if (d < 2) g.fillRect(d === 0 ? px + TILE - 5 : px, py, 5, TILE);
+            else g.fillRect(px, d === 2 ? py + TILE - 5 : py, TILE, 5);
+          }
+        }
         if (t.road) drawRoadPiece(g, c.x, c.y, TILE, t.road);
         if (t.rail) drawRailPiece(g, c.x, c.y, TILE, t.rail);
       }
@@ -1427,6 +1477,11 @@ export class GameScene extends Phaser.Scene {
         this.buildingSprites.set(i, s);
         return;
       }
+      if (t.building === 'crop') {
+        const s = this.add.image(c.x, c.y, `${cropOf(t.crop).key}-${cropStage(t, this.dayDate)}`).setScale(CROP_SCALE).setDepth(10 + c.y + 30);
+        this.buildingSprites.set(i, s);
+        return;
+      }
       const flat = t.building === 'station' || t.building === 'busstop' || t.building === 'pier';
       // パワーアップした建物：専用の絵があればそれ、なければ旗や星のしるしをつける
       const lv = levelOf(t);
@@ -1460,7 +1515,8 @@ export class GameScene extends Phaser.Scene {
         // 扉が開いて、中に車が見える（いちばん新しく入った車）。2台より多いときは台数も見せる
         const slot = GARAGE_SLOT[r];
         const depth = 10 + c.y + 31;
-        this.garageDoors.push(this.add.rectangle(c.x + slot.dx, c.y + slot.dy, slot.w, slot.h, 0x374151).setDepth(depth));
+        // なやは、いつも入口がひらいている
+        if (r !== 'tractor') this.garageDoors.push(this.add.rectangle(c.x + slot.dx, c.y + slot.dy, slot.w, slot.h, 0x374151).setDepth(depth));
         const img = this.add
           .image(c.x + slot.dx, c.y + slot.dy + 4, this.texOf(mine[mine.length - 1]))
           .setScale(slot.scale)
@@ -2375,7 +2431,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** 事件が起きる種類。なかまを手に入れた次の日から起きる（消防車をもらった日は、まだ火事にならない） */
-  private incidentTypes(): Responder[] {
+  private incidentTypes(): Incident[] {
     return RESPONDER_ORDER.filter((r) => {
       const since = this.families[r];
       return !!since && since !== this.dayDate;
@@ -2386,10 +2442,10 @@ export class GameScene extends Phaser.Scene {
    * 次の事件の種類。3種類を1回ずつ混ぜた袋から順に出すので、どれかばかりにならない。
    * 袋のつなぎめでも同じ種類が2回続かないようにし、いちばん最初は火事にする。
    */
-  private nextIncidentType(types: Responder[]): Responder {
+  private nextIncidentType(types: Incident[]): Incident {
     this.incidentBag = this.incidentBag.filter((r) => types.includes(r));
     if (!this.incidentBag.length) {
-      let bag: Responder[];
+      let bag: Incident[];
       do {
         bag = Phaser.Utils.Array.Shuffle([...types]);
       } while (bag.length > 1 && bag[0] === this.lastIncident);
@@ -2401,7 +2457,7 @@ export class GameScene extends Phaser.Scene {
     return next;
   }
 
-  private startIncident(type: Responder): void {
+  private startIncident(type: Incident): void {
     const houses = this.tiles.map((t, i) => (t.building === 'house' ? i : -1)).filter((i) => i >= 0);
     if (!houses.length) return;
     const i = houses[Math.floor(Math.random() * houses.length)];
@@ -3269,16 +3325,19 @@ export class GameScene extends Phaser.Scene {
     const animals = this.families.zoo ? ANIMALS.filter((a) => a.checked && !this.owned.includes(a.key)) : [];
     const groups: Family[] = [...new Set(left.map((v) => v.family))];
     if (animals.length) groups.push('zoo');
+    // 畑をもらっていれば、まだ もらっていない野菜も候補
+    const crops = this.families.farm ? CROPS.filter((c) => c.checked && !this.owned.includes(c.key)) : [];
+    if (crops.length) groups.push('farm');
     if (!groups.length) return null;
     // まず なかま（消防車・パトカー・動物園…）を同じ確率で選び、その中から1つ。
     // 残りの多い なかまばかりが出ないように（車の数で選ぶと、消防車ばかりになりやすい）
     const fam = Phaser.Utils.Array.GetRandom(groups);
-    if (fam === 'zoo') {
-      const a = Phaser.Utils.Array.GetRandom(animals);
+    if (fam === 'zoo' || fam === 'farm') {
+      const a = Phaser.Utils.Array.GetRandom<{ key: string; name: string }>(fam === 'zoo' ? animals : crops);
       return {
         present: {
-          items: [{ kind: 'animal', skin: a.key, tex: a.key, name: a.name }],
-          words: `${a.name}！ ${FAMILY_NAME.zoo}だよ。まちに おいてね`,
+          items: [{ kind: fam === 'zoo' ? 'animal' : 'crop', skin: a.key, tex: a.key, name: a.name }],
+          words: `${a.name}！ ${FAMILY_NAME[fam]}だよ。まちに おいてね`,
         },
         take: () => {
           this.owned.push(a.key);
@@ -3298,7 +3357,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   /**
-   * まちを広げたときの おくりもの：次の なかまの建物と、車1台（警察署とパトカー → 病院と救急車 → バス停とバス）。
+   * まちを広げたときの おくりもの：次の なかまの建物と、車1台（順番は FAMILY_STARTERS）。
    * ぜんぶ もらっていたら null
    */
   private growPresent(): { present: Present; take: () => void } | null {
@@ -3315,7 +3374,7 @@ export class GameScene extends Phaser.Scene {
       },
       take: () => {
         this.families[starter.family] = this.dayDate;
-        // いっしょにもらった動物（ぞう）は、きょうのプレゼントには もう出さない
+        // いっしょにもらった動物（ぞう）や野菜（とまと）は、きょうのプレゼントには もう出さない
         for (const it of starter.items) if (typeof it !== 'string') this.owned.push(it.skin);
       },
     };
@@ -3409,7 +3468,7 @@ export class GameScene extends Phaser.Scene {
     let k = 0;
     for (const [i, sprite] of this.buildingSprites) {
       const t = this.tiles[i];
-      if (!t || t.building === 'tree' || t.building === 'busstop') continue;
+      if (!t || t.building === 'tree' || t.building === 'busstop' || t.building === 'animal' || t.building === 'crop') continue;
       const glow = keep(this.add.circle(sprite.x, sprite.y, 34, 0xfde68a, 0.35).setDepth(3002).setAlpha(0));
       const lamp = keep(this.add.rectangle(sprite.x, sprite.y - 4, 14, 12, 0xfde047).setDepth(3003).setAlpha(0));
       if (!animate) [glow, lamp].forEach((o) => o.setAlpha(1));
@@ -3492,7 +3551,8 @@ export class GameScene extends Phaser.Scene {
     this.renderAllCards();
     townQuiet = false;
     this.drawSunMeter();
-    this.updateArrows();
+    // 日付が変わっていたら、畑が育つ
+    this.redrawMap();
     this.save();
     sfx.fanfare();
     say('おはよう！', true);
@@ -3725,6 +3785,89 @@ export class GameScene extends Phaser.Scene {
     obj.setData('baseY', base).setY(base).setScale(ANIMAL_SCALE);
     this.tweens.add({ targets: obj, y: base - 22, duration: 180, ease: 'Quad.easeOut', yoyo: true, repeat: 1 });
     this.tweens.add({ targets: obj, scaleX: ANIMAL_SCALE * 1.12, scaleY: ANIMAL_SCALE * 0.92, duration: 90, yoyo: true, repeat: 3 });
+  }
+
+  // ───────────────────────── 畑
+
+  /** 実がなった畑を、ときどき きらっと光らせて知らせる */
+  private tickCrops(dt: number): void {
+    this.glintTimer -= dt;
+    if (this.glintTimer > 0) return;
+    this.glintTimer = 5;
+    const ripe = this.tiles.map((_, i) => i).filter((i) => this.isRipe(i));
+    if (!ripe.length) return;
+    const i = Phaser.Utils.Array.GetRandom(ripe);
+    this.sparkle(i % COLS, Math.floor(i / COLS));
+  }
+
+  private isRipe(i: number): boolean {
+    const t = this.tiles[i];
+    return t.building === 'crop' && cropStage(t, this.dayDate) === 2;
+  }
+
+  /** 実がなった畑のマスから とる。畑は芽にもどって、また育つ。to があれば、とれた物はそこへ飛んでいく（トラクター） */
+  private harvest(i: number, to?: Phaser.GameObjects.Image): void {
+    const t = this.tiles[i];
+    const crop = cropOf(t.crop);
+    t.cropDay = this.dayDate;
+    const c = center(i % COLS, Math.floor(i / COLS));
+    const plant = this.buildingSprites.get(i);
+    if (plant) {
+      this.tweens.killTweensOf(plant);
+      plant.setTexture(`${crop.key}-0`).setScale(CROP_SCALE);
+      this.popIn(plant);
+    }
+    if (crop.pull) {
+      // 土から すぽっと抜ける
+      sfx.pull();
+      for (let k = 0; k < 8; k++) {
+        const dirt = this.add.circle(c.x + (k - 3.5) * 7, c.y + 26, 4 + (k % 3), 0x7f5232).setDepth(1499);
+        this.tweens.add({ targets: dirt, x: c.x + (k - 3.5) * 16, y: c.y - 10 - (k % 3) * 12, duration: 200, delay: 160, ease: 'Quad.easeOut', yoyo: true, onComplete: () => dirt.destroy() });
+      }
+    } else {
+      sfx.pop();
+      this.sparkle(i % COLS, Math.floor(i / COLS));
+    }
+    const item = this.add.image(c.x, c.y + (crop.pull ? 24 : 6), crop.key).setScale(crop.pull ? 0.34 : 0.12).setDepth(1500);
+    this.tweens.chain({
+      targets: item,
+      tweens: [
+        { y: c.y - 34, scale: 0.5, duration: 380, delay: crop.pull ? 140 : 0, ease: 'Back.easeOut' },
+        to
+          ? { x: () => to.x, y: () => to.y - 30, scale: 0.12, duration: 350, delay: 250, ease: 'Quad.easeIn' }
+          : { y: c.y - 80, alpha: 0, duration: 450, delay: 900 },
+      ],
+      onComplete: () => item.destroy(),
+    });
+    this.save();
+  }
+
+  /** まだ育っている畑に、水をあげる（育つ速さは変わらない。あげなくても枯れない） */
+  private waterCrop(i: number, sprite: Phaser.GameObjects.Image): void {
+    const c = center(i % COLS, Math.floor(i / COLS));
+    sfx.water();
+    say('おおきく なあれ');
+    for (let k = 0; k < 12; k++) {
+      const x = c.x + ((k * 37) % 84) - 42;
+      const drop = this.add.ellipse(x, c.y - 58, 5, 10, 0x38bdf8).setDepth(1500);
+      this.tweens.add({ targets: drop, y: c.y + 28, duration: 380, delay: k * 45, ease: 'Quad.easeIn', onComplete: () => drop.destroy() });
+    }
+    this.tweens.killTweensOf(sprite);
+    sprite.setScale(CROP_SCALE);
+    this.tweens.add({ targets: sprite, scaleY: CROP_SCALE * 1.1, scaleX: CROP_SCALE * 0.95, duration: 160, delay: 350, yoyo: true, repeat: 1 });
+  }
+
+  /** トラクターが通ったマスのとなりで、実がなっている畑をぜんぶ とる */
+  private tractorHarvest(v: Vehicle): void {
+    const ripe = DIRS.map(([dx, dy]) => [v.x + dx, v.y + dy])
+      .filter(([x, y]) => inBounds(x, y))
+      .map(([x, y]) => idx(x, y))
+      .filter((i) => this.isRipe(i));
+    if (!ripe.length) return;
+    v.wait = 1;
+    for (const i of ripe) this.harvest(i, v.sprite);
+    // 録音は1つずつなので「。」で区切る
+    say(ripe.map((i) => `${cropOf(this.tiles[i].crop).name}！`).join('。'));
   }
 
   private bounce(obj: Phaser.GameObjects.Image | Phaser.GameObjects.Container): void {

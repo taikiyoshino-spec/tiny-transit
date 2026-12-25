@@ -10,7 +10,9 @@ import { MAX_LEVELS, PRAISE, makeQuestion, type MissionType } from './missions';
 import { splitSentences } from './sound';
 import { FAMILY_NAME, VARIANTS } from './variants';
 import { ANIMALS } from './animals';
+import { CROPS } from './farm';
 
+// トラクターは事件に出動しないので、ここには入れない（下の「畑」で足す）
 const RESPONDERS = ['fire', 'police', 'ambulance'] as const;
 const STATION = { fire: 'firestation', police: 'policestation', ambulance: 'hospital' } as const;
 
@@ -77,6 +79,15 @@ export function collectPhrases(): { ja: string[]; en: string[] } {
     addJa(a.name);
     addJa(`${a.name}！ ${FAMILY_NAME.zoo}だよ。まちに おいてね`);
   }
+  // 畑
+  for (const c of CROPS) {
+    addJa(c.name);
+    addJa(`${c.name}！`);
+    addJa(`${c.name}！ ${FAMILY_NAME.farm}だよ。まちに おいてね`);
+  }
+  addJa(`${name('tractor')} いってらっしゃい`);
+  addJa(`${name('tractor')}が ${name('barn')}に はいったよ`);
+  addJa(`さきに ${name('barn')}を おいてね`);
 
   // 6. 問題：それぞれの段で たくさん作って、出てくる文を集める
   for (const type of Object.keys(MAX_LEVELS) as MissionType[]) {

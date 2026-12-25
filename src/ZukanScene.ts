@@ -5,6 +5,7 @@ import { makeTextures } from './textures';
 import { FAMILY_NAME, VARIANTS, makeVariantTextures, type Family } from './variants';
 import { say, sfx } from './sound';
 import { ANIMALS, makeAnimalTextures } from './animals';
+import { CROPS, drawSoil, makeFarmTextures } from './farm';
 
 export class ZukanScene extends Phaser.Scene {
   constructor() {
@@ -15,9 +16,15 @@ export class ZukanScene extends Phaser.Scene {
     makeTextures(this);
     makeVariantTextures(this);
     makeAnimalTextures(this);
+    makeFarmTextures(this);
     const param = new URLSearchParams(location.search).get('zukan') || 'ambulance';
     // ?zukan=zoo は動物園の動物
     const zoo = param === 'zoo';
+    // ?zukan=farm は畑の野菜、?zukan=farm2 は なや・トラクターと、畑を並べた見本
+    if (param === 'farm' || param === 'farm2') {
+      this.farm(param === 'farm2');
+      return;
+    }
     const family = param as Family;
     const list = zoo ? ANIMALS : VARIANTS.filter((v) => v.family === family);
 
@@ -27,18 +34,18 @@ export class ZukanScene extends Phaser.Scene {
       .setOrigin(0, 0.5);
 
     // ほかのなかまへ切りかえるボタン（右上）
-    const families: string[] = [...new Set(VARIANTS.map((v) => v.family as string)), 'zoo'];
+    const families: string[] = [...new Set(VARIANTS.map((v) => v.family as string)), 'zoo', 'farm'];
     // 右はしから左へ、ボタンの幅に合わせてすき間をあけて並べる
     let right = 1260;
     [...families].reverse().forEach((f) => {
       const active = f === param;
       const b = this.add
-        .text(right, 40, f === 'zoo' ? 'どうぶつえん' : FAMILY_NAME[f as Family].replace(' なかま', ''), {
+        .text(right, 40, f === 'zoo' ? 'どうぶつえん' : f === 'farm' ? 'はたけ' : FAMILY_NAME[f as Family].replace(' なかま', ''), {
           fontFamily: 'sans-serif',
-          fontSize: '18px',
+          fontSize: '15px',
           color: active ? '#ffffff' : '#1e3a8a',
           backgroundColor: active ? '#2563eb' : '#dbeafe',
-          padding: { x: 10, y: 6 },
+          padding: { x: 8, y: 6 },
         })
         .setOrigin(1, 0.5)
         .setInteractive({ useHandCursor: true });
@@ -90,6 +97,67 @@ export class ZukanScene extends Phaser.Scene {
       c.on('pointerup', () => {
         sfx.pop();
         say(v.name);
+        this.tweens.add({ targets: img, scale: img.scale * 1.12, duration: 120, yoyo: true });
+      });
+    });
+  }
+
+  private label(x: number, y: number, text: string, size: number, color = '#0f172a'): Phaser.GameObjects.Text {
+    return this.add.text(x, y, text, { fontFamily: 'sans-serif', fontSize: `${size}px`, color, fontStyle: 'bold' }).setOrigin(0.5);
+  }
+
+  /** 畑の1マス（土と野菜） */
+  private plot(x: number, y: number, size: number, key: string): void {
+    drawSoil(this.add.graphics(), x, y, size);
+    this.add.image(x + size / 2, y + size / 2, key).setDisplaySize(size, size);
+  }
+
+  /** 畑の一覧 */
+  private farm(second: boolean): void {
+    this.add.rectangle(640, 360, 1280, 720, 0xf0f9ff);
+    this.label(640, 32, second ? 'なや・トラクターと、はたけを ならべた ところ' : 'はたけの やさい', 32);
+    this.label(1180, 32, second ? '← やさい' : 'なや・トラクター →', 18, '#1d4ed8')
+      .setInteractive({ useHandCursor: true })
+      .on('pointerup', () => (location.search = second ? '?zukan=farm' : '?zukan=farm2'));
+    if (second) {
+      this.add.graphics().fillStyle(0xffffff).fillRoundedRect(30, 70, 390, 300, 20).fillRoundedRect(30, 390, 390, 310, 20);
+      this.add.image(225, 205, 'barn-big').setDisplaySize(230, 230);
+      this.label(225, 345, 'なや', 26);
+      this.add.image(225, 530, 'tractor').setDisplaySize(290, 243.6);
+      this.label(225, 675, 'トラクター', 26);
+      // ゲームと同じ、くっつけて置いた様子
+      const T = 130;
+      this.add.graphics().fillStyle(0x9ad86b).fillRoundedRect(445, 70, 810, 630, 20);
+      const rows = [
+        ['c-tomato-2', 'c-eggplant-2', 'c-corn-2', 'c-strawberry-2'],
+        ['c-watermelon-2', 'c-pumpkin-2', 'c-cabbage-2', 'c-carrot-2'],
+        ['c-daikon-2', 'c-sweetpotato-2', 'c-tomato-1', 'c-corn-0'],
+      ];
+      rows.forEach((row, j) => row.forEach((k, i) => this.plot(600 + i * T, 95 + j * T, T, k)));
+      this.add.graphics().lineStyle(5, 0x5f3b20).strokeRect(600, 95, T * 4, T * 3);
+      this.add.graphics().fillStyle(0x6b7280).fillRect(445, 550, 810, 120).fillStyle(0xffffff).fillRect(500, 607, 60, 6).fillRect(640, 607, 60, 6).fillRect(1000, 607, 60, 6).fillRect(1140, 607, 60, 6);
+      this.add.image(850, 600, 'tractor').setDisplaySize(130, 109);
+      this.add.image(520, 480, 'barn-big').setDisplaySize(T, T);
+      return;
+    }
+    CROPS.forEach((c, i) => {
+      const x = 20 + (i % 2) * 625;
+      const y = 62 + Math.floor(i / 2) * 131;
+      const bg = this.add.graphics();
+      bg.fillStyle(0xffffff).fillRoundedRect(x, y, 612, 125, 14);
+      bg.lineStyle(3, c.checked ? 0x22c55e : 0xf59e0b).strokeRoundedRect(x, y, 612, 125, 14);
+      this.label(x + 68, y + 44, String(i + 1), 24, '#64748b');
+      const n = this.label(x + 68, y + 76, c.label, 22);
+      if (n.width > 122) n.setScale(122 / n.width);
+      [0, 1, 2].forEach((st) => {
+        this.plot(x + 138 + st * 113, y + 4, 98, `${c.key}-${st}`);
+        this.label(x + 187 + st * 113, y + 113, ['1日目 め', '2日目 はっぱ', '3日目 とれる'][st], 14, '#475569');
+      });
+      const img = this.add.image(x + 545, y + 53, c.key).setDisplaySize(100, 100);
+      this.label(x + 545, y + 113, 'とった ところ', 14, '#475569');
+      this.add.zone(x, y, 612, 125).setOrigin(0).setInteractive({ useHandCursor: true }).on('pointerup', () => {
+        sfx.pop();
+        say(c.name);
         this.tweens.add({ targets: img, scale: img.scale * 1.12, duration: 120, yoyo: true });
       });
     });

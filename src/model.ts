@@ -2,6 +2,7 @@
 import type { MissionType, Progresses } from './missions';
 import { VARIANTS, type Family } from './variants';
 import { ANIMALS } from './animals';
+import { CROPS } from './farm';
 
 // 地図は広い「世界」。はじめは まんなかの 8×6 マスだけが使えて、問題をクリアすると広がる
 export const COLS = 24;
@@ -27,6 +28,8 @@ export type Building =
   | 'pier'
   | 'zoo' // 動物園の入口
   | 'animal' // 動物園の動物のマス（1マスに1匹。となりどうしで柵がつながる）
+  | 'barn' // なや（トラクターが帰る）
+  | 'crop' // 畑のマス（1マスに1種類。となりどうしで土がつながる）
   | null;
 export type Layer = 'road' | 'rail';
 export type Shape = 'straight' | 'curve' | 'tee' | 'cross';
@@ -79,9 +82,11 @@ export interface Tile {
   parked?: boolean; // 古い保存データの名残。読みこむときに garage に直す
   dug?: boolean; // 川のカードで足した川（カードに戻せる）
   animal?: string; // 動物のマスにいる動物（絵のキー）
+  crop?: string; // 畑のマスの野菜（絵のキー）
+  cropDay?: string; // 植えた日（とったら、とった日）。ここからの日数で育つ
 }
 
-export type VehicleKind = 'car' | 'bus' | 'train' | 'fire' | 'ambulance' | 'police' | 'boat';
+export type VehicleKind = 'car' | 'bus' | 'train' | 'fire' | 'ambulance' | 'police' | 'boat' | 'tractor';
 export type TrackKind = 'road' | 'roadCurve' | 'roadTee' | 'roadCross' | 'rail' | 'railCurve' | 'railTee' | 'roadBridge' | 'railBridge';
 export type CardKind =
   | TrackKind
@@ -99,6 +104,8 @@ export type CardKind =
   | 'pier'
   | 'zoo'
   | 'animal'
+  | 'barn'
+  | 'crop'
   | VehicleKind;
 export type Category = 'track' | 'building' | 'vehicle';
 
@@ -156,6 +163,9 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   pier: { name: 'ふなつきば', uses: 1, category: 'building' },
   zoo: { name: 'どうぶつえん', uses: 1, category: 'building' },
   animal: { name: 'どうぶつ', uses: 1, category: 'building' },
+  barn: { name: 'なや', uses: 1, category: 'building' },
+  crop: { name: 'やさい', uses: 2, category: 'building' },
+  tractor: { name: 'トラクター', uses: 1, category: 'vehicle' },
   car: { name: 'くるま', uses: 1, category: 'vehicle' },
   bus: { name: 'バス', uses: 1, category: 'vehicle' },
   train: { name: 'でんしゃ', uses: 1, category: 'vehicle' },
@@ -401,6 +411,8 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
     case 'pier':
     case 'zoo':
     case 'animal':
+    case 'barn':
+    case 'crop':
       return tile.ground === 'grass' && !tile.road && !tile.rail && tile.building === null;
     case 'river':
       // 川は、何もない草のマスに（となりに川があるかは canPlaceInTown で見る）
@@ -447,14 +459,17 @@ export function rotateTile(tile: Tile): boolean {
   return true;
 }
 
-// 出動する乗り物（消防車・パトカー）と、その乗り物が入る建物
-// 救急車は消防署で待機する
-export type Responder = 'fire' | 'police' | 'ambulance';
-export const RESPONDERS: Responder[] = ['fire', 'police', 'ambulance'];
-export const STATION_OF: Record<Responder, 'firestation' | 'policestation'> = {
+// 事件で出動する乗り物（消防車・パトカー・救急車）
+export type Incident = 'fire' | 'police' | 'ambulance';
+// 自分の建物に帰る乗り物（事件で出動する車と、トラクター）と、その乗り物が入る建物
+// 救急車は消防署で待機する。トラクターは なやに帰るが、事件には出動しない
+export type Responder = Incident | 'tractor';
+export const RESPONDERS: Responder[] = ['fire', 'police', 'ambulance', 'tractor'];
+export const STATION_OF: Record<Responder, 'firestation' | 'policestation' | 'barn'> = {
   fire: 'firestation',
   police: 'policestation',
   ambulance: 'firestation',
+  tractor: 'barn',
 };
 export const isResponder = (kind: CardKind): kind is Responder => (RESPONDERS as CardKind[]).includes(kind);
 /** その建物に入る乗り物の一覧。消防署・警察署でなければ空 */
@@ -478,6 +493,8 @@ export function skinName(skin: string): string {
   if ((CARD_INFO as Record<string, unknown>)[skin]) return CARD_INFO[skin as CardKind].name;
   const animal = ANIMALS.find((a) => a.key === skin);
   if (animal) return animal.name;
+  const crop = CROPS.find((c) => c.key === skin);
+  if (crop) return crop.name;
   return VARIANTS.find((x) => x.key === skin)?.name ?? '';
 }
 /** 1つの建物に入れられる車の数 */
@@ -500,9 +517,19 @@ export const levelOf = (tile: Tile) => tile.level ?? 1;
 
 /** kind の建物を、このマスの建物に重ねてパワーアップできるか */
 export function canMerge(kind: CardKind, tile: Tile): boolean {
-  // 動物園の入口と動物は重ねない（動物はとなりに並べて広げる）
-  if (kind === 'zoo' || kind === 'animal') return false;
+  // 動物園・畑の物は重ねない（動物や野菜は、となりに並べて広げる）
+  if (kind === 'zoo' || kind === 'animal' || kind === 'barn' || kind === 'crop') return false;
   return !tile.off && tile.building !== null && tile.building === kind && levelOf(tile) < MAX_BUILDING_LEVEL;
+}
+
+/** 畑のマスの育ちぐあい（0 芽、1 葉っぱ、2 実がなって とれる）。1日に1つ進み、実がなったら そのまま待つ */
+export function cropStage(tile: Tile, today: string): 0 | 1 | 2 {
+  const day = (s: string) => {
+    const [y, m, d] = s.split('-').map(Number);
+    return Date.UTC(y, m - 1, d) / 86400000;
+  };
+  const n = day(today) - day(tile.cropDay ?? today);
+  return n >= 2 ? 2 : n >= 1 ? 1 : 0;
 }
 
 /** 車のいない おうちには、車を止められる */

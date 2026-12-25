@@ -792,7 +792,9 @@ export class MissionScene extends Phaser.Scene {
       this.burst(640, 440, 0xfacc15, 16);
       const n = present.items.length;
       present.items.forEach((it, i) => {
-        const x = 640 + (i - (n - 1) / 2) * 330;
+        // 4つ以上は、画面に収まるように少し小さく並べる
+        const step = Math.min(330, 1240 / n);
+        const x = 640 + (i - (n - 1) / 2) * step;
         const c = this.add.container(640, 440).setScale(0.2);
         const bg = this.add.graphics();
         bg.fillStyle(0xffffff).fillRoundedRect(-150, -130, 300, 260, 26);
@@ -808,7 +810,7 @@ export class MissionScene extends Phaser.Scene {
         c.on('pointerup', fly);
         this.layer.add(c);
         items.push(c);
-        this.tweens.add({ targets: c, x, y: 450, scale: 1, duration: 500, delay: 200 + i * 150, ease: 'Back.easeOut' });
+        this.tweens.add({ targets: c, x, y: 450, scale: step / 330, duration: 500, delay: 200 + i * 150, ease: 'Back.easeOut' });
       });
       this.time.delayedCall(600, () => say(present.words, true));
       this.time.delayedCall(6000, fly);
