@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#bfe6ff" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./icon.svg" />
+    <title>Tiny Transit</title>
+    <script type="module" crossorigin src="./assets/index-BF9krM48.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BmpdPaz4.css">
+  </head>
+  <body>
+    <div id="game"></div>
+
+    <!-- 最初のタップで音を有効にする（iOS は操作なしに音を鳴らせない） -->
+    <button id="start" aria-label="はじめる">
+      <svg viewBox="0 0 100 100" width="160" height="160" aria-hidden="true">
+        <circle cx="50" cy="50" r="46" fill="#ffffff" />
+        <path d="M40 30 L72 50 L40 70 Z" fill="#22c55e" />
+      </svg>
+      <!-- 声のクレジット（VOICEVOX の決まりで、見つけられる場所に書く） -->
+      <span class="credit">こえ：VOICEVOX:ずんだもん ／ えいごの こえ：Piper（LJ Speech）</span>
+    </button>
+    <!-- 保護者用：遊んだ記録を、リンクにして ほかの端末へ送る（長押しで動く） -->
+    <div id="transfer">きろくを おくる（ながおし）</div>
+    <div id="transfer-box">
+      <p>このリンクを コピーして、うつしたい端末で ひらいてください</p>
+      <textarea readonly rows="4"></textarea>
+      <div><button class="copy">コピー</button><button class="close">とじる</button></div>
+    </div>
+
+    <!-- 縦向きのときは「よこにしてね」を絵で伝える -->
+    <div id="rotate" aria-hidden="true">
+      <svg viewBox="0 0 120 120" width="180" height="180">
+        <rect x="38" y="18" width="44" height="76" rx="8" fill="#ffffff" stroke="#334155" stroke-width="4" />
+        <path d="M96 62 a34 34 0 0 1 -34 34" fill="none" stroke="#f59e0b" stroke-width="7" stroke-linecap="round" />
+        <path d="M54 88 L66 96 L56 106" fill="none" stroke="#f59e0b" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </div>
+
+  </body>
+</html>
