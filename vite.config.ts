@@ -11,6 +11,7 @@ function voiceMissing(): Plugin {
     name: 'voice-missing',
     configureServer(server) {
       server.middlewares.use('/__voice-missing', (req, res) => {
+        req.setEncoding('utf8'); // かなが 途中で切れて文字化けしないように
         let body = '';
         req.on('data', (c) => (body += c));
         req.on('end', () => {
@@ -35,6 +36,7 @@ function voiceMissing(): Plugin {
       });
       // 話す文の一覧（src/voiceList.ts が作る）を voice/phrases.json に書く
       server.middlewares.use('/__voice-list', (req, res) => {
+        req.setEncoding('utf8'); // かなが 途中で切れて文字化けしないように
         let body = '';
         req.on('data', (c) => (body += c));
         req.on('end', () => {
