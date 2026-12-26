@@ -135,7 +135,8 @@ export interface SaveData {
   view?: { x: number; y: number }; // 見えている場所の左上のマス
   day?: { date: string; done: number; asleep?: boolean }; // きょう（朝4時で切りかわる）クリアした問題の回数と、まちが眠ったか
   families?: Partial<Record<Family, string>>; // 手に入れた なかま と、その日付（事件は次の日から起きる）
-  clears?: number; // まちを広げるためにためた、問題をクリアした回数
+  stamps?: number; // まちを広げるためのスタンプの数
+  stampDay?: string; // 最後にスタンプをもらった日（1日1個まで）
   owned?: string[]; // プレゼントでもらった なかまの車（絵のキー）
 }
 
@@ -310,8 +311,8 @@ export function growMap(tiles: Tile[], dir: Dir): boolean {
   return true;
 }
 
-/** まちを1回広げるのに必要な、問題をクリアする回数。置いた物の数は関係ない */
-export const GROW_CLEARS = 3;
+/** まちを1回広げるのに必要なスタンプの数。1日の問題をぜんぶクリアした日に1個もらえるので、毎日遊ぶと1週間に1回 */
+export const GROW_STAMPS = 7;
 
 /** まちを まだ どこかの向きに広げられるか */
 export function hasRoomToGrow(tiles: Tile[]): boolean {

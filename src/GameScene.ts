@@ -16,7 +16,7 @@ import {
   DIR_LIST,
   VIEW_COLS,
   VIEW_ROWS,
-  GROW_CLEARS,
+  GROW_STAMPS,
   hasRoomToGrow,
   growMap,
   growCount,
@@ -153,7 +153,7 @@ const DUSK_ALPHA = 0.26;
 const WAKE_HOLD_MS = 3000;
 // もどすボタンの下（左の「ひろげる」ボタンと重ならない高さ）
 const SUN = { x: 60, y: 218 };
-// 左の「ひろげる」ボタンと、星のボタンのあいだ。あと何回クリアすると まちを広げられるか
+// 左の「ひろげる」ボタンと、星のボタンのあいだ。あと何個スタンプをためると まちを広げられるか
 const GROW_METER = { x: 60, y: 478, w: 100, h: 108 };
 // 「きょうは おしまいに する？」の、2つの絵のボタン
 const ASK = { play: { x: 465, y: 395 }, sleep: { x: 815, y: 395 }, w: 300, h: 290 };
@@ -389,7 +389,8 @@ export class GameScene extends Phaser.Scene {
   private sleepSaidAt = -99999;
   private wakeHold: Phaser.Time.TimerEvent | null = null;
   private growHintSaid = false;
-  private clears = 0; // まちを広げるためにためた、クリアの回数（広げると GROW_CLEARS 回ぶん減る）
+  private stamps = 0; // まちを広げるためのスタンプ（広げると GROW_STAMPS 個減る）
+  private stampDay = ''; // 最後にスタンプをもらった日
   private growGfx!: Phaser.GameObjects.Graphics;
   private growText!: Phaser.GameObjects.Text;
   // なかま（消防車のなかま など）と、プレゼントでもらった車
@@ -431,8 +432,9 @@ export class GameScene extends Phaser.Scene {
       else for (const c of this.hand) delete c.gift;
       this.families = saved.families ?? {};
       this.owned = saved.owned ?? [];
-      // 回数で広がるようになる前の記録は、すぐ1回広げられるようにしておく
-      this.clears = saved.clears ?? GROW_CLEARS;
+      // スタンプで広がるようになる前の記録は、すぐ1回広げられるようにしておく
+      this.stamps = saved.stamps ?? GROW_STAMPS;
+      this.stampDay = saved.stampDay ?? '';
     } else {
       this.tiles = createMap();
       this.hand = firstHand();
@@ -1118,7 +1120,8 @@ export class GameScene extends Phaser.Scene {
       day: { date: this.dayDate, done: this.missionsDone, asleep: this.sleeping || undefined },
       families: this.families,
       owned: this.owned,
-      clears: this.clears,
+      stamps: this.stamps,
+      stampDay: this.stampDay || undefined,
     };
   }
 
@@ -1995,14 +1998,14 @@ export class GameScene extends Phaser.Scene {
     this.applyView(true);
   }
 
-  /** 矢印ボタンの役目。まだ先が見えるなら動かす、はしまで来ていて、問題をクリアした回数がたまっていたら広げる */
+  /** 矢印ボタンの役目。まだ先が見えるなら動かす、はしまで来ていて、スタンプがたまっていたら広げる */
   private arrowState(dir: Dir): 'move' | 'grow' | null {
     const r = regionOf(this.tiles);
     const v = this.view;
     const canMove =
       dir === 'left' ? v.x > r.x0 : dir === 'right' ? v.x + VIEW_COLS - 1 < r.x1 : dir === 'up' ? v.y > r.y0 : v.y + VIEW_ROWS - 1 < r.y1;
     if (canMove) return 'move';
-    if (grownRegion(r, dir) && this.clears >= GROW_CLEARS) return 'grow';
+    if (grownRegion(r, dir) && this.stamps >= GROW_STAMPS) return 'grow';
     return null;
   }
 
@@ -2093,7 +2096,7 @@ export class GameScene extends Phaser.Scene {
     const typesBefore = unlockedTypes(growCount(this.tiles)).length;
     if (!growMap(this.tiles, dir)) return;
     const newTypes = unlockedTypes(growCount(this.tiles)).length > typesBefore;
-    this.clears = Math.max(0, this.clears - GROW_CLEARS);
+    this.stamps = Math.max(0, this.stamps - GROW_STAMPS);
     this.growHintSaid = false;
     this.drawGrowMeter();
     // 広げる前には「もどす」で戻れないようにする
@@ -3341,7 +3344,7 @@ export class GameScene extends Phaser.Scene {
     g.lineStyle(3, 0xffffff, 0.9).strokeRoundedRect(x - 44, y - 56, 88, 112, 18);
   }
 
-  // ───────────────────────── あと何回で広げられるか
+  // ───────────────────────── 広げるためのスタンプ
 
   private createGrowMeter(): void {
     this.growGfx = this.add.graphics().setDepth(1000);
@@ -3352,12 +3355,12 @@ export class GameScene extends Phaser.Scene {
     this.drawGrowMeter();
   }
 
-  /** 小さなまちと＋の絵、クリアした回数の丸、「あと 〇かい」。これ以上広げられないときは出さない */
+  /** 小さなまちと＋の絵、スタンプの丸、「あと 〇にち」。これ以上広げられないときは出さない */
   private drawGrowMeter(): void {
     const g = this.growGfx;
     const { x, y, w, h } = GROW_METER;
     const room = hasRoomToGrow(this.tiles);
-    const left = Math.max(0, GROW_CLEARS - this.clears);
+    const left = Math.max(0, GROW_STAMPS - this.stamps);
     g.clear();
     this.growText.setVisible(room);
     if (!room) return;
@@ -3371,12 +3374,36 @@ export class GameScene extends Phaser.Scene {
     g.fillStyle(ready ? 0x22c55e : 0xffffff).fillTriangle(x - 26, y - 29, x - 8, y - 29, x - 17, y - 39).fillRect(x - 23, y - 29, 12, 9);
     g.fillStyle(ink, 0.35).fillRoundedRect(x + 2, y - 44, 30, 30, 6);
     g.fillStyle(ink).fillRect(x + 15, y - 37, 4, 16).fillRect(x + 9, y - 31, 16, 4);
-    for (let i = 0; i < GROW_CLEARS; i++) {
-      const cx = x + (i - (GROW_CLEARS - 1) / 2) * 27;
-      g.fillStyle(ready ? 0xffffff : 0xd1fae5).fillCircle(cx, y + 7, 10);
-      if (i < this.clears) g.fillStyle(0xf59e0b).fillCircle(cx, y + 7, 8);
+    for (let i = 0; i < GROW_STAMPS; i++) {
+      const p = this.stampPos(i);
+      g.fillStyle(ready ? 0xffffff : 0xd1fae5).fillCircle(p.x, p.y, 8.5);
+      if (i < this.stamps) g.fillStyle(0xf59e0b).fillCircle(p.x, p.y, 7);
     }
-    this.growText.setText(ready ? 'できるよ！' : `あと ${left}かい`).setColor(ready ? '#ffffff' : '#166534');
+    this.growText.setText(ready ? 'できるよ！' : `あと ${left}にち`).setColor(ready ? '#ffffff' : '#166534');
+  }
+
+  /** 札の中の、i 番目のスタンプの場所（上の段に4つ、下の段に3つ） */
+  private stampPos(i: number): { x: number; y: number } {
+    const top = i < 4;
+    return { x: GROW_METER.x + (top ? i - 1.5 : i - 5) * 21, y: GROW_METER.y + (top ? -3 : 15) };
+  }
+
+  /** きょうの問題をぜんぶクリアしたら、スタンプを1個。1日1個まで。もらえたら true */
+  private addStamp(): boolean {
+    if (this.stampDay === this.dayDate || !hasRoomToGrow(this.tiles)) return false;
+    this.stampDay = this.dayDate;
+    this.stamps++;
+    this.drawGrowMeter();
+    if (this.stamps <= GROW_STAMPS) {
+      // 大きなスタンプが、ぽんと押される
+      const p = this.stampPos(this.stamps - 1);
+      const dot = this.inLayer('ui', () => this.add.circle(p.x, p.y, 7, 0xf59e0b).setStrokeStyle(2, 0xffffff).setDepth(1002));
+      this.tweens.add({ targets: dot, scale: { from: 5, to: 1 }, alpha: { from: 0.3, to: 1 }, duration: 700, ease: 'Bounce.easeOut', onComplete: () => dot.destroy() });
+    }
+    // 広げられるようになったことは、countMission でまとめて言う
+    this.growHintSaid = true;
+    this.updateArrows();
+    return true;
   }
 
   private hitGrowMeter(px: number, py: number): boolean {
@@ -3385,15 +3412,23 @@ export class GameScene extends Phaser.Scene {
 
   private growWords(): string {
     if (!hasRoomToGrow(this.tiles)) return '';
-    const left = GROW_CLEARS - this.clears;
+    const left = GROW_STAMPS - this.stamps;
     if (left <= 0) return 'みどりの ボタンで まちを ひろげられるよ';
-    return left === 1 ? 'あと いっかい クリアしたら、まちを ひろげられるよ' : 'あと にかい クリアしたら、まちを ひろげられるよ';
+    return [
+      'スタンプ あと いっこで、まちを ひろげられるよ',
+      'スタンプ あと にこで、まちを ひろげられるよ',
+      'スタンプ あと さんこで、まちを ひろげられるよ',
+      'スタンプ あと よんこで、まちを ひろげられるよ',
+      'スタンプ あと ごこで、まちを ひろげられるよ',
+      'スタンプ あと ろっこで、まちを ひろげられるよ',
+      'スタンプ あと ななこで、まちを ひろげられるよ',
+    ][left - 1];
   }
 
   /** 札をさわったら、声で教える。広げられるのに緑のボタンが見えていなければ、見える所まで動く */
   private onGrowMeter(): void {
     sfx.select();
-    if (this.clears >= GROW_CLEARS && ![...this.arrows.values()].some((a) => a.state === 'grow')) {
+    if (this.stamps >= GROW_STAMPS && ![...this.arrows.values()].some((a) => a.state === 'grow')) {
       const r = regionOf(this.tiles);
       const dir = DIR_LIST.find((d) => grownRegion(r, d));
       if (dir === 'left') this.view.x = r.x0;
@@ -3404,22 +3439,16 @@ export class GameScene extends Phaser.Scene {
       this.applyView(true);
       this.save();
     }
-    say(GROW_CLEARS - this.clears >= 3 ? 'あと さんかい クリアしたら、まちを ひろげられるよ' : this.growWords());
+    say(this.growWords());
   }
 
-  /** 問題を1回クリアした。grew は、まちを広げる問題だったとき（次に広げる回数には数えない） */
+  /** 問題を1回クリアした。grew は、まちを広げる問題だったとき（「まちが ひろがったよ！」のあとに話す） */
   private countMission(grew = false): void {
     this.missionsDone++;
     this.drawSunMeter();
-    if (!grew) {
-      this.clears++;
-      this.drawGrowMeter();
-      // 広げられるようになったことは、下でまとめて言う
-      this.growHintSaid = true;
-      this.updateArrows();
-    }
+    const stamped = this.missionsDone >= MISSIONS_PER_DAY && this.addStamp();
     this.save();
-    const words = grew ? [] : [this.growWords()];
+    const words = stamped ? ['きょうの スタンプを もらったよ', this.growWords()] : [];
     if (this.missionsDone === MISSIONS_PER_DAY - 1) {
       words.push(this.todaysPresent() ? 'つぎの もんだいを クリアしたら、プレゼントが もらえるよ' : 'つぎで、きょうの もんだいは おしまいだよ');
     } else if (this.missionsDone >= MISSIONS_PER_DAY && !this.evening) {
@@ -3590,11 +3619,11 @@ export class GameScene extends Phaser.Scene {
     say('そろそろ おやすみの じかんだよ。おわる ときは、おつきさまを おしてね');
   }
 
-  /** 夕方か夜のまま開きっぱなしで次の日（朝4時）になったら、朝にする */
+  /** 開きっぱなしで次の日（朝4時）になったら、朝にする */
   private checkNewDay(): void {
     if (this.time.now < this.dateCheckAt) return;
     this.dateCheckAt = this.time.now + 3000;
-    if ((this.evening || this.sleeping) && !this.busy() && today() !== this.dayDate) this.wakeUp();
+    if (!this.busy() && !this.incidents.size && today() !== this.dayDate) this.wakeUp();
   }
 
   /** 月のボタンを押した：終わりにするか、本人に聞く */
@@ -3776,7 +3805,6 @@ export class GameScene extends Phaser.Scene {
 
   /** 朝になる（保護者が月を長押ししたときと、開いたまま次の日になったとき） */
   private wakeUp(): void {
-    if (!this.sleeping && !this.evening) return;
     for (const o of this.nightObjs) o.destroy();
     this.nightObjs = [];
     for (const v of this.vehicles) {
