@@ -1,10 +1,14 @@
 // ミッションの問題づくりと、難しさの自動調整。描画には依存しない。
 
+import { englishQuestion, isEnglish } from './english';
+
 export type MissionType =
   | 'color'
   | 'count'
   | 'shadow'
-  | 'english'
+  | 'english' // 英語：のりもの
+  | 'enAnimal' // 英語：どうぶつ
+  | 'enVeg' // 英語：やさい
   | 'diff'
   | 'pair'
   | 'match'
@@ -21,8 +25,8 @@ export type MissionType =
  */
 export const UNLOCK_TIERS: MissionType[][] = [
   ['color', 'count', 'shadow'],
-  ['english', 'diff', 'pair'],
-  ['match', 'size', 'pattern'],
+  ['english', 'diff', 'enAnimal', 'pair'],
+  ['match', 'enVeg', 'size', 'pattern'],
   ['order', 'half', 'sound'],
   ['maze'],
 ];
@@ -48,12 +52,14 @@ export function growPlan(unlocked: MissionType[], graduated: MissionType[]): Mis
   return Array.from({ length: GROW_QUESTIONS }, (_, i) => chosen[i % chosen.length]);
 }
 export const MAX_LEVEL = 4;
-// 色（5段目は英語で色と乗り物を聞く）と、かげは5段目まである
+// 色（5段目は英語で色と乗り物を聞く）・かげ・英語は5段目まである
 export const MAX_LEVELS: Record<MissionType, number> = {
   color: 5,
   count: 4,
   shadow: 5,
-  english: 4,
+  english: 5,
+  enAnimal: 5,
+  enVeg: 5,
   diff: 4,
   pair: 4,
   match: 4,
@@ -84,6 +90,8 @@ export function defaultProgress(): Progresses {
     count: p(),
     shadow: p(),
     english: first(),
+    enAnimal: first(),
+    enVeg: first(),
     diff: first(),
     pair: first(),
     match: first(),
@@ -94,6 +102,11 @@ export function defaultProgress(): Progresses {
     sound: first(),
     maze: first(),
   };
+}
+
+/** いま進める、いちばん上の段。英語の やさいの4段目からは動物の名前も使うので、どうぶつが3段目を終わるまで待つ */
+export function levelCap(type: MissionType, progress: Progresses): number {
+  return type === 'enVeg' && progress.enAnimal.level < 4 ? 3 : MAX_LEVELS[type];
 }
 
 /**
@@ -118,7 +131,10 @@ export function recordAnswer(p: Progress, firstTry: boolean, max = MAX_LEVEL): P
 export type Choice =
   | { kind: 'vehicle'; vehicle: 'car' | 'bus'; color: number; scale?: number; half?: 'left' | 'right' } // 色つきの車・バス
   | { kind: 'number'; n: number } // 数（点と数字）
-  | { kind: 'thing'; key: string; scale?: number; half?: 'left' | 'right' }; // 乗り物・建物の絵
+  | { kind: 'thing'; key: string; scale?: number; half?: 'left' | 'right' } // 乗り物・建物の絵
+  // 2つの絵を組み合わせた場面。ride：1つめが2つめに乗る、hold：1つめが2つめを持つ、pair：ならぶ
+  | { kind: 'scene'; pose: 'ride' | 'hold' | 'pair'; keys: [string, string] }
+  | { kind: 'group'; key: string; n: number; size?: 'big' | 'small'; color?: number }; // 同じ絵が n こ
 
 export type SoundName = 'honk' | 'busbell' | 'train' | 'police' | 'ambulance' | 'firebell';
 
@@ -147,6 +163,13 @@ export interface Question {
   // en のうち、強く・ゆっくり読んで、画面に大きく出すことば（色と乗り物の名前）
   enKey?: Array<{ text: string }>;
   enAnswer?: string; // 正解したときに英語で読む名前（「Fire engine!」など）
+  // ── 英語の問題（english.ts）だけで使う
+  intro?: boolean; // say のすぐあとに、英語の名前を読んで教える
+  hint?: string; // はじめから出す かげの絵
+  lateHint?: string; // 1回まちがえたら出す かげの絵
+  retry?: string[]; // まちがえたときに、ゆっくり読みなおす言葉
+  enPlain?: boolean; // enAnswer を、ふつうの速さで読む（文のとき）
+  words?: string[]; // 覚えた数をかぞえる言葉
   choices: Choice[];
   answer: number; // choices の何番目が正解か
   pair?: [number, number]; // ペアさがしの正解（この2つをどちらも選ぶ）
@@ -389,41 +412,6 @@ function shadowQuestion(level: number): Question {
             ? 'くるりん！ ひっくりかえった かげは どれかな？'
             : 'よく みてね。この かげは どれかな？',
     choices: list.map((key) => ({ kind: 'thing', key })),
-    answer,
-  };
-}
-
-// ───────────────────────── えいご（乗り物・はたらく車の名前）
-
-const EN_THINGS: Array<{ key: string; en: string; work: boolean }> = [
-  { key: 'car', en: 'car', work: false },
-  { key: 'bus', en: 'bus', work: false },
-  { key: 'train', en: 'train', work: false },
-  { key: 'fire', en: 'fire engine', work: true },
-  { key: 'ambulance', en: 'ambulance', work: true },
-  { key: 'police', en: 'police car', work: true },
-];
-
-/**
- * 英語で名前を聞いて、絵から選ぶ。
- * 1段目は2つ、2段目は3つ、3段目は4つから。4段目は、はたらく車（Fire engine など）だけを聞き、選択肢もはたらく車を多くする。
- */
-function englishQuestion(level: number): Question {
-  const n = level === 1 ? 2 : level === 2 ? 3 : 4;
-  const pool = level >= 4 ? EN_THINGS.filter((t) => t.work) : EN_THINGS;
-  const target = pick(pool);
-  const rest = EN_THINGS.filter((t) => t !== target);
-  // 4段目は、ほかの はたらく車2つと、ふつうの乗り物1つ
-  const others = level >= 4 ? [...rest.filter((t) => t.work), ...pickDistinct(rest.filter((t) => !t.work), 1)] : pickDistinct(rest, n - 1);
-  const { list, answer } = arrange(target, others);
-  return {
-    type: 'english',
-    prompt: { kind: 'listen' },
-    say: target.work ? 'はたらく くるまを えいごで きくよ' : 'えいごで きくよ',
-    en: `Where is the ${target.en}?`,
-    enKey: [{ text: target.en }],
-    enAnswer: `${target.en}!`,
-    choices: list.map((t) => ({ kind: 'thing', key: t.key })),
     answer,
   };
 }
@@ -856,7 +844,7 @@ function makeQuestionOnce(type: MissionType, level: number): Question {
   if (type === 'diff') return diffQuestion(lv);
   if (type === 'pair') return pairQuestion(lv);
   if (type === 'match') return matchQuestion(lv);
-  if (type === 'english') return englishQuestion(lv);
+  if (isEnglish(type)) return englishQuestion(type, lv);
   if (type === 'color') return colorQuestion(lv);
   if (type === 'count') return countQuestion(lv);
   return shadowQuestion(lv);

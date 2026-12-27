@@ -73,7 +73,8 @@ import {
   type VehicleKind,
 } from './model';
 import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
-import { say as rawSay, sfx as rawSfx } from './sound';
+import { say as rawSay, sayBoth, sfx as rawSfx } from './sound';
+import { englishName, englishScores, setEnglishScores } from './english';
 
 /** 問題をやっている間は、まちの音（効果音・読み上げ）を鳴らさない。問題の声が聞き取りにくくなるため */
 let townQuiet = false;
@@ -87,6 +88,7 @@ import {
   MAX_LEVELS,
   QUESTIONS_PER_MISSION,
   defaultProgress,
+  levelCap,
   growPlan,
   nextMissionType,
   recordAnswer,
@@ -427,10 +429,12 @@ export class GameScene extends Phaser.Scene {
       this.hand = normalizeStock(saved.hand);
       this.progress = { ...defaultProgress(), ...saved.progress };
       this.graduated = saved.graduated ?? [];
-      // かげの段を作りなおす前の記録は、新しい2段目から。卒業も取り消す
+      setEnglishScores(saved.english ?? {});
+      // かげと英語の段を作りなおす前の記録は、かげは新しい2段目、英語は1段目から。卒業も取り消す
       if ((saved.quiz ?? 1) < 2) {
         this.progress.shadow = defaultProgress().shadow;
-        this.graduated = this.graduated.filter((t) => t !== 'shadow');
+        this.progress.english = defaultProgress().english;
+        this.graduated = this.graduated.filter((t) => t !== 'shadow' && t !== 'english');
       }
       if (saved.day?.date === this.dayDate) this.missionsDone = saved.day.done;
       // 次の日になったら、きのうのプレゼントは ふつうのカード
@@ -730,7 +734,7 @@ export class GameScene extends Phaser.Scene {
       else if (v.kind === 'boat') sfx.boat();
       else if (isResponder(v.kind)) sirenOf(v.kind)();
       else sfx.honk();
-      say(skinName(v.skin ?? v.kind));
+      sayBoth(skinName(v.skin ?? v.kind), englishName(v.skin ?? v.kind));
       return;
     }
     if (!tile) return;
@@ -740,14 +744,14 @@ export class GameScene extends Phaser.Scene {
       // 動物をさわると、ぴょんと はねて名前
       this.hop(sprite);
       sfx.pop();
-      say(animalName(t.animal));
+      sayBoth(animalName(t.animal), t.animal && englishName(t.animal));
       return;
     }
     if (sprite && t.building === 'crop') {
       // 実がなった畑は とれる。まだのときは、水をあげる
       if (cropStage(t, this.dayDate) === 2) {
         this.harvest(tile.i);
-        say(`${cropOf(t.crop).name}！`);
+        sayBoth(`${cropOf(t.crop).name}！`, englishName(cropOf(t.crop).key));
       } else this.waterCrop(tile.i, sprite);
       return;
     }
@@ -1122,6 +1126,7 @@ export class GameScene extends Phaser.Scene {
       progress: this.progress,
       graduated: this.graduated,
       quiz: 2,
+      english: englishScores(),
       view: { ...this.view },
       day: { date: this.dayDate, done: this.missionsDone, asleep: this.sleeping || undefined },
       families: this.families,
@@ -3878,7 +3883,7 @@ export class GameScene extends Phaser.Scene {
       },
       plan,
       // 広げる問題は、いまの段より1段上（いちばん上の段まで）
-      levelOf: (type) => Math.min(MAX_LEVELS[type], this.progress[type].level + (grow ? 1 : 0)),
+      levelOf: (type) => Math.min(levelCap(type, this.progress), this.progress[type].level + (grow ? 1 : 0)),
       harder: !!grow,
       onGrow: grow
         ? () => {
@@ -3891,7 +3896,7 @@ export class GameScene extends Phaser.Scene {
         : undefined,
       rewards: grow ? [] : rewardChoices(this.tiles, this.missingForIncident()),
       onAnswer: (type, firstTry, level) => {
-        this.progress[type] = recordAnswer(this.progress[type], firstTry, MAX_LEVELS[type]);
+        this.progress[type] = recordAnswer(this.progress[type], firstTry, levelCap(type, this.progress));
         // 広げる問題で、いちばん上の段をクリアしたら卒業（もう広げる問題には出ない）
         if (grow && level >= MAX_LEVELS[type] && !this.graduated.includes(type)) this.graduated.push(type);
         this.save();

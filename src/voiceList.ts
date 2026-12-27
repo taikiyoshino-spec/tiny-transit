@@ -11,6 +11,7 @@ import { splitSentences } from './sound';
 import { FAMILY_NAME, VARIANTS } from './variants';
 import { ANIMALS } from './animals';
 import { CROPS } from './farm';
+import { englishPhrases, isEnglish } from './english';
 
 // トラクターは事件に出動しないので、ここには入れない（下の「畑」で足す）
 const RESPONDERS = ['fire', 'police', 'ambulance'] as const;
@@ -90,7 +91,11 @@ export function collectPhrases(): { ja: string[]; en: string[] } {
   addJa(`さきに ${name('barn')}を おいてね`);
 
   // 6. 問題：それぞれの段で たくさん作って、出てくる文を集める
+  const english = englishPhrases();
+  english.ja.forEach(addJa);
+  for (const t of english.en) en.add(t.startsWith('*') ? t : norm(t));
   for (const type of Object.keys(MAX_LEVELS) as MissionType[]) {
+    if (isEnglish(type)) continue; // 上で、ぜんぶ書き出してある
     for (let lv = 1; lv <= MAX_LEVELS[type]; lv++) {
       for (let i = 0; i < 600; i++) {
         const q = makeQuestion(type, lv);

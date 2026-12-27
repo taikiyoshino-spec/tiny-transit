@@ -12,6 +12,7 @@ import {
 import type { SoundName } from './missions';
 import { coloredVehicle, iconKey } from './textures';
 import { say, sayParts, sfx } from './sound';
+import { learnWords } from './english';
 
 export interface MissionStart {
   /** 1問ずつの種類（ふだんは同じ種類が3つ、まちを広げるときは6問） */
@@ -121,7 +122,11 @@ export class MissionScene extends Phaser.Scene {
     if (q.en && q.enKey) {
       const key = q.enKey.map((k) => k.text).join(' ');
       const lead = q.en.slice(0, q.en.indexOf(key)).trim();
-      sayParts([{ text: q.say }, { text: lead, en: true }, { text: key + '?', en: true, stress: true, onStart: () => this.pulseKey() }]);
+      sayParts([
+        { text: q.say },
+        ...(q.intro ? [this.enAnswerPart()] : []),
+        { text: lead, en: true }, { text: key + '?', en: true, stress: true, onStart: () => this.pulseKey() },
+      ]);
     } else if (q.en) sayParts([{ text: q.say }, { text: q.en, en: true }]);
     else if (q.prompt.kind === 'sound') {
       // おとあて：読み終わってから音を鳴らす
@@ -160,6 +165,7 @@ export class MissionScene extends Phaser.Scene {
       })
       .setOrigin(0, 0.5);
     this.layer.add([bubble, big, tag]);
+    if (q.hint) this.showHint(q.hint);
     if (!q.en) return;
     const key = q.enKey ?? [];
     const keyText = key.map((k) => k.text).join(' ');
@@ -170,6 +176,7 @@ export class MissionScene extends Phaser.Scene {
     const leadText = this.add
       .text(cx, keyText ? 170 : 208, lead, { fontFamily: 'sans-serif', fontSize: '38px', color: '#334155', fontStyle: 'bold' })
       .setOrigin(0.5);
+    if (leadText.width > areaW) leadText.setScale(areaW / leadText.width);
     this.layer.add(leadText);
     if (!keyText) return;
     // 色と乗り物の名前：大きく太く。文字の色で答えが分からないように、どれも同じ色にする
@@ -197,6 +204,20 @@ export class MissionScene extends Phaser.Scene {
     this.keyWords = words;
   }
 
+  /** 英語の問題のヒント：右に、かげの絵を出す */
+  private showHint(key: string): void {
+    const x = 1140;
+    const c = this.add.container(x, 208);
+    const g = this.add.graphics();
+    g.fillStyle(0xffffff).fillRoundedRect(-92, -86, 184, 172, 26);
+    g.lineStyle(6, 0xa5b4fc).strokeRoundedRect(-92, -86, 184, 172, 26);
+    const img = this.add.image(0, 0, key).setTintFill(0x334155);
+    img.setScale(Math.min(150 / img.width, 130 / img.height));
+    c.add([g, img]).setScale(0.3);
+    this.layer.add(c);
+    this.tweens.add({ targets: c, scale: 1, duration: 300, ease: 'Back.easeOut' });
+  }
+
   /** 色と乗り物の名前を読むときに、画面のことばも ぴょんと動かす */
   private pulseKey(): void {
     for (const t of this.keyWords) {
@@ -210,7 +231,7 @@ export class MissionScene extends Phaser.Scene {
 
   /** 正解（2回まちがえたとき）に読む英語の名前。ゆっくり強く読み、画面のことばも動かす */
   private enAnswerPart(): { text: string; en: boolean; stress: boolean; onStart: () => void } {
-    return { text: this.question.enAnswer ?? '', en: true, stress: true, onStart: () => this.pulseKey() };
+    return { text: this.question.enAnswer ?? '', en: true, stress: !this.question.enPlain, onStart: () => this.pulseKey() };
   }
 
   private playSound(name: SoundName): void {
@@ -611,7 +632,7 @@ export class MissionScene extends Phaser.Scene {
       const base = choice.kind === 'thing' && BUILDINGS.includes(choice.key) ? 1.5 : 1.8;
       const img = this.add.image(0, 10 * k, key);
       // なかまの車や動物は 絵の大きさがまちまちなので、枠に合わせる
-      const fit = /^[va]-/.test(key) ? Math.min(190 / img.width, 150 / img.height) : base;
+      const fit = /^[vac]-/.test(key) ? Math.min(190 / img.width, 150 / img.height) : base;
       const s = fit * k * (choice.scale ?? 1);
       img.setScale(s);
       if (choice.half) {
@@ -622,6 +643,10 @@ export class MissionScene extends Phaser.Scene {
         else img.setCrop(w / 2, 0, w / 2, h).setX((-w * s) / 4);
       }
       c.add(img);
+    } else if (choice.kind === 'scene') {
+      this.drawScene(c, choice, k);
+    } else if (choice.kind === 'group') {
+      this.drawGroup(c, choice, k);
     } else {
       // 数は、点（さわって数えられる量）と数字の両方で見せる
       const perRow = 5;
@@ -647,6 +672,44 @@ export class MissionScene extends Phaser.Scene {
     }
   }
 
+  /** 英語の短い文の絵：乗っている・持っている・ならんでいる */
+  private drawScene(c: Phaser.GameObjects.Container, s: Extract<Choice, { kind: 'scene' }>, k: number): void {
+    const put = (key: string, x: number, y: number, w: number, h: number) => {
+      const img = this.add.image(x * k, y * k, key);
+      img.setScale(Math.min(w / img.width, h / img.height) * k);
+      c.add(img);
+    };
+    const [a, b] = s.keys;
+    if (s.pose === 'ride') {
+      put(b, 0, 48, 175, 118);
+      put(a, -4, -46, 130, 104);
+    } else if (s.pose === 'hold') {
+      put(a, -16, -12, 185, 158);
+      put(b, 58, 50, 92, 92);
+    } else {
+      put(a, 0, -50, 140, 92);
+      put(b, 0, 50, 140, 92);
+    }
+  }
+
+  /** 同じ絵を n こ。大きさのちがいが ひと目で分かるようにする */
+  private drawGroup(c: Phaser.GameObjects.Container, s: Extract<Choice, { kind: 'group' }>, k: number): void {
+    const key = s.color === undefined ? s.key : coloredVehicle(this, s.key as 'car' | 'bus', s.color);
+    const one = s.n === 1;
+    const size = (s.size === 'big' ? (one ? 185 : 104) : s.size === 'small' ? (one ? 76 : 54) : 68) * k;
+    const top = s.n <= 2 ? s.n : Math.ceil(s.n / 2);
+    for (let i = 0; i < s.n; i++) {
+      const row = i < top ? 0 : 1;
+      const inRow = row ? s.n - top : top;
+      const col = row ? i - top : i;
+      const x = (col - (inRow - 1) / 2) * (size + 4 * k);
+      const y = s.n <= 2 ? 0 : (row - 0.5) * size * 0.95;
+      const img = this.add.image(x, y, key);
+      img.setScale(Math.min(size / img.width, size / img.height));
+      c.add(img);
+    }
+  }
+
   private onChoice(i: number): void {
     if (this.busy) return;
     if (this.question.pair) {
@@ -659,7 +722,11 @@ export class MissionScene extends Phaser.Scene {
       this.wiggle(view);
       sfx.soft();
       if (this.attempts === 1) {
-        say('おしいね。もういちど');
+        const q = this.question;
+        if (q.lateHint) this.showHint(q.lateHint);
+        if (q.retry) sayParts([{ text: 'おしいね。もういちど' }, ...q.retry.map((text) => ({ text, en: true, stress: true }))]);
+        else if (q.enPlain && q.en) sayParts([{ text: 'おしいね。もういちど' }, { text: q.en, en: true }]);
+        else say('おしいね。もういちど');
       } else {
         // 2回まちがえたら、正解を光らせて教える
         if (this.question.enAnswer) sayParts([{ text: 'これだよ' }, this.enAnswerPart()]);
@@ -717,6 +784,7 @@ export class MissionScene extends Phaser.Scene {
   /** 正解したとき：ほめて、星を1つためて、次の問題へ */
   private succeed(views: Phaser.GameObjects.Container[]): void {
     this.busy = true;
+    learnWords(this.question, this.attempts === 0);
     this.start.onAnswer(this.question.type, this.attempts === 0, this.level);
     for (const view of views) {
       this.tweens.killTweensOf(view);

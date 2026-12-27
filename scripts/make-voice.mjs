@@ -10,7 +10,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const ENGINE = process.env.VOICEVOX_URL ?? 'http://127.0.0.1:50021';
@@ -64,32 +64,44 @@ async function japanese(text, file) {
   writeFileSync(join(OUT, file), Buffer.from(await s.arrayBuffer()));
 }
 
-function english(key, file) {
+/** 英語は、1回の起動でまとめて作る（起動のたびに声のデータを読むと とても遅いため） */
+function english(keys) {
   // * のついた文（色や乗り物の名前）は、少しゆっくり読む
-  const stress = key.startsWith('*');
-  const text = stress ? key.slice(1) : key;
-  const length = stress ? 1.3 : 1.05;
-  const path = join(OUT, file);
-  const args = ['-m', PIPER_VOICE, '-f', path, '--length_scale', String(length), '-q'];
-  execFileSync(PIPER, args, { input: text });
+  for (const [group, length] of [
+    [keys.filter((k) => k.startsWith('*')), 1.3],
+    [keys.filter((k) => !k.startsWith('*')), 1.05],
+  ]) {
+    if (!group.length) continue;
+    const input = group.map((k) => JSON.stringify({ text: k.replace(/^\*/, ''), output_file: resolve(OUT, fileOf('en', k)) })).join('\n') + '\n';
+    execFileSync(PIPER, ['-m', PIPER_VOICE, '--json-input', '--length_scale', String(length), '-q'], { input, stdio: ['pipe', 'ignore', 'inherit'] });
+  }
 }
 
 let made = 0;
-for (const lang of ['ja', 'en']) {
-  const texts = [...new Set([...phrases[lang], ...missing[lang]])];
-  for (const text of texts) {
-    if (manifest[lang][text]) continue;
-    const file = fileOf(lang, text);
-    try {
-      if (lang === 'ja') await japanese(text, file);
-      else english(text, file);
-      manifest[lang][text] = file;
-      made++;
-      if (made % 25 === 0) console.log(`${made} こ できた`);
-    } catch (e) {
-      console.error(`できなかった (${lang}) ${text}: ${e.message}`);
-    }
+const todo = (lang) => [...new Set([...phrases[lang], ...missing[lang]])].filter((t) => !manifest[lang][t]);
+for (const text of todo('ja')) {
+  const file = fileOf('ja', text);
+  try {
+    await japanese(text, file);
+    manifest.ja[text] = file;
+    made++;
+    if (made % 25 === 0) console.log(`${made} こ できた`);
+  } catch (e) {
+    console.error(`できなかった (ja) ${text}: ${e.message}`);
   }
+}
+const newEn = todo('en');
+try {
+  english(newEn);
+} catch (e) {
+  console.error(`英語を作れなかった: ${e.message}`);
+}
+for (const text of newEn) {
+  const file = fileOf('en', text);
+  if (existsSync(join(OUT, file)) && statSync(join(OUT, file)).size > 1000) {
+    manifest.en[text] = file;
+    made++;
+  } else console.error(`できなかった (en) ${text}`);
 }
 writeFileSync(`${OUT}/manifest.json`, JSON.stringify(manifest));
 // 録音できた文は、書き留めた一覧から消す

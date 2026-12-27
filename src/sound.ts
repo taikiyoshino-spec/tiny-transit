@@ -359,6 +359,17 @@ export function sayParts(parts: SpeechPart[], onEnd?: () => void): void {
   });
 }
 
+/** 名前を、日本語のあとに英語でも読む（まちの動物や野菜をさわったとき）。英語がなければ日本語だけ */
+export function sayBoth(text: string, en?: string): void {
+  if (!en) return say(text);
+  const now = performance.now();
+  if (now < protectedUntil || (text === lastSay && now - lastSayAt < 1200)) return;
+  lastSay = text;
+  lastSayAt = now;
+  protectedUntil = 0;
+  speakAll([{ text }, { text: `${en}!`, en: true, stress: true }], () => {});
+}
+
 /**
  * 声で読み上げる。important（事件が起きた・片づいたなど、子どもに聞かせたい声）は、
  * 読み終わるまで、ほかのふつうの声（さわった物の名前など）で消されないようにする。
