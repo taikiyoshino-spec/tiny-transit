@@ -78,7 +78,7 @@ export function collectPhrases(): { ja: string[]; en: string[] } {
   }
   for (const a of ANIMALS) {
     addJa(a.name);
-    addJa(`${a.name}！ ${FAMILY_NAME.zoo}だよ。まちに おいてね`);
+    addJa(`${a.name}！ ${FAMILY_NAME.zoo}だよ。どうぶつえんに つなげてね`);
   }
   // 畑
   for (const c of CROPS) {

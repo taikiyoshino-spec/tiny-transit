@@ -47,6 +47,8 @@ import {
   rewardChoices,
   firstHand,
   hintFor,
+  joinsZoo,
+  zooTiles,
   idx,
   inBounds,
   isStraight,
@@ -284,6 +286,7 @@ interface Moving {
   homeCar?: boolean; // 動かしている おうちの車
   level?: number; // 動かしている建物のパワーアップの段
   animal?: string; // 動かしている動物のマスの動物
+  zoo?: number[]; // 動物・動物園の入口を動かすとき、入口からつながっていた ほかの動物のマス（はなればなれにしない）
   crop?: string; // 動かしている畑のマスの野菜と、植えた日
   cropDay?: string;
   gate?: boolean; // 踏切（遮断機）を動かしている
@@ -786,6 +789,7 @@ export class GameScene extends Phaser.Scene {
     if (track && !t.road && !t.rail && !t.building && (t.ground === 'water') !== track.bridge) {
       say(track.bridge ? 'かわか、どうろや せんろを またぐ ところに おいてね' : 'かわには はしの カードを つかってね');
     }
+    if (card?.kind === 'animal') say(hintFor('animal', this.tiles, 0)!);
   }
 
   // ───────────────────────── 置く・回す・もどす
@@ -922,6 +926,7 @@ export class GameScene extends Phaser.Scene {
           homeCar: t.homeCar,
           level: t.level,
           animal: t.animal,
+          zoo: isZooTile(t) ? [...zooTiles(this.tiles)].filter((i) => i !== tile.i && this.tiles[i].building === 'animal') : undefined,
           crop: t.crop,
           cropDay: t.cropDay,
           ghost: this.inLayer('top', () => this.add.image(c.x, c.y, key).setScale(t.building === 'animal' ? ANIMAL_SCALE : t.building === 'crop' ? CROP_SCALE : 1)),
@@ -979,21 +984,32 @@ export class GameScene extends Phaser.Scene {
     if (m.vehicle) return canPlace(m.vehicle.kind, tile, 0);
     if (m.gate) return canPlace('crossing', tile, 0);
     if (m.river) return canPlaceInTown('river', this.tiles, tile, 0);
+    if (m.zoo) return canPlace(m.building!, tile, 0) && this.keepsZoo(m, idx(x, y)) && (m.building === 'zoo' || joinsZoo(this.tiles, idx(x, y)));
     if (m.building === 'pier') return canPlaceInTown('pier', this.tiles, tile, 0) || canMerge('pier', tile);
     if (m.building) return canPlace(m.building, tile, 0) || canMerge(m.building, tile);
     if (m.track) return canPlace(m.track.kind, tile, 0, m.track.mask);
     return false;
   }
 
+  /** 動物・入口を at に置いても（null はカードに戻したとき）、動物園がひとつながりのままか */
+  private keepsZoo(m: Moving, at: number | null): boolean {
+    if (!m.zoo) return true;
+    const tiles = at === null ? this.tiles : this.tiles.map((t, i) => (i === at ? { ...t, building: m.building! } : t));
+    const zoo = zooTiles(tiles);
+    return m.zoo.every((i) => zoo.has(i)) && (at === null || zoo.has(at));
+  }
+
   private finishMove(px: number, py: number): void {
     const m = this.moving;
     if (!m) return;
     this.moving = null;
-    if (px >= RETURN_X) {
+    const toCards = px >= RETURN_X;
+    const splits = !this.keepsZoo(m, null); // ぬくと動物園がばらばらになる物か（元に戻す前に調べる）
+    if (toCards && !splits) {
       this.recover(m);
       return;
     }
-    const tile = this.tileAt(px, py);
+    const tile = toCards ? null : this.tileAt(px, py);
     const ok = !!tile && this.canDrop(m, tile.x, tile.y);
     // 置けないところで離したら、元の場所に戻す
     const dest = ok && tile ? { x: tile.x, y: tile.y } : m.from;
@@ -1057,6 +1073,10 @@ export class GameScene extends Phaser.Scene {
       if (!merged) sfx.pop();
     } else {
       sfx.soft();
+      // 動物園がつながらない置き方のときは、わけを言う
+      if (m.zoo && toCards) say('どうぶつえんが ばらばらに なっちゃうよ');
+      else if (m.zoo && tile && !ok && canPlace(m.building!, this.tiles[tile.i], 0) && tile.i !== idx(m.from.x, m.from.y))
+        say(m.building === 'zoo' || splits ? 'どうぶつえんが ばらばらに なっちゃうよ' : 'どうぶつえんの となりに つなげてね');
     }
     this.refreshCards();
     this.save();
@@ -1454,6 +1474,7 @@ export class GameScene extends Phaser.Scene {
         } else {
           g.fillStyle((x + y) % 2 ? COLOR.grassAlt : COLOR.grass).fillRect(px, py, TILE, TILE);
         }
+        if (t.building === 'zoo') g.fillStyle(0xe9d8a6).fillRect(px, py, TILE, TILE); // 入口も、園の中と同じ土の地面
         if (t.building === 'animal') {
           // 動物のマス：土の地面と、外がわだけの柵（となりの動物・入口とは柵がつながって、ひとつの動物園になる）
           g.fillStyle(0xe9d8a6).fillRect(px, py, TILE, TILE);
@@ -3513,7 +3534,7 @@ export class GameScene extends Phaser.Scene {
       return {
         present: {
           items: [{ kind: fam === 'zoo' ? 'animal' : 'crop', skin: a.key, tex: a.key, name: a.name }],
-          words: `${a.name}！ ${FAMILY_NAME[fam]}だよ。まちに おいてね`,
+          words: `${a.name}！ ${FAMILY_NAME[fam]}だよ。${fam === 'zoo' ? 'どうぶつえんに つなげてね' : 'まちに おいてね'}`,
         },
         take: () => {
           this.owned.push(a.key);
