@@ -178,7 +178,8 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   boat: { name: 'ふね', uses: 1, category: 'vehicle' },
 };
 
-// bridge: 川の上か、道・線路をまたぐところに置けるピース。ふつうの道・線路は川には置けない
+// bridge: 立体交差の橋。カードとしては もう出ない（川には まっすぐの道・線路を置くと橋になる）。
+// 前に作った立体交差を動かすときと、のちの高速道路のために残してある
 const TRACK: Record<TrackKind, { layer: Layer; shape: Shape; bridge: boolean }> = {
   road: { layer: 'road', shape: 'straight', bridge: false },
   roadCurve: { layer: 'road', shape: 'curve', bridge: false },
@@ -195,9 +196,12 @@ export const idx = (x: number, y: number) => y * COLS + x;
 export const inBounds = (x: number, y: number) => x >= 0 && y >= 0 && x < COLS && y < ROWS;
 export const otherLayer = (l: Layer): Layer => (l === 'road' ? 'rail' : 'road');
 
-/** 地図のピース（層と形、川の上か）から、それにあたるカードの種類を返す */
-export function trackKindOf(layer: Layer, mask: number, onWater = false): TrackKind {
-  if (onWater) return layer === 'road' ? 'roadBridge' : 'railBridge';
+/** 橋のカードは、同じ層の まっすぐのカードとして扱う */
+export const plainKind = (kind: CardKind): CardKind => (kind === 'roadBridge' ? 'road' : kind === 'railBridge' ? 'rail' : kind);
+
+/** 地図のピース（層と形、立体交差の橋か）から、それにあたるカードの種類を返す */
+export function trackKindOf(layer: Layer, mask: number, deck = false): TrackKind {
+  if (deck) return layer === 'road' ? 'roadBridge' : 'railBridge';
   const shape = shapeOf(mask);
   if (layer === 'road') return shape === 'straight' ? 'road' : shape === 'curve' ? 'roadCurve' : shape === 'tee' ? 'roadTee' : 'roadCross';
   return shape === 'straight' ? 'rail' : shape === 'curve' ? 'railCurve' : 'railTee';
@@ -394,8 +398,8 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
     }
     const other = tile[otherLayer(track.layer)];
     if (tile[track.layer] || tile.building || tile.deck) return false;
-    // 川の上には橋のカードだけ
-    if ((tile.ground === 'water') !== track.bridge) return false;
+    // 川の上には まっすぐだけ（橋になる）
+    if (tile.ground === 'water' && track.shape !== 'straight') return false;
     if (other) {
       if (track.shape !== 'straight' || !isStraight(other)) return false;
       // 踏切は十字に交わる向きだけ
@@ -572,7 +576,6 @@ export function hintFor(kind: CardKind, tiles: Tile[], vehicleCount: number): st
   }
   if (kind === 'station') return 'まっすぐの せんろに おいてね';
   if (kind === 'busstop') return tiles.some((t) => t.road) ? 'まっすぐの どうろに おいてね' : 'さきに どうろを おいてね';
-  if (trackOf(kind)?.bridge) return 'かわか、どうろや せんろを またぐ ところに おいてね';
   if (kind === 'river') return 'いまある かわの となりに おいてね';
   if (kind === 'pier') return 'かわの となりの くさに おいてね';
   if (kind === 'boat') return 'かわに おいてね';
@@ -624,8 +627,8 @@ function companionOf(kind: VehicleKind, hasRail: boolean): CardKind {
 export const REWARD_COUNT = 6;
 
 // ごほうびの なかま分け。並べるときは、道2つ・線路2つ・建物など2つにする
-const ROAD_POOL: Array<[CardKind, number]> = [['road', 3], ['roadCurve', 3], ['roadTee', 2], ['roadCross', 2], ['roadBridge', 1]];
-const RAIL_POOL: Array<[CardKind, number]> = [['rail', 3], ['railCurve', 3], ['railTee', 2], ['railBridge', 1], ['crossing', 2]];
+const ROAD_POOL: Array<[CardKind, number]> = [['road', 3], ['roadCurve', 3], ['roadTee', 2], ['roadCross', 2]];
+const RAIL_POOL: Array<[CardKind, number]> = [['rail', 3], ['railCurve', 3], ['railTee', 2], ['crossing', 2]];
 const PLACE_POOL: Array<[CardKind, number]> = [...OTHER_WEIGHTS.filter(([k]) => k !== 'crossing'), ['river', 1]];
 const groupOf = (kind: CardKind): 'road' | 'rail' | 'place' =>
   ROAD_POOL.some(([k]) => k === kind) ? 'road' : RAIL_POOL.some(([k]) => k === kind) ? 'rail' : 'place';
@@ -683,8 +686,10 @@ export const SAVE_KEY = 'tiny-transit-v3';
  */
 export function normalizeStock(hand: Array<HandCard | null>): HandCard[] {
   const out: HandCard[] = [];
-  for (const c of hand) {
-    if (!c || c.uses <= 0) continue;
+  for (const card of hand) {
+    if (!card || card.uses <= 0) continue;
+    // 前の版の橋のカードは、まっすぐのカードに変える（川に置けば橋になる）
+    const c = { ...card, kind: plainKind(card.kind) };
     const same = out.find((o) => sameCard(o, c));
     if (same) {
       same.uses += c.uses;

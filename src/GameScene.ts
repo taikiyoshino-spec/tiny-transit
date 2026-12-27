@@ -49,6 +49,7 @@ import {
   hintFor,
   joinsZoo,
   zooTiles,
+  plainKind,
   idx,
   inBounds,
   isStraight,
@@ -783,11 +784,11 @@ export class GameScene extends Phaser.Scene {
     // 道や線路のピースをさわると、くるっと回る
     if (this.rotateAt(tile.x, tile.y)) return;
     sfx.soft();
-    // 川に道を置こうとした／橋を草の上に置こうとしたときは、わけを言う
+    // 川に まがる道などを置こうとしたときは、わけを言う
     const card = this.selected !== null ? this.slotCard(this.selected) : null;
     const track = card ? trackOf(card.kind) : null;
-    if (track && !t.road && !t.rail && !t.building && (t.ground === 'water') !== track.bridge) {
-      say(track.bridge ? 'かわか、どうろや せんろを またぐ ところに おいてね' : 'かわには はしの カードを つかってね');
+    if (track && t.ground === 'water' && track.shape !== 'straight') {
+      say(track.layer === 'road' ? 'かわには まっすぐの どうろを おいてね' : 'かわには まっすぐの せんろを おいてね');
     }
     if (card?.kind === 'animal') say(hintFor('animal', this.tiles, 0)!);
   }
@@ -818,9 +819,8 @@ export class GameScene extends Phaser.Scene {
     } else {
       // 道・線路はカードに描かれた向きのまま置く
       if (track) {
-        // 草の上の橋は、下の道・線路をまたぐ上の段になる
-        if (track.bridge && tile.ground !== 'water') tile.deck = { layer: track.layer, mask: cardMask(card) };
-        else tile[track.layer] = cardMask(card);
+        tile[track.layer] = cardMask(card);
+        if (tile.ground === 'water') say('はしに なったよ');
       } else if (card.kind === 'river') {
         tile.ground = 'water';
         tile.dug = true;
@@ -944,7 +944,6 @@ export class GameScene extends Phaser.Scene {
         // 立体交差では上の橋を、踏切では線路のほうを持ち上げる
         const deck = t.deck;
         const layer: Layer = deck ? deck.layer : t.rail ? 'rail' : 'road';
-        const bridge = t.ground === 'water' || !!deck;
         const mask = deck ? deck.mask : t[layer];
         if (deck) t.deck = undefined;
         else t[layer] = 0;
@@ -956,7 +955,7 @@ export class GameScene extends Phaser.Scene {
           w.wait = Infinity;
           w.sprite.setVisible(false);
         }
-        const kind = trackKindOf(layer, mask, bridge);
+        const kind = trackKindOf(layer, mask, !!deck);
         const ghost = this.inLayer('top', () => this.add.image(c.x, c.y, iconKey(kind)));
         ghost.angle = SHAPES[shapeOf(mask)].indexOf(mask) * 90;
         this.moving = { from, before, track: { kind, layer, mask, carried, deck: !!deck }, ghost };
@@ -987,7 +986,7 @@ export class GameScene extends Phaser.Scene {
     if (m.zoo) return canPlace(m.building!, tile, 0) && this.keepsZoo(m, idx(x, y)) && (m.building === 'zoo' || joinsZoo(this.tiles, idx(x, y)));
     if (m.building === 'pier') return canPlaceInTown('pier', this.tiles, tile, 0) || canMerge('pier', tile);
     if (m.building) return canPlace(m.building, tile, 0) || canMerge(m.building, tile);
-    if (m.track) return canPlace(m.track.kind, tile, 0, m.track.mask);
+    if (m.track) return canPlace(m.track.kind, tile, 0, m.track.mask) || canPlace(plainKind(m.track.kind), tile, 0, m.track.mask);
     return false;
   }
 
@@ -1055,7 +1054,8 @@ export class GameScene extends Phaser.Scene {
       destTile.dug = true;
     }
     if (m.track) {
-      if (trackOf(m.track.kind)?.bridge && destTile.ground !== 'water') destTile.deck = { layer: m.track.layer, mask: m.track.mask };
+      // 立体交差の橋は、道・線路をまたぐところなら上の段に、ほかの場所なら ふつうの道・線路になる
+      if (m.track.deck && destTile.ground !== 'water' && canPlace(m.track.kind, destTile, 0, m.track.mask)) destTile.deck = { layer: m.track.layer, mask: m.track.mask };
       else destTile[m.track.layer] = m.track.mask;
       m.track.carried.forEach(settle);
     }
@@ -1103,7 +1103,7 @@ export class GameScene extends Phaser.Scene {
     }
     if (m.track) {
       const shapes = SHAPES[shapeOf(m.track.mask)];
-      back.push({ kind: m.track.kind, rot: Math.max(0, shapes.indexOf(m.track.mask)) });
+      back.push({ kind: plainKind(m.track.kind), rot: Math.max(0, shapes.indexOf(m.track.mask)) });
       m.track.carried.forEach(takeVehicle);
     }
     if (m.ghost) flying.push(m.ghost);
