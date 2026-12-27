@@ -48,11 +48,11 @@ export function growPlan(unlocked: MissionType[], graduated: MissionType[]): Mis
   return Array.from({ length: GROW_QUESTIONS }, (_, i) => chosen[i % chosen.length]);
 }
 export const MAX_LEVEL = 4;
-// 色だけは5段目がある（英語で色と乗り物を聞く）
+// 色（5段目は英語で色と乗り物を聞く）と、かげは5段目まである
 export const MAX_LEVELS: Record<MissionType, number> = {
   color: 5,
   count: 4,
-  shadow: 4,
+  shadow: 5,
   english: 4,
   diff: 4,
   pair: 4,
@@ -125,7 +125,9 @@ export type SoundName = 'honk' | 'busbell' | 'train' | 'police' | 'ambulance' | 
 export type Prompt =
   | { kind: 'color'; color: number; vehicle?: 'car' | 'bus' } // vehicle があれば「あかい バス」のように2つの条件
   | { kind: 'count'; key: string; n: number; arriving: number } // arriving: あとから来る台数（0 ならたし算ではない）
-  | { kind: 'shadow'; key: string; cloud: boolean } // cloud: 一部が雲でかくれる
+  // cloud: 一部が雲でかくれる。turn: まわす角度。also: 重なっている もうひとつの かげ
+  | { kind: 'shadow'; key: string; cloud?: boolean; turn?: number; also?: string }
+  | { kind: 'peep'; key: string } // のぞきあな：動く まるい窓から、絵の一部だけが見える
   | { kind: 'listen' } // 英語を聞いて選ぶ（絵のヒントは出さない）
   | { kind: 'diff'; items: Choice[] } // まちがいさがし：上がお手本。下の選択肢は1つだけちがう
   | { kind: 'pair' } // ペアさがし：選択肢の中から、同じ絵を2つ選ぶ
@@ -334,16 +336,58 @@ function countQuestion(level: number): Question {
 
 // ───────────────────────── かげ
 
-const SHADOW_THINGS = ['car', 'bus', 'train', 'fire', 'ambulance', 'house', 'tree'];
+// かげの形が にている なかま。この中からだけ選択肢を出すと、よく見ないと分からない
+// （かげにすると ほとんど同じになる絵どうしは、同じ組に入れない）
+const SHADOW_GROUPS = [
+  ['fire', 'v-ladder', 'v-articladder', 'v-chemical', 'v-tanker', 'v-command'],
+  ['v-doubledecker', 'v-opentop', 'v-bonnet', 'v-amphibus', 'v-articulated'],
+  ['car', 'v-minipato', 'v-policetow', 'v-command', 'v-tanker'],
+  ['a-lion', 'a-zebra', 'a-hippo', 'a-elephant', 'a-giraffe', 'a-polarbear'],
+  ['a-gorilla', 'a-monkey', 'a-panda', 'a-penguin', 'a-koala'],
+];
 
+/**
+ * 1段目：雲で一部がかくれた かげ。2段目：にた形だけの4択。3段目：動く まるい窓から一部だけ見える。
+ * 4段目：2つ重なった かげを、2つとも選ぶ。5段目：さかさまや横向きの かげ。
+ */
 function shadowQuestion(level: number): Question {
-  const n = level === 1 ? 2 : level === 2 ? 3 : 4;
-  const [target, ...others] = pickDistinct(SHADOW_THINGS, n);
-  const { list, answer } = arrange(target, others);
+  const [group, second] = pickDistinct(SHADOW_GROUPS, 2);
+  // 2・5段目は にた形だけ。ほかは、にた形とちがう形を半分ずつ
+  const same = level === 2 || level === 5;
+  const things = same ? pickDistinct(group, 4) : pickDistinct(group, 2);
+  while (things.length < 4) {
+    const key = pick(second);
+    if (!things.includes(key)) things.push(key);
+  }
+  const target = things[0];
+  if (level === 4) {
+    const also = things[2];
+    const keys = shuffle(things);
+    const a = keys.indexOf(target);
+    return {
+      type: 'shadow',
+      prompt: { kind: 'shadow', key: target, also },
+      say: 'かげが かさなって いるよ。かくれて いるのは どれと どれかな？',
+      choices: keys.map((key) => ({ kind: 'thing', key })),
+      answer: a,
+      pair: [a, keys.indexOf(also)],
+    };
+  }
+  const { list, answer } = arrange(target, things.slice(1));
   return {
     type: 'shadow',
-    prompt: { kind: 'shadow', key: target, cloud: level === 4 },
-    say: level === 4 ? 'くもに かくれた かげは どれかな？' : 'この かげは どれかな？',
+    prompt:
+      level === 3
+        ? { kind: 'peep', key: target }
+        : { kind: 'shadow', key: target, cloud: level === 1, turn: level === 5 ? pick([90, 180, 180, 270]) : 0 },
+    say:
+      level === 1
+        ? 'くもに かくれた かげは どれかな？'
+        : level === 3
+          ? 'まるい まどから みえて いるのは どれかな？'
+          : level === 5
+            ? 'くるりん！ ひっくりかえった かげは どれかな？'
+            : 'よく みてね。この かげは どれかな？',
     choices: list.map((key) => ({ kind: 'thing', key })),
     answer,
   };

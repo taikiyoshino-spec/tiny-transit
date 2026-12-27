@@ -132,6 +132,7 @@ export interface SaveData {
   deckIndex: number; // 試作1版の山札の名残。いまは使わない
   progress?: Progresses; // ミッションの種類ごとの難しさ
   graduated?: MissionType[]; // まちを広げる問題で、いちばん上の段をクリアした種類（もう広げる問題には出ない）
+  quiz?: number; // 問題の段の版。2 で、かげの段を作りなおした
   view?: { x: number; y: number }; // 見えている場所の左上のマス
   day?: { date: string; done: number; asleep?: boolean }; // きょう（朝4時で切りかわる）クリアした問題の回数と、まちが眠ったか
   families?: Partial<Record<Family, string>>; // 手に入れた なかま と、その日付（事件は次の日から起きる）

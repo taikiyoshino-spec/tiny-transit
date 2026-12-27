@@ -375,8 +375,25 @@ export class MissionScene extends Phaser.Scene {
       return;
     }
 
-    const shadow = this.add.image(640, 205, p.key).setScale(BUILDINGS.includes(p.key) ? 2.1 : 2.4).setTintFill(0x334155);
-    this.layer.add(shadow);
+    if (p.kind === 'peep') {
+      this.peepPrompt(p.key);
+      return;
+    }
+
+    const shade = (key: string, x: number, w: number, h: number) => {
+      const img = this.add.image(x, 208, key).setTintFill(0x334155);
+      img.setScale(Math.min(w / img.width, h / img.height));
+      this.layer.add(img);
+      return img;
+    };
+    if (p.also) {
+      // 2つを少しずらして重ねる。重なった所だけ こくなる
+      shade(p.key, 640 - 62, 250, 170).setAlpha(0.72);
+      shade(p.also, 640 + 62, 250, 170).setAlpha(0.72);
+      return;
+    }
+    // 横向きにすると高さと幅が入れかわるので、少し小さくする
+    const img = shade(p.key, 640, p.turn && p.turn !== 180 ? 190 : 280, 180).setAngle(p.turn ?? 0);
     if (p.cloud) {
       // 4割くらいを雲でかくす
       const side = Math.random() < 0.5 ? -1 : 1;
@@ -389,10 +406,58 @@ export class MissionScene extends Phaser.Scene {
         [-35, 40, 44],
         [-30, -38, 42],
       ]) {
-        cloud.fillCircle(640 + side * 95 + dx * 0.85, 205 + dy * 0.85, r * 0.8);
+        cloud.fillCircle(640 + side * img.displayWidth * 0.32 + dx * 0.85, 205 + dy * 0.85, r * 0.8);
       }
       this.layer.add(cloud);
     }
+  }
+
+  /**
+   * のぞきあな：暗い板に まるい窓があいていて、窓が ゆっくり動く。その下の絵が、窓の所だけ見える。
+   * 板は大きめに作っておき、はみ出した分を切り取りながら動かす
+   */
+  private peepPrompt(key: string): void {
+    const W = 330;
+    const H = 200;
+    const HOLE = 46;
+    const cx = 640;
+    const cy = 208;
+    const tex = 'peep-board';
+    if (!this.textures.exists(tex)) {
+      const canvas = this.textures.createCanvas(tex, W * 2, H * 2)!;
+      const ctx = canvas.getContext();
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(0, 0, W * 2, H * 2);
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.beginPath();
+      ctx.arc(W, H, HOLE, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = '#facc15';
+      ctx.stroke();
+      canvas.refresh();
+    }
+    const paper = this.add.rectangle(cx, cy, W - 4, H - 4, 0xffffff);
+    const img = this.add.image(cx, cy, key);
+    img.setScale(Math.min((W - 40) / img.width, (H - 26) / img.height));
+    const board = this.add.image(cx, cy, tex);
+    const frame = this.add.graphics();
+    frame.lineStyle(8, 0x64748b).strokeRoundedRect(cx - W / 2 - 2, cy - H / 2 - 2, W + 4, H + 4, 10);
+    this.layer.add([paper, img, board, frame]);
+    // 絵のある所を、左右に行ったり来たりしながら上下にもゆれる
+    const rx = Math.min(W / 2 - HOLE, img.displayWidth / 2 - HOLE * 0.6);
+    const ry = Math.min(H / 2 - HOLE, img.displayHeight / 2 - HOLE * 0.5);
+    const move = { t: Math.random() * Math.PI * 2 };
+    const place = () => {
+      if (!board.active) return;
+      const dx = Math.cos(move.t) * rx;
+      const dy = Math.sin(move.t * 2) * ry * 0.8;
+      board.setPosition(cx + dx, cy + dy).setCrop(W / 2 - dx, H / 2 - dy, W, H);
+    };
+    place();
+    const tween = this.tweens.add({ targets: move, t: move.t + Math.PI * 2, duration: 11000, repeat: -1, onUpdate: place });
+    board.once('destroy', () => tween.remove());
   }
 
   /**
@@ -544,8 +609,11 @@ export class MissionScene extends Phaser.Scene {
     if (choice.kind === 'vehicle' || choice.kind === 'thing') {
       const key = choice.kind === 'vehicle' ? coloredVehicle(this, choice.vehicle, choice.color) : choice.key;
       const base = choice.kind === 'thing' && BUILDINGS.includes(choice.key) ? 1.5 : 1.8;
-      const s = base * k * (choice.scale ?? 1);
-      const img = this.add.image(0, 10 * k, key).setScale(s);
+      const img = this.add.image(0, 10 * k, key);
+      // なかまの車や動物は 絵の大きさがまちまちなので、枠に合わせる
+      const fit = /^[va]-/.test(key) ? Math.min(190 / img.width, 150 / img.height) : base;
+      const s = fit * k * (choice.scale ?? 1);
+      img.setScale(s);
       if (choice.half) {
         // 半分だけ見せる。左半分は中心の左に、右半分は枠のまんなかに来るようにずらす
         const w = img.frame.width;

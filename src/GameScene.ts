@@ -427,6 +427,11 @@ export class GameScene extends Phaser.Scene {
       this.hand = normalizeStock(saved.hand);
       this.progress = { ...defaultProgress(), ...saved.progress };
       this.graduated = saved.graduated ?? [];
+      // かげの段を作りなおす前の記録は、新しい2段目から。卒業も取り消す
+      if ((saved.quiz ?? 1) < 2) {
+        this.progress.shadow = defaultProgress().shadow;
+        this.graduated = this.graduated.filter((t) => t !== 'shadow');
+      }
       if (saved.day?.date === this.dayDate) this.missionsDone = saved.day.done;
       // 次の日になったら、きのうのプレゼントは ふつうのカード
       else for (const c of this.hand) delete c.gift;
@@ -1116,6 +1121,7 @@ export class GameScene extends Phaser.Scene {
       deckIndex: 0,
       progress: this.progress,
       graduated: this.graduated,
+      quiz: 2,
       view: { ...this.view },
       day: { date: this.dayDate, done: this.missionsDone, asleep: this.sleeping || undefined },
       families: this.families,
