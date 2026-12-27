@@ -162,6 +162,8 @@ const SUN = { x: 60, y: 218 };
 const GROW_METER = { x: 60, y: 478, w: 100, h: 108 };
 // 「きょうは おしまいに する？」の、2つの絵のボタン
 const ASK = { play: { x: 465, y: 395 }, sleep: { x: 815, y: 395 }, w: 300, h: 290 };
+// スタンプカード（画面いっぱいに出す）。左からスタンプが7つ並び、右はしが「まちが ひろがる」ゴール
+const STAMP_CARD = { x0: 150, step: 126, y: 345, r: 50, goalX: 1080, goalR: 84, btn: { x: 640, y: 572, w: 300, h: 88 } };
 /** きょうの日付。朝4時で次の日になる */
 const today = () => {
   const d = new Date(Date.now() - 4 * 3600 * 1000);
@@ -387,6 +389,7 @@ export class GameScene extends Phaser.Scene {
   private dusk: Phaser.GameObjects.Rectangle | null = null; // 地図にかける夕焼け色
   private duskSky: Phaser.GameObjects.Rectangle | null = null; // 地図のまわりの、夕焼けの空
   private moonBtn!: Phaser.GameObjects.Container; // 夕方だけ、星のボタンの代わりに出る
+  private stampCard: { objs: Phaser.GameObjects.GameObject[]; ready: boolean; onClose?: () => void } | null = null; // 開いているスタンプカード
   private askObjs: Phaser.GameObjects.GameObject[] | null = null; // 「きょうは おしまいに する？」の画面
   private dateCheckAt = 0;
   private sleeping = false;
@@ -525,6 +528,11 @@ export class GameScene extends Phaser.Scene {
     if (this.picker) {
       this.press = null;
       this.onPickerDown(p);
+      return;
+    }
+    if (this.stampCard) {
+      this.press = null;
+      if (this.stampCard.ready) this.closeStampCard();
       return;
     }
     if (this.askObjs) {
@@ -2494,7 +2502,7 @@ export class GameScene extends Phaser.Scene {
   /** おうちがあれば、ときどき1けん事件が起きる。ミッション中や動かしている最中は進めない */
   private tickIncident(dt: number): void {
     if (this.incidents.size || this.dispatching || this.moving || this.scene.isActive('mission')) return;
-    if (this.evening || this.sleeping || this.picker) return;
+    if (this.evening || this.sleeping || this.picker || this.stampCard) return;
     if (!this.tiles.some((t) => t.building === 'house')) return;
     const types = this.incidentTypes();
     if (!types.length) return;
@@ -3387,7 +3395,7 @@ export class GameScene extends Phaser.Scene {
     this.drawGrowMeter();
   }
 
-  /** 小さなまちと＋の絵、スタンプの丸、「あと 〇にち」。これ以上広げられないときは出さない */
+  /** 小さなまちと＋の絵、スタンプの丸、「あと 〇こ」。これ以上広げられないときは出さない */
   private drawGrowMeter(): void {
     const g = this.growGfx;
     const { x, y, w, h } = GROW_METER;
@@ -3411,7 +3419,7 @@ export class GameScene extends Phaser.Scene {
       g.fillStyle(ready ? 0xffffff : 0xd1fae5).fillCircle(p.x, p.y, 8.5);
       if (i < this.stamps) g.fillStyle(0xf59e0b).fillCircle(p.x, p.y, 7);
     }
-    this.growText.setText(ready ? 'できるよ！' : `あと ${left}にち`).setColor(ready ? '#ffffff' : '#166534');
+    this.growText.setText(ready ? 'できるよ！' : `あと ${left}こ`).setColor(ready ? '#ffffff' : '#166534');
   }
 
   /** 札の中の、i 番目のスタンプの場所（上の段に4つ、下の段に3つ） */
@@ -3426,12 +3434,6 @@ export class GameScene extends Phaser.Scene {
     this.stampDay = this.dayDate;
     this.stamps++;
     this.drawGrowMeter();
-    if (this.stamps <= GROW_STAMPS) {
-      // 大きなスタンプが、ぽんと押される
-      const p = this.stampPos(this.stamps - 1);
-      const dot = this.inLayer('ui', () => this.add.circle(p.x, p.y, 7, 0xf59e0b).setStrokeStyle(2, 0xffffff).setDepth(1002));
-      this.tweens.add({ targets: dot, scale: { from: 5, to: 1 }, alpha: { from: 0.3, to: 1 }, duration: 700, ease: 'Bounce.easeOut', onComplete: () => dot.destroy() });
-    }
     // 広げられるようになったことは、countMission でまとめて言う
     this.growHintSaid = true;
     this.updateArrows();
@@ -3471,7 +3473,164 @@ export class GameScene extends Phaser.Scene {
       this.applyView(true);
       this.save();
     }
-    say(this.growWords());
+    // 事件の とちゅうは、声だけ（カードで地図をかくさない）
+    if (this.busy() || this.incidents.size) say(this.growWords());
+    else this.openStampCard(false);
+  }
+
+  /**
+   * スタンプカードを大きく出す。fresh は、きょうのスタンプをもらったとき（いちばん新しいスタンプが、ぽんと押される）。
+   * 押し終わったら、どこをさわっても閉じる
+   */
+  private openStampCard(fresh: boolean, onClose?: () => void): void {
+    const { x0, step, y, r, goalX, goalR, btn } = STAMP_CARD;
+    this.press = null;
+    this.moveCandidate = false;
+    const objs: Phaser.GameObjects.GameObject[] = [];
+    const card = { objs, ready: !fresh, onClose };
+    this.stampCard = card;
+    const have = Math.min(this.stamps, GROW_STAMPS);
+    const left = Math.max(0, GROW_STAMPS - this.stamps);
+    // 7つたまったあとの分は、ゴールに押す
+    const over = this.stamps > GROW_STAMPS;
+    const before = fresh && !over ? have - 1 : have;
+    const at = over ? goalX : x0 + (have - 1) * step;
+    this.inLayer('top', () => {
+      const add = <T extends Phaser.GameObjects.GameObject>(o: T): T => {
+        objs.push(o);
+        return o;
+      };
+      const text = (x: number, ty: number, words: string, size: number, color: string) =>
+        add(this.add.text(x, ty, words, { fontFamily: 'sans-serif', fontSize: `${size}px`, color, fontStyle: 'bold' }).setOrigin(0.5).setDepth(6003));
+      add(this.add.rectangle(640, 360, 1280, 720, 0x0f172a, 0.5).setDepth(6000));
+      const g = add(this.add.graphics().setDepth(6001));
+      g.fillStyle(0xf0fdf4).fillRoundedRect(50, 80, 1180, 560, 36);
+      g.lineStyle(8, 0x22c55e).strokeRoundedRect(50, 80, 1180, 560, 36);
+      text(640, 136, 'スタンプカード', 44, '#166534');
+
+      // ゴールまでの道。スタンプをもらった所まで、色がつく
+      g.lineStyle(26, 0xd1d5db).lineBetween(x0, y, goalX, y);
+      if (before > 1) g.lineStyle(26, 0xfcd34d).lineBetween(x0, y, x0 + (before - 1) * step, y);
+      if (before >= GROW_STAMPS) g.lineStyle(26, 0xfcd34d).lineBetween(x0, y, goalX, y);
+      for (let i = 0; i < GROW_STAMPS; i++) {
+        const x = x0 + i * step;
+        g.fillStyle(0xffffff).fillCircle(x, y, r);
+        g.lineStyle(5, i < before ? 0xf59e0b : 0x9ca3af).strokeCircle(x, y, r);
+        if (i < before) add(this.makeStamp(x, y));
+        else text(x, y, String(i + 1), 44, '#9ca3af');
+      }
+
+      // ゴール：いまのまちと、となりに広がる新しい場所
+      const goal = add(this.add.container(goalX, y).setDepth(6002));
+      const drawGoal = (open: boolean) => {
+        this.tweens.killTweensOf(goal);
+        goal.removeAll(true);
+        const h = this.inLayer('top', () => this.add.graphics());
+        const ink = open ? 0xffffff : 0x22c55e;
+        const back = open ? 0x22c55e : 0xffffff;
+        h.fillStyle(back).fillCircle(0, 0, goalR);
+        h.lineStyle(7, open ? 0xfacc15 : 0x22c55e).strokeCircle(0, 0, goalR);
+        h.fillStyle(ink).fillRoundedRect(-58, -28, 54, 54, 10);
+        h.fillStyle(back).fillTriangle(-48, -1, -14, -1, -31, -20).fillRect(-43, -1, 24, 18);
+        h.fillStyle(ink, 0.35).fillRoundedRect(4, -28, 54, 54, 10);
+        h.fillStyle(ink).fillRect(27, -17, 8, 32).fillRect(15, -5, 32, 8);
+        goal.add(h);
+        if (open) this.tweens.add({ targets: goal, scale: 1.12, duration: 500, yoyo: true, repeat: -1 });
+      };
+      drawGoal(this.stamps - (fresh ? 1 : 0) >= GROW_STAMPS);
+      text(goalX, y + goalR + 26, 'ひろがる', 28, '#166534');
+
+      const words = left ? `あと ${left}こ` : 'まちを ひろげられるよ！';
+      const count = text(640, 470, words, left ? 60 : 50, left ? '#b45309' : '#15803d');
+      const b = add(this.add.graphics().setDepth(6002));
+      b.fillStyle(0x22c55e).fillRoundedRect(btn.x - btn.w / 2, btn.y - btn.h / 2, btn.w, btn.h, 44);
+      const ok = text(btn.x, btn.y, 'とじる', 38, '#ffffff');
+      if (!fresh) return;
+
+      // きょうのスタンプ：上から大きく落ちてきて、ぽんと押される
+      [count, b, ok].forEach((o) => o.setAlpha(0));
+      const stamp = add(this.makeStamp(at, y)).setAlpha(0);
+      this.tweens.add({
+        targets: stamp,
+        scale: { from: 5, to: 1 },
+        alpha: { from: 0, to: 1 },
+        angle: { from: -40, to: 0 },
+        delay: 700,
+        duration: 450,
+        ease: 'Cubic.easeIn',
+        onComplete: () => {
+          if (left) sfx.pop();
+          else sfx.fanfare();
+          if (over) stamp.setVisible(false);
+          else {
+            // 道の色を、いま押した所までのばす
+            if (have > 1) g.lineStyle(26, 0xfcd34d).lineBetween(at - step + r, y, at - r, y);
+            g.lineStyle(5, 0xf59e0b).strokeCircle(at, y, r);
+          }
+          if (!left) {
+            g.lineStyle(26, 0xfcd34d).lineBetween(x0 + (GROW_STAMPS - 1) * step + r, y, goalX, y);
+            drawGoal(true);
+          }
+          for (let k = 0; k < 14; k++) {
+            const a = (k * Math.PI * 2) / 14;
+            const bit = this.inLayer('top', () => add(this.add.circle(at, y, 9, [0xfacc15, 0xf472b6, 0x38bdf8, 0x4ade80][k % 4]).setDepth(6005)));
+            this.tweens.add({ targets: bit, x: at + Math.cos(a) * 130, y: y + Math.sin(a) * 130, alpha: 0, duration: 750, ease: 'Cubic.easeOut' });
+          }
+          this.tweens.add({ targets: count, alpha: 1, scale: { from: 0.4, to: 1 }, duration: 450, ease: 'Back.easeOut' });
+          this.tweens.add({ targets: [b, ok], alpha: 1, delay: 900, duration: 300, onComplete: () => (card.ready = true) });
+          say(['きょうの スタンプを もらったよ', this.growWords()].filter(Boolean).join('。'), true);
+        },
+      });
+    });
+    if (!fresh) say(this.growWords(), true);
+  }
+
+  /** スタンプ1個の絵（だいだい色の丸に、白い星） */
+  private makeStamp(x: number, y: number): Phaser.GameObjects.Container {
+    const g = this.add.graphics();
+    g.fillStyle(0xf59e0b).fillCircle(0, 0, STAMP_CARD.r - 4);
+    g.lineStyle(3, 0xffffff).strokeCircle(0, 0, STAMP_CARD.r - 11);
+    const pts = Array.from({ length: 10 }, (_, k) => {
+      const a = (k * Math.PI) / 5 - Math.PI / 2;
+      const d = k % 2 ? 13 : 29;
+      return new Phaser.Math.Vector2(Math.cos(a) * d, Math.sin(a) * d);
+    });
+    g.fillStyle(0xffffff).fillPoints(pts, true);
+    return this.add.container(x, y, [g]).setDepth(6004);
+  }
+
+  /** 閉じると、星が左の札へ飛んでいく（いつもは、ここに たまっていると分かるように） */
+  private closeStampCard(): void {
+    const card = this.stampCard;
+    if (!card) return;
+    this.stampCard = null;
+    for (const o of card.objs) {
+      this.tweens.killTweensOf(o);
+      o.destroy();
+    }
+    sfx.select();
+    const fly = this.inLayer('top', () => this.makeStamp(640, 345));
+    this.tweens.add({
+      targets: fly,
+      x: GROW_METER.x,
+      y: GROW_METER.y,
+      scale: 0.4,
+      duration: 600,
+      ease: 'Cubic.easeInOut',
+      onComplete: () => {
+        fly.destroy();
+        const ring = this.inLayer('ui', () => this.add.circle(GROW_METER.x, GROW_METER.y, 56).setStrokeStyle(8, 0xf59e0b).setDepth(1002));
+        this.tweens.add({ targets: ring, scale: 1.5, alpha: 0, duration: 600, onComplete: () => ring.destroy() });
+      },
+    });
+    card.onClose?.();
+  }
+
+  /** きょうのスタンプカードを出す。何かを動かしている最中なら、終わるまで待つ */
+  private showTodaysStamp(onClose: () => void): void {
+    if (this.sleeping) return;
+    if (this.busy() || this.tapTask) this.time.delayedCall(400, () => this.showTodaysStamp(onClose));
+    else this.openStampCard(true, onClose);
   }
 
   /** 問題を1回クリアした。grew は、まちを広げる問題だったとき（「まちが ひろがったよ！」のあとに話す） */
@@ -3480,7 +3639,7 @@ export class GameScene extends Phaser.Scene {
     this.drawSunMeter();
     const stamped = this.missionsDone >= MISSIONS_PER_DAY && this.addStamp();
     this.save();
-    const words = stamped ? ['きょうの スタンプを もらったよ', this.growWords()] : [];
+    const words: string[] = [];
     if (this.missionsDone === MISSIONS_PER_DAY - 1) {
       words.push(this.todaysPresent() ? 'つぎの もんだいを クリアしたら、プレゼントが もらえるよ' : 'つぎで、きょうの もんだいは おしまいだよ');
     } else if (this.missionsDone >= MISSIONS_PER_DAY && !this.evening) {
@@ -3493,7 +3652,11 @@ export class GameScene extends Phaser.Scene {
     }
     const text = words.filter(Boolean).join('。');
     // 「まちが ひろがったよ！」を言い終わってから。とちゅうで消えないように言う
-    if (text) this.time.delayedCall(grew ? 4500 : 1800, () => !this.sleeping && say(text, true));
+    const talk = () => {
+      if (text && !this.sleeping) say(text, true);
+    };
+    // スタンプをもらったら、先にカードを大きく見せて、閉じてから話す
+    this.time.delayedCall(grew ? 4500 : 1800, () => (stamped ? this.showTodaysStamp(talk) : talk()));
   }
 
   /**
@@ -3641,7 +3804,7 @@ export class GameScene extends Phaser.Scene {
 
   /** 何かを動かしている最中や、出動中、ほかの画面が出ているとき */
   private busy(): boolean {
-    return !!(this.moving || this.painting || this.dragging || this.dispatching || this.picker || this.askObjs) || this.scene.isActive('mission');
+    return !!(this.moving || this.painting || this.dragging || this.dispatching || this.picker || this.askObjs || this.stampCard) || this.scene.isActive('mission');
   }
 
   /** 夕方が長くなったら、ときどき声をかける */
