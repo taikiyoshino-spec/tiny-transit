@@ -2077,12 +2077,16 @@ export class GameScene extends Phaser.Scene {
         if (!c.active) return;
         this.tweens.killTweensOf([img, q]);
         q.destroy();
-        img.setTexture(`${look}-big`).setAngle(0).setDisplaySize(210, 210);
+        img.setTexture(`${look}-big`).setAngle(0).setY(-24).setDisplaySize(210, 210);
         const s = img.scale;
         this.tweens.add({ targets: img, scale: { from: s * 0.4, to: s }, duration: 420, ease: 'Back.easeOut' });
         this.inLayer('top', () => {
-          const word = this.add.text(0, 116, lookName(look), { fontFamily: 'sans-serif', fontSize: '32px', color: '#7c2d12', fontStyle: 'bold', stroke: '#fffbeb', strokeThickness: 8 }).setOrigin(0.5);
-          c.add(word);
+          const word = this.add.text(0, 158, lookName(look), { fontFamily: 'sans-serif', fontSize: '36px', color: '#7c2d12', fontStyle: 'bold' }).setOrigin(0.5);
+          const w = word.width + 56;
+          const plate = this.add.graphics();
+          plate.fillStyle(0xffffff).fillRoundedRect(-w / 2, 126, w, 64, 32);
+          plate.lineStyle(6, 0xfacc15).strokeRoundedRect(-w / 2, 126, w, 64, 32);
+          c.add([plate, word]);
           for (let k = 0; k < 16; k++) {
             const a = (k * Math.PI) / 8;
             const bit = this.add.circle(x, y, 10, [0xfacc15, 0xf472b6, 0x38bdf8, 0x4ade80][k % 4]).setDepth(1899);
