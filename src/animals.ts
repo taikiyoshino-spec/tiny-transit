@@ -34,12 +34,23 @@ const H = 84;
 const S = 2;
 const PINK = 0xf9a8b4;
 
+/** いま、目をつぶった絵を描いているか */
+let asleep = false;
+/** 夜に見せる、目をつぶった絵のキー */
+export const sleepKey = (key: string) => `${key}-sleep`;
+
+/** 起きている絵と、目をつぶった絵の2枚を作る */
 function bake(scene: Phaser.Scene, key: string, draw: (g: G) => void): void {
-  if (scene.textures.exists(key)) return;
-  const g = scene.make.graphics({ x: 0, y: 0 }, false);
-  draw(g);
-  g.generateTexture(key, W * S, H * S);
-  g.destroy();
+  for (const night of [false, true]) {
+    const k = night ? sleepKey(key) : key;
+    if (scene.textures.exists(k)) continue;
+    asleep = night;
+    const g = scene.make.graphics({ x: 0, y: 0 }, false);
+    draw(g);
+    g.generateTexture(k, W * S, H * S);
+    g.destroy();
+  }
+  asleep = false;
 }
 
 export type Pts = number[][];
@@ -125,8 +136,19 @@ export function oval(cx: number, cy: number, rx: number, ry: number, ang: number
   return pts;
 }
 
-/** 黒い目に、白い光 */
+/** つぶった目（下にふくらんだ線） */
+function lid(d: Pen, x: number, y: number, r: number, c = 0x111827): void {
+  const pts: Pts = [];
+  for (let i = 0; i <= 8; i++) {
+    const a = Math.PI * (0.08 + 0.84 * (i / 8));
+    pts.push([x + Math.cos(a) * r * 1.45, y - r * 0.3 + Math.sin(a) * r * 1.05]);
+  }
+  d.l(pts, 1.5, c);
+}
+
+/** 黒い目に、白い光。寝ているときは、つぶった目 */
 function eye(d: Pen, x: number, y: number, r = 2.6): void {
+  if (asleep) return lid(d, x, y, r);
   d.c(x, y, r, 0x111827).c(x + r * 0.35, y - r * 0.35, r * 0.38, 0xffffff);
 }
 const cheek = (d: Pen, x: number, y: number, r = 3) => d.c(x, y, r, PINK, 0.6);
@@ -285,7 +307,8 @@ export function makeAnimalTextures(scene: Phaser.Scene): void {
     });
     d.c(33, 14, 3.8, 0x4b5563).c(67, 14, 3.8, 0x4b5563);
     d.p(oval(40.5, 31, 6, 8.5, 0.55), k).p(oval(59.5, 31, 6, 8.5, -0.55), k);
-    for (const x of [41.5, 58.5]) d.c(x, 30, 1.7, w).c(x - 1.2, 32, 0.7, w);
+    if (asleep) for (const x of [41, 59]) lid(d, x, 31, 2.5, w);
+    else for (const x of [41.5, 58.5]) d.c(x, 30, 1.7, w).c(x - 1.2, 32, 0.7, w);
     d.e(50, 39, 7, 4.5, k);
     d.l([[50, 41], [50, 43]], 1.1, k).l([[47, 44], [50, 43], [53, 44]], 1.1, k);
     cheek(d, 35, 40, 3.2);
@@ -538,6 +561,7 @@ export function makeAnimalTextures(scene: Phaser.Scene): void {
     }
     for (const x of [32, 38, 44, 50, 56]) d.p([[x, 50], [x + 5, 50], [x + 2.5, 45.5]], dk);
     d.c(92, 43.3, 1, o);
-    d.c(66, 45, 3.6, 0xfde047).e(66, 45, 1.6, 5, 0x111827).c(66.8, 43.6, 0.7, 0xffffff);
+    if (asleep) lid(d, 66, 45, 2.8, o);
+    else d.c(66, 45, 3.6, 0xfde047).e(66, 45, 1.6, 5, 0x111827).c(66.8, 43.6, 0.7, 0xffffff);
   });
 }

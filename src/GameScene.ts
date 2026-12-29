@@ -111,7 +111,7 @@ import {
 } from './missions';
 import type { MissionStart, Present } from './MissionScene';
 import { FAMILY_NAME, VARIANTS, makeVariantTextures, type Family } from './variants';
-import { ANIMALS, makeAnimalTextures } from './animals';
+import { ANIMALS, makeAnimalTextures, sleepKey } from './animals';
 import { CROPS, drawSoil, makeFarmTextures } from './farm';
 
 // 画面の配置（1280×720 を基準に端末へ合わせて拡大縮小する）
@@ -1767,7 +1767,9 @@ export class GameScene extends Phaser.Scene {
             : t.building === 'pier'
               ? `pier-${SIDE_KEY[pierSide(this.tiles, i)]}`
               : t.building === 'animal'
-                ? (t.animal ?? 'a-elephant')
+                ? this.sleeping
+                  ? sleepKey(t.animal ?? 'a-elephant')
+                  : (t.animal ?? 'a-elephant')
                 : (t.look ?? t.building);
       if (t.building === 'animal') {
         const s = this.add.image(c.x, c.y + 6, key).setScale(ANIMAL_SCALE).setDepth(10 + c.y + 30);
@@ -4438,6 +4440,8 @@ export class GameScene extends Phaser.Scene {
       else this.tweens.add({ targets: [glow, lamp], alpha: 1, delay: 3600 + (k++ % 12) * 180, duration: 400 });
     }
 
+    this.sleepAnimals(animate, keep);
+
     // 星と、月の札（月を長押しすると朝になる。保護者用）
     this.inLayer('ui', () => {
       for (let n = 0; n < 40; n++) {
@@ -4473,6 +4477,50 @@ export class GameScene extends Phaser.Scene {
       this.time.delayedCall(5200, () => {
         if (this.sleeping) rawSay('みんな おやすみ。また あしたね', true);
       });
+    }
+  }
+
+  /** 動物たちが目をつぶって眠る。ゆっくり息をして、頭の上に Z z z が のぼっていく */
+  private sleepAnimals(animate: boolean, keep: <T extends Phaser.GameObjects.GameObject>(o: T) => T): void {
+    let n = 0;
+    for (const [i, sprite] of this.buildingSprites) {
+      const t = this.tiles[i];
+      if (t?.building !== 'animal') continue;
+      const c = center(i % COLS, Math.floor(i / COLS));
+      // 1匹ずつ、少しずらして眠る
+      const at = animate ? 3000 + (n++ % 8) * 250 : 0;
+      const sleep = () => {
+        if (!this.sleeping || !sprite.active) return;
+        this.tweens.killTweensOf(sprite);
+        sprite.setTexture(sleepKey(t.animal ?? 'a-elephant')).setPosition(c.x, c.y + 6).setScale(ANIMAL_SCALE);
+        this.tweens.add({ targets: sprite, scaleY: ANIMAL_SCALE * 1.04, duration: 1500, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+      };
+      if (animate) this.time.delayedCall(at, sleep);
+      else sleep();
+      for (let k = 0; k < 3; k++) {
+        const z = keep(
+          this.add
+            .text(c.x + 16, c.y - 18, k === 2 ? 'Z' : 'z', { fontFamily: 'sans-serif', fontSize: '26px', color: '#fef9c3', fontStyle: 'bold', stroke: '#1e293b', strokeThickness: 5 })
+            .setOrigin(0.5)
+            .setDepth(3004)
+            .setAlpha(0),
+        );
+        // 小さく出て、右上へ のぼりながら大きくなって消える
+        this.tweens.addCounter({
+          from: 0,
+          to: 1,
+          duration: 3000,
+          delay: at + 400 + k * 1000,
+          repeat: -1,
+          onUpdate: (tw) => {
+            if (!z.active) return void tw.remove();
+            const p = tw.getValue() ?? 0;
+            z.setPosition(c.x + 16 + p * 20 + Math.sin(p * 6) * 3, c.y - 16 - p * 36)
+              .setScale(0.45 + p * 0.6)
+              .setAlpha(Math.min(1, p * 6, (1 - p) * 3));
+          },
+        });
+      }
     }
   }
 
@@ -4513,7 +4561,9 @@ export class GameScene extends Phaser.Scene {
     this.renderAllCards();
     townQuiet = false;
     this.drawSunMeter();
-    // 日付が変わっていたら、畑が育つ
+    // 眠っていた動物の、息をする動きを止める
+    this.tweens.killTweensOf([...this.buildingSprites.values()]);
+    // 日付が変わっていたら、畑が育つ。動物も目をあける
     this.redrawMap();
     this.save();
     sfx.fanfare();
