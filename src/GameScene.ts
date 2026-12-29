@@ -26,6 +26,9 @@ import {
   type Dir,
   canParkHome,
   canMerge,
+  isMergeBase,
+  mergeHint,
+  rollMerge,
   levelOf,
   MAX_BUILDING_LEVEL,
   MAX_VEHICLES,
@@ -77,6 +80,7 @@ import {
 } from './model';
 import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
 import { say as rawSay, sayBoth, sfx as rawSfx } from './sound';
+import { BUILDINGS, buildingOf, isBig, lookName, makeBuildingTextures, type MergeBase } from './buildings';
 import { englishName, englishScores, setEnglishScores } from './english';
 
 /** 問題をやっている間は、まちの音（効果音・読み上げ）を鳴らさない。問題の声が聞き取りにくくなるため */
@@ -164,6 +168,8 @@ const GROW_METER = { x: 60, y: 478, w: 100, h: 108 };
 const ASK = { play: { x: 465, y: 395 }, sleep: { x: 815, y: 395 }, w: 300, h: 290 };
 // スタンプカード（画面いっぱいに出す）。左からスタンプが7つ並び、右はしが「まちが ひろがる」ゴール
 const STAMP_CARD = { x0: 150, step: 126, y: 345, r: 50, goalX: 1080, goalR: 84, btn: { x: 640, y: 572, w: 300, h: 88 } };
+// 「がったい ずかん」のボタン（地図の左上のふち）
+const BOOK = { x: 215, y: 22, w: 176, h: 40 };
 /** きょうの日付。朝4時で次の日になる */
 const today = () => {
   const d = new Date(Date.now() - 4 * 3600 * 1000);
@@ -239,12 +245,13 @@ const SEATS: Partial<Record<VehicleKind, Array<[number, number]>>> = {
 // 遊びに出た はたらく車が、帰りはじめるまでの秒数
 const HOME_AFTER = 25;
 const HOME_SLOT = { dx: 34, dy: 40, scale: 0.36 };
-const LOT_SLOTS: Record<'shop' | 'parking', Array<[number, number]>> = {
+const LOT_SLOTS: Record<'shop' | 'restaurant' | 'parking', Array<[number, number]>> = {
   shop: [[-23, 31], [23, 31]],
+  restaurant: [[-23, 31], [23, 31]],
   parking: [[-23, -20], [23, -20], [-23, 23], [23, 23]],
 };
 // 車を止められる建物（船着場は駐車場つき）
-const isLot = (b: Tile['building']): b is 'shop' | 'parking' | 'pier' => b === 'shop' || b === 'parking' || b === 'pier';
+const isLot = (b: Tile['building']): b is 'shop' | 'restaurant' | 'parking' | 'pier' => b === 'shop' || b === 'restaurant' || b === 'parking' || b === 'pier';
 const SIDE_KEY = ['e', 'w', 's', 'n'] as const;
 // 船・水の上の橋の深さ。船は橋の下をくぐり、道の乗り物は橋の上を走る
 const BOAT_DEPTH = 7;
@@ -271,7 +278,7 @@ const OVER_DEPTH = 60;
 const STOP_FOR: Partial<Record<VehicleKind, Tile['building']>> = { train: 'station', bus: 'busstop' };
 
 interface Press {
-  kind: 'card' | 'map' | 'undo' | 'mission' | 'pageUp' | 'pageDown' | 'arrow' | 'growMeter';
+  kind: 'card' | 'map' | 'undo' | 'mission' | 'pageUp' | 'pageDown' | 'arrow' | 'growMeter' | 'book';
   slot: number;
   dir?: Dir;
   x: number;
@@ -288,6 +295,7 @@ interface Moving {
   garage?: string[]; // 動かしている消防署・警察署に入っていた乗り物
   homeCar?: boolean; // 動かしている おうちの車
   level?: number; // 動かしている建物のパワーアップの段
+  look?: string; // 動かしている、重ねてできた物の絵
   animal?: string; // 動かしている動物のマスの動物
   zoo?: number[]; // 動物・動物園の入口を動かすとき、入口からつながっていた ほかの動物のマス（はなればなれにしない）
   crop?: string; // 動かしている畑のマスの野菜と、植えた日
@@ -335,6 +343,8 @@ export class GameScene extends Phaser.Scene {
   private overpasses: Phaser.GameObjects.Graphics[] = [];
   private glowGfx!: Phaser.GameObjects.Graphics;
   private returnGfx!: Phaser.GameObjects.Graphics; // 動かしている間、カード置き場を「もどせるよ」と光らせる
+  private bookBtn!: Phaser.GameObjects.Container;
+  private revealView: Phaser.GameObjects.Container | null = null; // 重ねて何になったかを見せている絵
   private undoBtn!: Phaser.GameObjects.Container;
   private buildingSprites = new Map<number, Phaser.GameObjects.Image>();
   // 踏切の遮断機。down は 0（あいている）〜1（しまっている）
@@ -405,6 +415,8 @@ export class GameScene extends Phaser.Scene {
   // なかま（消防車のなかま など）と、プレゼントでもらった車
   private families: Partial<Record<Family, string>> = {};
   private owned: string[] = [];
+  private book: string[] = []; // がったい ずかん：重ねて作ったことのある物
+  private heldMerge: Partial<Record<MergeBase, string>> = {}; // 「もどす」で取り消した合体。つぎに重ねたときも同じ物になる
   private presentToday = false; // きょうのプレゼントを もらったか
   // 出動した車が着いて、子どもがさわるのを待っているところ（炎・どろぼう・けがをした人・病院）
   private tapTask: {
@@ -428,6 +440,7 @@ export class GameScene extends Phaser.Scene {
     makeVariantTextures(this);
     makeAnimalTextures(this);
     makeFarmTextures(this);
+    makeBuildingTextures(this);
     this.setupCameras();
 
     const saved = loadSave();
@@ -448,6 +461,9 @@ export class GameScene extends Phaser.Scene {
       else for (const c of this.hand) delete c.gift;
       this.families = saved.families ?? {};
       this.owned = saved.owned ?? [];
+      // まちにある物は、ずかんにも入っていることにする（大きい物があれば、小さいほうも）
+      this.book = saved.book ?? [];
+      for (const l of [...this.tiles.map((t) => t.look), ...this.hand.map((c) => c.skin)]) if (l && buildingOf(l)) this.addToBook(l);
       // スタンプで広がるようになる前の記録は、すぐ1回広げられるようにしておく
       this.stamps = saved.stamps ?? GROW_STAMPS;
       this.stampDay = saved.stampDay ?? '';
@@ -473,6 +489,7 @@ export class GameScene extends Phaser.Scene {
       this.createGrowMeter();
       this.createMissionButton();
       this.createPageButtons();
+      this.createBookButton();
     });
     const r = regionOf(this.tiles);
     this.view = saved?.view ? { ...saved.view } : { x: r.x0, y: r.y0 };
@@ -566,6 +583,8 @@ export class GameScene extends Phaser.Scene {
       this.press = { kind: 'mission', slot: -1, x: p.x, y: p.y };
     } else if (this.hitGrowMeter(p.x, p.y)) {
       this.press = { kind: 'growMeter', slot: -1, x: p.x, y: p.y };
+    } else if (this.hitBook(p.x, p.y)) {
+      this.press = { kind: 'book', slot: -1, x: p.x, y: p.y };
     } else if (this.hitPageButton(p.x, p.y, PAGE_UP)) {
       this.press = { kind: 'pageUp', slot: -1, x: p.x, y: p.y };
     } else if (this.hitPageButton(p.x, p.y, PAGE_DOWN)) {
@@ -576,7 +595,7 @@ export class GameScene extends Phaser.Scene {
       const card = this.selected !== null ? this.slotCard(this.selected) : null;
       const paints = !!card && (!!trackOf(card.kind) || card.kind === 'river');
       const canPaintHere =
-        paints && !!tile && canPlaceInTown(card!.kind, this.tiles, this.tiles[tile.i], this.vehicles.length, cardMask(card!));
+        paints && !!tile && canPlaceInTown(card!.kind, this.tiles, this.tiles[tile.i], this.vehicles.length, cardMask(card!), card!.skin);
       // 置いてある物の上を押したときは、引っぱると動かせる（タップなら今までどおり回す・鳴らす）
       if (tile && !canPaintHere && this.movableAt(p.x, p.y)) {
         this.moveCandidate = true;
@@ -628,7 +647,7 @@ export class GameScene extends Phaser.Scene {
     if (!card) return;
     if (!this.dragging) {
       if (Phaser.Math.Distance.Between(p.x, p.y, this.press.x, this.press.y) < DRAG_START) return;
-      if (!this.hasValidTile(card.kind)) return;
+      if (!this.hasValidTile(card)) return;
       this.dragging = true;
       this.select(slot);
       this.ghost = this.inLayer('top', () => this.add.image(p.x, p.y, iconKey(card.skin ?? card.kind)).setDepth(2000).setAlpha(0.85).setScale(0.9));
@@ -696,6 +715,8 @@ export class GameScene extends Phaser.Scene {
       else this.openMission();
     } else if (press.kind === 'growMeter') {
       if (this.hitGrowMeter(p.x, p.y)) this.onGrowMeter();
+    } else if (press.kind === 'book') {
+      if (this.hitBook(p.x, p.y)) this.openBook();
     } else if (press.kind === 'arrow') {
       if (press.dir && this.arrowAt(p.x, p.y) === press.dir) this.onArrow(press.dir);
     } else {
@@ -722,7 +743,7 @@ export class GameScene extends Phaser.Scene {
       }
       return;
     }
-    if (!this.hasValidTile(kind)) {
+    if (!this.hasValidTile(card)) {
       this.wiggle(this.cards[slot]);
       sfx.soft();
       const hint = hintFor(kind, this.tiles, this.vehicles.length);
@@ -780,7 +801,7 @@ export class GameScene extends Phaser.Scene {
       else sfx.pop();
       const inc = this.incidents.get(tile.i);
       if (inc) say(this.advice(inc.type));
-      else say(CARD_INFO[t.building].name);
+      else say(t.look ? lookName(t.look) : CARD_INFO[t.building].name);
       return;
     }
     // 踏切をさわると、カンカンと名前
@@ -806,7 +827,11 @@ export class GameScene extends Phaser.Scene {
   private placeAt(slot: number, x: number, y: number): boolean {
     const card = this.slotCard(slot);
     const tile = this.tiles[idx(x, y)];
-    if (!card || !canPlaceInTown(card.kind, this.tiles, tile, this.vehicles.length, cardMask(card))) return false;
+    if (!card || !canPlaceInTown(card.kind, this.tiles, tile, this.vehicles.length, cardMask(card), card.skin)) {
+      const why = card && mergeHint(card.kind, tile, card.skin);
+      if (why) say(why, true);
+      return false;
+    }
 
     // なぞって置くときは、ひとなぞりを1回の「もどす」で戻せるようにする
     if (!this.painting || !this.strokeSaved) {
@@ -819,8 +844,9 @@ export class GameScene extends Phaser.Scene {
       this.park(x, y, card.skin ?? card.kind);
     } else if (card.kind === 'car' && canParkHome(tile)) {
       this.parkHome(x, y);
-    } else if (canMerge(card.kind, tile)) {
-      this.powerUp(x, y, 1);
+    } else if (canMerge(card.kind, tile, card.skin)) {
+      if (isMergeBase(card.kind)) this.transform(x, y);
+      else this.powerUp(x, y, 1);
     } else if (isVehicle(card.kind)) {
       this.spawnVehicle(card.kind, x, y, true, false, card.skin);
       say(skinName(card.skin ?? card.kind));
@@ -834,6 +860,7 @@ export class GameScene extends Phaser.Scene {
         tile.dug = true;
       } else if (card.kind === 'crossing') tile.gate = true;
       else tile.building = card.kind as Tile['building'];
+      if (isMergeBase(card.kind)) tile.look = card.skin;
       if (card.kind === 'animal') tile.animal = card.skin;
       if (card.kind === 'crop') {
         tile.crop = card.skin;
@@ -933,6 +960,7 @@ export class GameScene extends Phaser.Scene {
           garage: t.garage,
           homeCar: t.homeCar,
           level: t.level,
+          look: t.look,
           animal: t.animal,
           zoo: isZooTile(t) ? [...zooTiles(this.tiles)].filter((i) => i !== tile.i && this.tiles[i].building === 'animal') : undefined,
           crop: t.crop,
@@ -940,6 +968,7 @@ export class GameScene extends Phaser.Scene {
           ghost: this.inLayer('top', () => this.add.image(c.x, c.y, key).setScale(t.building === 'animal' ? ANIMAL_SCALE : t.building === 'crop' ? CROP_SCALE : 1)),
         };
         t.level = undefined;
+        t.look = undefined;
         t.animal = undefined;
         t.crop = undefined;
         t.cropDay = undefined;
@@ -993,7 +1022,7 @@ export class GameScene extends Phaser.Scene {
     if (m.river) return canPlaceInTown('river', this.tiles, tile, 0);
     if (m.zoo) return canPlace(m.building!, tile, 0) && this.keepsZoo(m, idx(x, y)) && (m.building === 'zoo' || joinsZoo(this.tiles, idx(x, y)));
     if (m.building === 'pier') return canPlaceInTown('pier', this.tiles, tile, 0) || canMerge('pier', tile);
-    if (m.building) return canPlace(m.building, tile, 0) || canMerge(m.building, tile);
+    if (m.building) return canPlace(m.building, tile, 0) || canMerge(m.building, tile, m.look);
     if (m.track) return canPlace(m.track.kind, tile, 0, m.track.mask) || canPlace(plainKind(m.track.kind), tile, 0, m.track.mask);
     return false;
   }
@@ -1052,6 +1081,7 @@ export class GameScene extends Phaser.Scene {
       destTile.garage = m.garage;
       destTile.homeCar = m.homeCar;
       destTile.level = m.level;
+      destTile.look = m.look;
       destTile.animal = m.animal;
       destTile.crop = m.crop;
       destTile.cropDay = m.cropDay;
@@ -1081,6 +1111,8 @@ export class GameScene extends Phaser.Scene {
       if (!merged) sfx.pop();
     } else {
       sfx.soft();
+      const why = m.building && tile && tile.i !== idx(m.from.x, m.from.y) && mergeHint(m.building, this.tiles[tile.i], m.look);
+      if (why) say(why);
       // 動物園がつながらない置き方のときは、わけを言う
       if (m.zoo && toCards) say('どうぶつえんが ばらばらに なっちゃうよ');
       else if (m.zoo && tile && !ok && canPlace(m.building!, this.tiles[tile.i], 0) && tile.i !== idx(m.from.x, m.from.y))
@@ -1103,8 +1135,8 @@ export class GameScene extends Phaser.Scene {
     if (m.gate) back.push({ kind: 'crossing', rot: 0 });
     if (m.river) back.push({ kind: 'river', rot: 0 });
     if (m.building) {
-      back.push({ kind: m.building, rot: 0, skin: m.animal ?? m.crop });
-      // パワーアップした建物は、重ねた数だけカードに戻る
+      back.push({ kind: m.building, rot: 0, skin: m.animal ?? m.crop ?? m.look });
+      // パワーアップした建物は、重ねた数だけカードに戻る（おみせ・おうちなどは、できた物のまま1枚のカードになる）
       for (let k = 1; k < (m.level ?? 1); k++) back.push({ kind: m.building, rot: 0 });
       for (const g of m.garage ?? []) back.push({ kind: kindOfSkin(g), rot: 0, skin: cardSkin(g) });
       if (m.homeCar) back.push({ kind: 'car', rot: 0 });
@@ -1159,6 +1191,7 @@ export class GameScene extends Phaser.Scene {
       day: { date: this.dayDate, done: this.missionsDone, asleep: this.sleeping || undefined },
       families: this.families,
       owned: this.owned,
+      book: this.book,
       stamps: this.stamps,
       stampDay: this.stampDay || undefined,
     };
@@ -1181,6 +1214,13 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     const data = JSON.parse(raw) as SaveData;
+    const count = (tiles: Tile[], hand: Array<HandCard | null>, look: string) =>
+      tiles.filter((t) => t.look === look).length + hand.reduce((s, c) => s + (c?.skin === look ? c.uses : 0), 0);
+    for (const b of BUILDINGS) {
+      const look = `${b.key}-1`;
+      // 大きくしたのを もどすときは、小さいほうが増えるだけなので かからない
+      if (count(this.tiles, this.hand, look) > count(data.tiles, data.hand, look)) this.heldMerge[b.base] = look;
+    }
     this.tiles = data.tiles;
     this.hand = normalizeStock(data.hand);
     this.page = Math.min(this.page, this.pageCount() - 1);
@@ -1550,7 +1590,7 @@ export class GameScene extends Phaser.Scene {
               ? `pier-${SIDE_KEY[pierSide(this.tiles, i)]}`
               : t.building === 'animal'
                 ? (t.animal ?? 'a-elephant')
-                : t.building;
+                : (t.look ?? t.building);
       if (t.building === 'animal') {
         const s = this.add.image(c.x, c.y + 6, key).setScale(ANIMAL_SCALE).setDepth(10 + c.y + 30);
         this.buildingSprites.set(i, s);
@@ -1773,7 +1813,7 @@ export class GameScene extends Phaser.Scene {
     } else if (this.selected !== null && this.slotCard(this.selected)) {
       const card = this.slotCard(this.selected)!;
       const mask = cardMask(card);
-      ok = (t) => canPlaceInTown(card.kind, this.tiles, t, this.vehicles.length, mask);
+      ok = (t) => canPlaceInTown(card.kind, this.tiles, t, this.vehicles.length, mask, card.skin);
     } else {
       return;
     }
@@ -1789,7 +1829,7 @@ export class GameScene extends Phaser.Scene {
   private refreshCards(): void {
     this.cards.forEach((c, i) => {
       const card = this.slotCard(i);
-      c.setAlpha(!card || this.hasValidTile(card.kind) ? 1 : 0.4);
+      c.setAlpha(!card || this.hasValidTile(card) ? 1 : 0.4);
     });
     this.drawGlow();
     this.updateMissionButton();
@@ -1979,7 +2019,123 @@ export class GameScene extends Phaser.Scene {
       if (t.homeCar) this.hand = returnToStock(this.hand, 'car');
       else t.homeCar = true;
     }
-    this.powerUp(x, y, m.level ?? 1);
+    if (isMergeBase(m.building!)) {
+      this.transform(x, y);
+      this.renderAllCards();
+    } else this.powerUp(x, y, m.level ?? 1);
+  }
+
+  /** (x, y) の おみせ・おうちなどに、同じ物を重ねた。1回目は お楽しみの種類に、2回目は大きくなる */
+  private transform(x: number, y: number): void {
+    const t = this.tiles[idx(x, y)];
+    if (!isMergeBase(t.building)) return;
+    const before = t.look ?? t.building;
+    if (t.look) t.look = `${buildingOf(t.look)!.key}-2`;
+    else {
+      t.look = this.heldMerge[t.building] ?? rollMerge(t.building, this.tiles, this.hand);
+      delete this.heldMerge[t.building];
+    }
+    t.level = undefined;
+    const fresh = this.addToBook(t.look);
+    this.redrawMap();
+    this.sparkle(x, y);
+    this.time.delayedCall(250, () => this.sparkle(x, y));
+    this.reveal(before, t.look, fresh);
+    this.refreshCards();
+    this.save();
+  }
+
+  /** ずかんに入れる。はじめての物なら true。大きい物には、小さいほうも必ず入れておく */
+  private addToBook(look: string): boolean {
+    if (this.book.includes(look)) return false;
+    if (isBig(look)) this.addToBook(look.replace(/-2$/, '-1'));
+    this.book.push(look);
+    return true;
+  }
+
+  /** 地図のまんなかに、何になったかを大きく見せる。見せているあいだも遊べる */
+  private reveal(from: string, look: string, fresh: boolean): void {
+    this.revealView?.destroy();
+    const x = MAP_X + VIEW_W / 2;
+    const y = MAP_Y + VIEW_H / 2;
+    const sfxOn = () => (fresh || isBig(look) ? sfx.fanfare() : sfx.correct());
+    this.inLayer('top', () => {
+      const c = this.add.container(x, y).setDepth(1900);
+      this.revealView = c;
+      const g = this.add.graphics();
+      g.fillStyle(0x000000, 0.16).fillCircle(5, 8, 172);
+      g.fillStyle(0xfffbeb).fillCircle(0, 0, 172);
+      g.lineStyle(10, 0xfacc15).strokeCircle(0, 0, 168);
+      const img = this.add.image(0, -14, this.textures.exists(`${from}-big`) ? `${from}-big` : from);
+      img.setDisplaySize(150, 150);
+      const q = this.add.text(0, -14, '？', { fontFamily: 'sans-serif', fontSize: '110px', color: '#f59e0b', fontStyle: 'bold', stroke: '#ffffff', strokeThickness: 12 }).setOrigin(0.5);
+      c.add([g, img, q]);
+      c.setScale(0.2);
+      this.tweens.add({ targets: c, scale: 1, duration: 260, ease: 'Back.easeOut' });
+      this.tweens.add({ targets: [img, q], angle: { from: -9, to: 9 }, duration: 110, yoyo: true, repeat: 3 });
+      this.time.delayedCall(850, () => {
+        if (!c.active) return;
+        this.tweens.killTweensOf([img, q]);
+        q.destroy();
+        img.setTexture(`${look}-big`).setAngle(0).setDisplaySize(210, 210);
+        const s = img.scale;
+        this.tweens.add({ targets: img, scale: { from: s * 0.4, to: s }, duration: 420, ease: 'Back.easeOut' });
+        this.inLayer('top', () => {
+          const word = this.add.text(0, 116, lookName(look), { fontFamily: 'sans-serif', fontSize: '32px', color: '#7c2d12', fontStyle: 'bold', stroke: '#fffbeb', strokeThickness: 8 }).setOrigin(0.5);
+          c.add(word);
+          for (let k = 0; k < 16; k++) {
+            const a = (k * Math.PI) / 8;
+            const bit = this.add.circle(x, y, 10, [0xfacc15, 0xf472b6, 0x38bdf8, 0x4ade80][k % 4]).setDepth(1899);
+            this.tweens.add({ targets: bit, x: x + Math.cos(a) * 270, y: y + Math.sin(a) * 270, alpha: 0, duration: 800, ease: 'Cubic.easeOut', onComplete: () => bit.destroy() });
+          }
+        });
+        sfxOn();
+        say(`${lookName(look)}に なったよ！${fresh ? '。ずかんに はいったよ' : ''}`, true);
+      });
+      // はじめての物は、ずかんのボタンへ飛んでいく
+      this.time.delayedCall(3000, () => {
+        if (!c.active) return;
+        this.tweens.add({
+          targets: c,
+          ...(fresh ? { x: BOOK.x, y: BOOK.y, scale: 0.1 } : { alpha: 0, scale: 0.8 }),
+          duration: 450,
+          ease: 'Cubic.easeIn',
+          onComplete: () => {
+            c.destroy();
+            if (fresh) this.bounce(this.bookBtn);
+          },
+        });
+      });
+    });
+  }
+
+  // ───────────────────────── がったい ずかん
+
+  private createBookButton(): void {
+    const { w, h } = BOOK;
+    const g = this.add.graphics();
+    g.fillStyle(0x000000, 0.12).fillRoundedRect(-w / 2 + 2, -h / 2 + 3, w, h, 20);
+    g.fillStyle(0xffffff).fillRoundedRect(-w / 2, -h / 2, w, h, 20);
+    g.lineStyle(4, 0xf59e0b).strokeRoundedRect(-w / 2, -h / 2, w, h, 20);
+    // ひらいた本
+    g.fillStyle(0xf59e0b).fillRoundedRect(-72, -12, 46, 27, 4);
+    g.fillStyle(0xfffbeb).fillRoundedRect(-69, -14, 19, 25, 3).fillRoundedRect(-48, -14, 19, 25, 3);
+    g.fillStyle(0xfcd34d).fillRect(-66, -8, 13, 3).fillRect(-66, -1, 13, 3).fillRect(-45, -8, 13, 3).fillRect(-45, -1, 13, 3);
+    const word = this.add.text(28, 0, 'ずかん', { fontFamily: 'sans-serif', fontSize: '26px', color: '#92400e', fontStyle: 'bold' }).setOrigin(0.5);
+    this.bookBtn = this.add.container(BOOK.x, BOOK.y, [g, word]).setDepth(1000);
+  }
+
+  private hitBook(px: number, py: number): boolean {
+    return Math.abs(px - BOOK.x) <= BOOK.w / 2 + 8 && Math.abs(py - BOOK.y) <= BOOK.h / 2 + 2;
+  }
+
+  private openBook(): void {
+    if (this.busy()) return;
+    this.select(null, false);
+    sfx.select();
+    this.scene.launch('book', { found: this.book });
+    this.scene.bringToTop('book');
+    this.scene.pause();
   }
 
   // ───────────────────────── 見る場所と、まちを広げる
@@ -2267,11 +2423,12 @@ export class GameScene extends Phaser.Scene {
         onComplete: () => car.setDepth(10 + dc.y + 31 + dy * 0.01),
       });
       if (t.building === 'pier') this.time.delayedCall(450, () => this.dropToPier(dest, car));
-      if (t.building === 'shop') {
+      if (t.building === 'shop' || t.building === 'restaurant') {
         this.time.delayedCall(450, () => this.sparkle(dest % COLS, Math.floor(dest / COLS)));
         if (this.time.now - this.shopSaidAt > 15000) {
           this.shopSaidAt = this.time.now;
-          this.time.delayedCall(500, () => say('おみせで おかいもの'));
+          const words = t.look ? `${lookName(t.look)}に ついたよ` : t.building === 'shop' ? 'おみせで おかいもの' : 'レストランで ごはん';
+          this.time.delayedCall(500, () => say(words));
         }
       }
       // しばらく止めてから帰る
@@ -4170,8 +4327,8 @@ export class GameScene extends Phaser.Scene {
     return this.pageCount() > 1 && Math.abs(px - pos.x) <= PAGE_W / 2 + 10 && Math.abs(py - pos.y) <= PAGE_H / 2 + 8;
   }
 
-  private hasValidTile(kind: CardKind): boolean {
-    return this.tiles.some((t) => canPlaceInTown(kind, this.tiles, t, this.vehicles.length));
+  private hasValidTile(card: HandCard): boolean {
+    return this.tiles.some((t) => canPlaceInTown(card.kind, this.tiles, t, this.vehicles.length, undefined, card.skin));
   }
 
   // ───────────────────────── 小物

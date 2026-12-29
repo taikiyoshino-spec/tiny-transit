@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import './style.css';
 import { GameScene } from './GameScene';
 import { MissionScene } from './MissionScene';
+import { BookScene } from './BookScene';
 import { ZukanScene } from './ZukanScene';
 import { unlockAudio } from './sound';
 import { receiveSave, setupTransfer } from './transfer';
@@ -28,7 +29,7 @@ const game = new Phaser.Game({
   // 2本目の指は無視する（手のひらが画面に触れても誤動作しにくくする）
   input: { activePointers: 1 },
   // ?zukan で、はたらく車のなかまの絵を確かめる画面を開く（?zukan=ambulance など）
-  scene: new URLSearchParams(location.search).has('zukan') ? [ZukanScene] : [GameScene, MissionScene],
+  scene: new URLSearchParams(location.search).has('zukan') ? [ZukanScene] : [GameScene, MissionScene, BookScene],
 });
 
 // 開発中だけ、動作確認のためにゲームを覗けるようにする

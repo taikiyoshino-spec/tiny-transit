@@ -14,41 +14,57 @@ export interface Building {
 }
 
 export const BUILDINGS: Building[] = [
-  { key: 'm-bakery', base: 'shop', name: 'パンやさん', checked: false },
-  { key: 'm-cake', base: 'shop', name: 'ケーキやさん', checked: false },
-  { key: 'm-flower', base: 'shop', name: 'おはなやさん', checked: false },
-  { key: 'm-toy', base: 'shop', name: 'おもちゃやさん', checked: false },
-  { key: 'm-ice', base: 'shop', name: 'アイスやさん', checked: false },
-  { key: 'm-convenience', base: 'shop', name: 'コンビニ', checked: false },
-  { key: 'm-department', base: 'shop', name: 'デパート', checked: false },
-  { key: 'm-ramen', base: 'restaurant', name: 'ラーメンやさん', checked: false },
-  { key: 'm-sushi', base: 'restaurant', name: 'おすしやさん', checked: false },
-  { key: 'm-curry', base: 'restaurant', name: 'カレーやさん', checked: false },
-  { key: 'm-burger', base: 'restaurant', name: 'ハンバーガーやさん', checked: false },
-  { key: 'm-pizza', base: 'restaurant', name: 'ピザやさん', checked: false },
-  { key: 'm-takoyaki', base: 'restaurant', name: 'たこやきやさん', checked: false },
-  { key: 'm-tall', base: 'house', name: '2かいだての おうち', checked: false },
-  { key: 'm-treehouse', base: 'house', name: 'ツリーハウス', checked: false },
-  { key: 'm-sweets', base: 'house', name: 'おかしの おうち', checked: false },
-  { key: 'm-mushroom', base: 'house', name: 'きのこの おうち', checked: false },
-  { key: 'm-castle', base: 'house', name: 'おしろ', checked: false },
-  { key: 'm-apple', base: 'tree', name: 'りんごの き', checked: false },
-  { key: 'm-orange', base: 'tree', name: 'みかんの き', checked: false },
-  { key: 'm-peach', base: 'tree', name: 'ももの き', checked: false },
-  { key: 'm-sakura', base: 'tree', name: 'さくらの き', checked: false },
-  { key: 'm-maple', base: 'tree', name: 'もみじの き', checked: false },
+  { key: 'm-bakery', base: 'shop', name: 'パンやさん', checked: true },
+  { key: 'm-cake', base: 'shop', name: 'ケーキやさん', checked: true },
+  { key: 'm-flower', base: 'shop', name: 'おはなやさん', checked: true },
+  { key: 'm-toy', base: 'shop', name: 'おもちゃやさん', checked: true },
+  { key: 'm-ice', base: 'shop', name: 'アイスやさん', checked: true },
+  { key: 'm-convenience', base: 'shop', name: 'コンビニ', checked: true },
+  { key: 'm-department', base: 'shop', name: 'デパート', checked: true },
+  { key: 'm-ramen', base: 'restaurant', name: 'ラーメンやさん', checked: true },
+  { key: 'm-sushi', base: 'restaurant', name: 'おすしやさん', checked: true },
+  { key: 'm-curry', base: 'restaurant', name: 'カレーやさん', checked: true },
+  { key: 'm-burger', base: 'restaurant', name: 'ハンバーガーやさん', checked: true },
+  { key: 'm-pizza', base: 'restaurant', name: 'ピザやさん', checked: true },
+  { key: 'm-takoyaki', base: 'restaurant', name: 'たこやきやさん', checked: true },
+  { key: 'm-tall', base: 'house', name: '2かいだての おうち', checked: true },
+  { key: 'm-treehouse', base: 'house', name: 'ツリーハウス', checked: true },
+  { key: 'm-sweets', base: 'house', name: 'おかしの おうち', checked: true },
+  { key: 'm-mushroom', base: 'house', name: 'きのこの おうち', checked: true },
+  { key: 'm-castle', base: 'house', name: 'おしろ', checked: true },
+  { key: 'm-apple', base: 'tree', name: 'りんごの き', checked: true },
+  { key: 'm-orange', base: 'tree', name: 'みかんの き', checked: true },
+  { key: 'm-peach', base: 'tree', name: 'ももの き', checked: true },
+  { key: 'm-sakura', base: 'tree', name: 'さくらの き', checked: true },
+  { key: 'm-maple', base: 'tree', name: 'もみじの き', checked: true },
 ];
+
+/** 絵のキー（m-bakery-1 など）から、その種類 */
+export const buildingOf = (look: string): Building | undefined => BUILDINGS.find((b) => look.startsWith(`${b.key}-`));
+/** いちばん大きくなった絵か */
+export const isBig = (look: string): boolean => look.endsWith('-2');
+/** 子どもに読む名前（大きくなった物は「おおきな 〇〇」） */
+export function lookName(look: string): string {
+  const b = buildingOf(look);
+  if (!b) return '';
+  return isBig(look) ? `おおきな ${b.name}` : b.name;
+}
 
 const S = 2; // 座標は 100×100（1マス）で考え、2倍の細かさで描く
 const GLASS = 0xbfe9ff;
 const WOOD = 0x92400e;
 
+/** `${key}-big`（200×200）と、地図やカードに置く key（ほかの建物と同じ 100×100）の2枚を作る */
 function bake(scene: Phaser.Scene, key: string, draw: (g: G) => void): void {
   if (scene.textures.exists(key)) return;
   const g = scene.make.graphics({ x: 0, y: 0 }, false);
   draw(g);
-  g.generateTexture(key, 100 * S, 100 * S);
+  g.generateTexture(`${key}-big`, 100 * S, 100 * S);
   g.destroy();
+  const small = scene.textures.createCanvas(key, 100, 100)!;
+  small.context.imageSmoothingQuality = 'high';
+  small.context.drawImage(scene.textures.get(`${key}-big`).getSourceImage() as HTMLCanvasElement, 0, 0, 100, 100);
+  small.refresh();
 }
 
 const shade = (d: Pen, x: number, y: number, w: number) => d.e(x, y, w, 7, 0x000000, 0.13);

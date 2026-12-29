@@ -128,7 +128,7 @@ export class ZukanScene extends Phaser.Scene {
     if (page === 3) {
       // かさねる前の レストラン
       this.add.graphics().fillStyle(0x9ad86b).fillRoundedRect(20, 120, 130, 130, 8);
-      this.add.image(85, 185, 'restaurant').setDisplaySize(124, 124);
+      this.add.image(85, 185, 'restaurant-big').setDisplaySize(124, 124);
       this.label(85, 275, 'かさねる まえ', 17, '#475569');
     }
     list.forEach((b, i) => {
@@ -145,7 +145,7 @@ export class ZukanScene extends Phaser.Scene {
         const cx = x + (k === 1 ? -1 : 1) * (T / 2 + 3);
         const cy = y + (second ? 128 : 138);
         g.fillStyle(0x9ad86b).fillRoundedRect(cx - T / 2, cy - T / 2, T, T, 8);
-        return this.add.image(cx, cy, `${b.key}-${k}`).setDisplaySize(T * 0.95, T * 0.95);
+        return this.add.image(cx, cy, `${b.key}-${k}-big`).setDisplaySize(T * 0.95, T * 0.95);
       });
       this.label(x - T / 2 - 3, y + (second ? 202 : 226), '1かいめ', 16, '#475569');
       this.label(x + T / 2 + 3, y + (second ? 202 : 226), 'おおきい', 16, '#475569');

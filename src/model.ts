@@ -3,6 +3,7 @@ import type { MissionType, Progresses } from './missions';
 import { VARIANTS, type Family } from './variants';
 import { ANIMALS } from './animals';
 import { CROPS } from './farm';
+import { BUILDINGS, buildingOf, isBig, lookName, type MergeBase } from './buildings';
 
 // 地図は広い「世界」。はじめは まんなかの 8×6 マスだけが使えて、問題をクリアすると広がる
 export const COLS = 24;
@@ -21,6 +22,7 @@ export type Building =
   | 'station'
   | 'busstop'
   | 'shop'
+  | 'restaurant'
   | 'parking'
   | 'firestation'
   | 'policestation'
@@ -73,7 +75,8 @@ export interface Tile {
   building: Building;
   gate?: boolean; // 道と線路が交わるところに置いた踏切（遮断機）
   off?: boolean; // まだ広げていない場所（置けない・見えない）
-  level?: number; // 建物のパワーアップの段（1〜3。ないときは1）
+  level?: number; // 建物のパワーアップの段（1〜3。ないときは1）。おみせ・レストラン・おうち・木では使わず、look を使う
+  look?: string; // 重ねて できた物の絵のキー（m-bakery-1 は パンやさん、m-bakery-2 は 大きなパンやさん）
   homeCar?: boolean; // おうちの車（出かけていても、このおうちの車）
   deck?: { layer: Layer; mask: number }; // 立体交差の橋（上の段）。下の道・線路を十字にまたぐ
   over?: Layer; // 古い保存データの名残（上を通るほうの種類）。読みこむときに deck に直す
@@ -92,6 +95,7 @@ export type CardKind =
   | 'station'
   | 'busstop'
   | 'shop'
+  | 'restaurant'
   | 'parking'
   | 'house'
   | 'tree'
@@ -139,6 +143,7 @@ export interface SaveData {
   families?: Partial<Record<Family, string>>; // 手に入れた なかま と、その日付（事件は次の日から起きる）
   stamps?: number; // まちを広げるためのスタンプの数
   stampDay?: string; // 最後にスタンプをもらった日（1日1個まで）
+  book?: string[]; // がったい ずかん：重ねて作ったことのある物（look と同じキー）
   owned?: string[]; // プレゼントでもらった なかまの車（絵のキー）
 }
 
@@ -154,10 +159,11 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   railBridge: { name: 'せんろの はし', uses: 2, category: 'track' },
   station: { name: 'えき', uses: 1, category: 'building' },
   busstop: { name: 'バスてい', uses: 1, category: 'building' },
-  shop: { name: 'おみせ', uses: 1, category: 'building' },
+  shop: { name: 'おみせ', uses: 2, category: 'building' },
+  restaurant: { name: 'レストラン', uses: 2, category: 'building' },
   parking: { name: 'ちゅうしゃじょう', uses: 1, category: 'building' },
-  house: { name: 'おうち', uses: 1, category: 'building' },
-  tree: { name: 'き', uses: 1, category: 'building' },
+  house: { name: 'おうち', uses: 2, category: 'building' },
+  tree: { name: 'き', uses: 2, category: 'building' },
   firestation: { name: 'しょうぼうしょ', uses: 1, category: 'building' },
   policestation: { name: 'けいさつしょ', uses: 1, category: 'building' },
   hospital: { name: 'びょういん', uses: 1, category: 'building' },
@@ -422,6 +428,7 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
     case 'policestation':
     case 'hospital':
     case 'shop':
+    case 'restaurant':
     case 'parking':
     case 'pier':
     case 'zoo':
@@ -510,6 +517,7 @@ export function skinName(skin: string): string {
   if (animal) return animal.name;
   const crop = CROPS.find((c) => c.key === skin);
   if (crop) return crop.name;
+  if (buildingOf(skin)) return lookName(skin);
   return VARIANTS.find((x) => x.key === skin)?.name ?? '';
 }
 /** 1つの建物に入れられる車の数 */
@@ -530,8 +538,41 @@ export const hasStation = (tiles: Tile[], kind: Responder) => tiles.some((t) => 
 export const MAX_BUILDING_LEVEL = 3;
 export const levelOf = (tile: Tile) => tile.level ?? 1;
 
-/** kind の建物を、このマスの建物に重ねてパワーアップできるか */
-export function canMerge(kind: CardKind, tile: Tile): boolean {
+/** 重ねると、お楽しみの種類に変わる物（おみせ・レストラン・おうち・木） */
+export const isMergeBase = (kind: CardKind | Building): kind is MergeBase => BUILDINGS.some((b) => b.base === kind);
+
+/**
+ * base を2つ重ねたときに できる物の絵のキー。
+ * まちとカードに、同じ種類が2つあるか 大きい物があれば、その種類は出さない（ぜんぶ そうなったら、どれでも出る）。
+ * 1つだけある種類は、そろえて大きくしやすいように出やすくする
+ */
+export function rollMerge(base: MergeBase, tiles: Tile[], hand: HandCard[]): string {
+  const looks = [...tiles.map((t) => t.look), ...hand.flatMap((c) => Array<string | undefined>(c.uses).fill(c.skin))];
+  const all = BUILDINGS.filter((b) => b.base === base);
+  const count = (key: string) => looks.filter((l) => l === `${key}-1`).length;
+  const open = all.filter((b) => count(b.key) < 2 && !looks.includes(`${b.key}-2`));
+  const bag = (open.length ? open : all).flatMap((b) => Array<string>(open.length && count(b.key) === 1 ? 3 : 1).fill(b.key));
+  return `${pick(bag)}-1`;
+}
+
+/** 重ねられないときに、わけを言うことば（同じ なかまの建物でないときは null） */
+export function mergeHint(kind: CardKind, tile: Tile, skin?: string): string | null {
+  if (tile.off || !isMergeBase(kind) || tile.building !== kind || canMerge(kind, tile, skin)) return null;
+  if (skin && skin === tile.look) return 'もう いちばん おおきいよ';
+  return 'おなじ ものを かさねてね';
+}
+
+// 前の版で重ねた建物（段で覚えていた）を、近い絵の物に直す
+const OLD_LOOKS: Partial<Record<MergeBase, [string, string]>> = {
+  house: ['m-tall-1', 'm-tall-2'],
+  tree: ['m-apple-1', 'm-sakura-2'],
+  shop: ['m-department-1', 'm-department-2'],
+};
+
+/** kind の建物（skin は、重ねてできた物のとき）を、このマスの建物に重ねてパワーアップできるか */
+export function canMerge(kind: CardKind, tile: Tile, skin?: string): boolean {
+  // おみせ・おうちなどは、同じ物どうし（ふつうの物どうしか、同じ種類の まだ大きくない物どうし）だけ
+  if (isMergeBase(kind)) return !tile.off && tile.building === kind && (tile.look ?? null) === (skin ?? null) && !(skin && isBig(skin));
   // 動物園・畑の物は重ねない（動物や野菜は、となりに並べて広げる）
   if (kind === 'zoo' || kind === 'animal' || kind === 'barn' || kind === 'crop') return false;
   return !tile.off && tile.building !== null && tile.building === kind && levelOf(tile) < MAX_BUILDING_LEVEL;
@@ -550,9 +591,9 @@ export function cropStage(tile: Tile, today: string): 0 | 1 | 2 {
 /** 車のいない おうちには、車を止められる */
 export const canParkHome = (tile: Tile) => tile.building === 'house' && !tile.homeCar;
 
-export function canPlaceInTown(kind: CardKind, tiles: Tile[], tile: Tile, vehicleCount: number, mask?: number): boolean {
+export function canPlaceInTown(kind: CardKind, tiles: Tile[], tile: Tile, vehicleCount: number, mask?: number, skin?: string): boolean {
   if (kind === 'car' && canParkHome(tile)) return true;
-  if (canMerge(kind, tile)) return true;
+  if (canMerge(kind, tile, skin)) return true;
   // 川は今ある川につなげてのばす。船着場は川のとなりに建てる
   if (kind === 'river' || kind === 'pier') return canPlace(kind, tile, vehicleCount) && nearWater(tiles, tiles.indexOf(tile));
   // 動物は、動物園の入口からつなげて置く
@@ -590,7 +631,7 @@ const FIRST_HAND: CardKind[] = ['road', 'roadCurve', 'rail', 'house', 'car', 'tr
 const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 // 問題のごほうびは、まちを作るものだけ。乗り物や、事件に使う建物は プレゼントや まちを広げたときにもらう
 const OTHER_WEIGHTS: Array<[CardKind, number]> = [
-  ['station', 2], ['house', 2], ['tree', 2], ['crossing', 2], ['shop', 2], ['parking', 2],
+  ['station', 2], ['house', 3], ['tree', 3], ['crossing', 2], ['shop', 3], ['restaurant', 3], ['parking', 2],
 ];
 /** ごほうびに出るカードか */
 export const isRewardKind = (kind: CardKind) => !!trackOf(kind) || kind === 'river' || OTHER_WEIGHTS.some(([k]) => k === kind);
@@ -634,7 +675,7 @@ const groupOf = (kind: CardKind): 'road' | 'rail' | 'place' =>
   ROAD_POOL.some(([k]) => k === kind) ? 'road' : RAIL_POOL.some(([k]) => k === kind) ? 'rail' : 'place';
 
 /**
- * ミッションのごほうびに並べる6つ：道が2つ、線路が2つ、建物など（えき・おうち・き・おみせ・ちゅうしゃじょう・かわ）が2つ。
+ * ミッションのごほうびに並べる6つ：道が2つ、線路が2つ、建物など（えき・おうち・き・おみせ・レストラン・ちゅうしゃじょう・かわ）が2つ。
  * この順（道・道・線路・線路・建物・建物）で返す。線路がまだないときは、1つめを まっすぐの線路にする。
  * need（事件を片づけるのに足りないカード）があれば、同じ なかまの1つと入れかえて必ず並べる。
  */
@@ -647,6 +688,7 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
   if (!tiles.some((t) => t.rail) || !tiles.some((t) => t.road)) skip.add('crossing');
   if (!tiles.some((t) => t.road)) {
     skip.add('shop');
+    skip.add('restaurant');
     skip.add('parking');
   }
   if (need && !isRewardKind(need)) need = null;
@@ -754,6 +796,11 @@ export function loadSave(): SaveData | null {
         t[t.over] = 0;
       }
       delete t.over;
+      if (isMergeBase(t.building) && t.level) {
+        const old = OLD_LOOKS[t.building];
+        if (old && !t.look && t.level > 1) t.look = old[t.level > 2 ? 1 : 0];
+        delete t.level;
+      }
     }
     return { ...data, hand: normalizeStock(data.hand) };
   } catch {

@@ -11,6 +11,7 @@ import { splitSentences } from './sound';
 import { FAMILY_NAME, VARIANTS } from './variants';
 import { ANIMALS } from './animals';
 import { CROPS } from './farm';
+import { BUILDINGS } from './buildings';
 import { englishPhrases, isEnglish } from './english';
 
 // トラクターは事件に出動しないので、ここには入れない（下の「畑」で足す）
@@ -89,6 +90,17 @@ export function collectPhrases(): { ja: string[]; en: string[] } {
   addJa(`${name('tractor')} いってらっしゃい`);
   addJa(`${name('tractor')}が ${name('barn')}に はいったよ`);
   addJa(`さきに ${name('barn')}を おいてね`);
+
+  // 重ねてできる物（がったい）と、ずかん
+  for (const b of BUILDINGS) {
+    for (const n of [b.name, `おおきな ${b.name}`]) {
+      addJa(n);
+      addJa(`${n}に なったよ！`);
+      if (b.base === 'shop' || b.base === 'restaurant') addJa(`${n}に ついたよ`);
+    }
+    addJa(`${b.name}を ふたつ かさねると、おおきくなるよ`);
+    addJa(`${name(b.base)}を ふたつ かさねて みてね`);
+  }
 
   // 6. 問題：それぞれの段で たくさん作って、出てくる文を集める
   const english = englishPhrases();
