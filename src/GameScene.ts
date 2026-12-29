@@ -172,8 +172,8 @@ const WAKE_HOLD_MS = 3000;
 const SUN = { x: 60, y: 218 };
 // 左の「ひろげる」ボタンと、星のボタンのあいだ。あと何個スタンプをためると まちを広げられるか
 const GROW_METER = { x: 60, y: 478, w: 100, h: 108 };
-// 「きょうは おしまいに する？」の、2つの絵のボタン
-const ASK = { play: { x: 465, y: 395 }, sleep: { x: 815, y: 395 }, w: 300, h: 290 };
+// 月を押したあとの画面。大きな「おやすみ」と、すみの小さな「もどる」
+const ASK = { sleep: { x: 640, y: 372, w: 460, h: 270 }, back: { x: 356, y: 550, w: 116, h: 52 } };
 // スタンプカード（画面いっぱいに出す）。左からスタンプが7つ並び、右はしが「まちが ひろがる」ゴール
 const STAMP_CARD = { x0: 150, step: 126, y: 345, r: 50, goalX: 1080, goalR: 84, btn: { x: 640, y: 572, w: 300, h: 88 } };
 // 「がったい ずかん」のボタン（地図の左上のふち）
@@ -478,7 +478,7 @@ export class GameScene extends Phaser.Scene {
   private duskSky: Phaser.GameObjects.Rectangle | null = null; // 地図のまわりの、夕焼けの空
   private moonBtn!: Phaser.GameObjects.Container; // 夕方だけ、星のボタンの代わりに出る
   private stampCard: { objs: Phaser.GameObjects.GameObject[]; ready: boolean; onClose?: () => void } | null = null; // 開いているスタンプカード
-  private askObjs: Phaser.GameObjects.GameObject[] | null = null; // 「きょうは おしまいに する？」の画面
+  private askObjs: Phaser.GameObjects.GameObject[] | null = null; // 月を押したあとの「おやすみ」の画面
   private dateCheckAt = 0;
   private sleeping = false;
   private nightObjs: Phaser.GameObjects.GameObject[] = [];
@@ -3818,7 +3818,7 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.missionBtn = this.add.container(MISSION.x, MISSION.y, [g, star, label, word]).setDepth(1000);
 
-    // 夕方のあいだは、星の代わりに月。押すと「おしまいに する？」と聞く
+    // 夕方のあいだは、星の代わりに月。押すと「おやすみ」の画面が出る
     const m = this.add.graphics();
     m.fillStyle(0x000000, 0.12).fillCircle(3, 5, MISSION.r);
     m.fillStyle(0x312e81).fillCircle(0, 0, MISSION.r);
@@ -4315,7 +4315,7 @@ export class GameScene extends Phaser.Scene {
     if (!this.busy() && !this.incidents.size && today() !== this.dayDate) this.wakeUp();
   }
 
-  /** 月のボタンを押した：終わりにするか、本人に聞く */
+  /** 月のボタンを押した：おやすみに さそう。おやすみを押すのは本人（「まだ あそぶ？」とは聞かない。聞くと やめられないので） */
   private askNight(): void {
     // 事件や出動の とちゅうなら、先にそちらを終わらせる
     const inc = [...this.incidents.values()][0];
@@ -4334,46 +4334,46 @@ export class GameScene extends Phaser.Scene {
       g.lineStyle(6, 0xfb923c).strokeRoundedRect(280, 130, 720, 460, 32);
       const text = (x: number, y: number, words: string, size: number, color: string) =>
         this.add.text(x, y, words, { fontFamily: 'sans-serif', fontSize: `${size}px`, color, fontStyle: 'bold' }).setOrigin(0.5).setDepth(6003);
-      objs.push(g, text(640, 190, 'きょうは おしまいに する？', 38, '#7c2d12'));
-      const b = this.add.graphics().setDepth(6002);
-      const { play, sleep, w, h } = ASK;
-      // まだ あそぶ：太陽
-      b.fillStyle(0xbae6fd).fillRoundedRect(play.x - w / 2, play.y - h / 2, w, h, 26);
-      b.lineStyle(5, 0x38bdf8).strokeRoundedRect(play.x - w / 2, play.y - h / 2, w, h, 26);
-      b.lineStyle(9, 0xfb923c);
-      for (let i = 0; i < 8; i++) {
-        const a = (i * Math.PI) / 4;
-        b.lineBetween(play.x + Math.cos(a) * 62, play.y - 36 + Math.sin(a) * 62, play.x + Math.cos(a) * 78, play.y - 36 + Math.sin(a) * 78);
-      }
-      b.fillStyle(0xfacc15).fillCircle(play.x, play.y - 36, 48);
-      // おやすみ：月と星
-      b.fillStyle(0x312e81).fillRoundedRect(sleep.x - w / 2, sleep.y - h / 2, w, h, 26);
-      b.lineStyle(5, 0x818cf8).strokeRoundedRect(sleep.x - w / 2, sleep.y - h / 2, w, h, 26);
-      this.drawMoon(b, sleep.x, sleep.y - 36, 58, 0x312e81);
-      b.fillStyle(0xffffff).fillCircle(sleep.x + 74, sleep.y - 86, 5).fillCircle(sleep.x + 92, sleep.y - 30, 4).fillCircle(sleep.x - 92, sleep.y - 70, 4);
-      objs.push(b, text(play.x, play.y + 94, 'まだ あそぶ', 34, '#0c4a6e'), text(sleep.x, sleep.y + 94, 'おやすみ', 34, '#fef08a'));
+      objs.push(g, text(640, 188, 'きょうも いっぱい あそんだね', 38, '#7c2d12'));
+      const { sleep, back } = ASK;
+      // おやすみ：まんなかの大きな月と星。ゆっくり ふくらんで、さわりたくなるように
+      const b = this.add.graphics();
+      b.fillStyle(0x312e81).fillRoundedRect(-sleep.w / 2, -sleep.h / 2, sleep.w, sleep.h, 30);
+      b.lineStyle(6, 0xfde047).strokeRoundedRect(-sleep.w / 2, -sleep.h / 2, sleep.w, sleep.h, 30);
+      this.drawMoon(b, 0, -34, 70, 0x312e81);
+      b.fillStyle(0xffffff);
+      for (const [x, y, r] of [[120, -86, 6], [156, -20, 4], [-140, -78, 5], [-168, -8, 4], [-112, 26, 3], [118, 34, 3]]) b.fillCircle(x, y, r);
+      const moon = this.add.container(sleep.x, sleep.y, [b, text(0, 88, 'おやすみ', 44, '#fef08a')]).setDepth(6002);
+      this.tweens.add({ targets: moon, scale: 1.05, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+      // まちがえて押したときのための、小さな もどるボタン（声では言わない）
+      const r = this.add.graphics().setDepth(6002);
+      r.fillStyle(0xe7e5e4).fillRoundedRect(back.x - back.w / 2, back.y - back.h / 2, back.w, back.h, 24);
+      objs.push(moon, r, text(back.x, back.y, 'もどる', 22, '#78716c'));
     });
     this.askObjs = objs;
     sfx.select();
-    say('きょうは おしまいに する？ まだ あそぶ？', true);
+    say('きょうも いっぱい あそんだね。おつきさまを おして、おやすみ しよう', true);
   }
 
   private closeAsk(): void {
-    for (const o of this.askObjs ?? []) o.destroy();
+    for (const o of this.askObjs ?? []) {
+      this.tweens.killTweensOf(o);
+      o.destroy();
+    }
     this.askObjs = null;
   }
 
-  /** 2つの絵のどちらかをさわるまで待つ（外をさわっても何も起きない） */
+  /** 「おやすみ」か「もどる」をさわるまで待つ（外をさわっても何も起きない） */
   private onAskDown(p: Phaser.Input.Pointer): void {
-    const on = (b: { x: number; y: number }) => Math.abs(p.x - b.x) <= ASK.w / 2 && Math.abs(p.y - b.y) <= ASK.h / 2;
+    const on = (b: { x: number; y: number; w: number; h: number }) => Math.abs(p.x - b.x) <= b.w / 2 && Math.abs(p.y - b.y) <= b.h / 2;
     if (on(ASK.sleep)) {
       this.closeAsk();
       this.startNight(true);
-    } else if (on(ASK.play)) {
+    } else if (on(ASK.back)) {
       this.closeAsk();
       this.eveningCallAt = this.time.now + EVENING_CALL_MS;
       sfx.pop();
-      say('まだ あそべるよ', true);
+      say('おわる ときは、おつきさまを おしてね', true);
     }
   }
 
