@@ -50,6 +50,15 @@ export function lookName(look: string): string {
   return isBig(look) ? `おおきな ${b.name}` : b.name;
 }
 
+/** 駐車場を重ねてできる物。保護者が絵を確かめるまで、ゲームには出さない（確かめたら BUILDINGS に入れる） */
+export const PARKING_LOOKS: Array<{ key: string; name: string }> = [
+  { key: 'm-multistory', name: 'りったい ちゅうしゃじょう' },
+  { key: 'm-gas', name: 'ガソリンスタンド' },
+  { key: 'm-carwash', name: 'せんしゃじょう' },
+  { key: 'm-charge', name: 'じゅうでんスタンド' },
+  { key: 'm-garage', name: 'せいびこうじょう' },
+];
+
 const S = 2; // 座標は 100×100（1マス）で考え、2倍の細かさで描く
 const GLASS = 0xbfe9ff;
 const WOOD = 0x92400e;
@@ -431,6 +440,167 @@ function department(g: G, big: boolean): void {
   d.r(41, 52.5, 18, 14.5, 1, WOOD).r(42.5, 54, 7, 12.5, 0.5, 0xfef3c7).r(50.5, 54, 7, 12.5, 0.5, 0xfef3c7);
 }
 
+// ───────────────────────── 駐車場の なかま（下の y 66〜96 に、車を2台止める）
+
+/** 小さな車（横向き。x, y は下の まんなか） */
+function miniCar(g: G, x: number, y: number, k: number, c: number): void {
+  sticker(g, 0x1f2937, (p) => p.r(x - 8 * k, y - 6.4 * k, 16 * k, 4.8 * k, 1.6 * k, c).p([[x - 5 * k, y - 6 * k], [x - 3.2 * k, y - 10 * k], [x + 3.2 * k, y - 10 * k], [x + 5.4 * k, y - 6 * k]], c));
+  const d = pen(g);
+  d.p([[x - 3.6 * k, y - 6.2 * k], [x - 2.5 * k, y - 9 * k], [x - 0.4 * k, y - 9 * k], [x - 0.4 * k, y - 6.2 * k]], GLASS).p([[x + 0.5 * k, y - 6.2 * k], [x + 0.5 * k, y - 9 * k], [x + 2.6 * k, y - 9 * k], [x + 4 * k, y - 6.2 * k]], GLASS);
+  for (const q of [-4.4, 4.4]) d.c(x + q * k, y - 1.7 * k, 1.9 * k, 0x111827).c(x + q * k, y - 1.7 * k, 0.8 * k, 0xd1d5db);
+}
+const lot = (g: G) => pen(g).r(4, 66, 92, 30, 3, 0x9ca3af).r(48.5, 70, 3, 22, 1, 0xffffff);
+const bolt = (x: number, y: number, k: number): number[][] => [[x + 1.5 * k, y - 7 * k], [x - 4.5 * k, y + 1 * k], [x - 0.6 * k, y + 1 * k], [x - 1.5 * k, y + 7 * k], [x + 4.5 * k, y - 1.4 * k], [x + 0.6 * k, y - 1.4 * k]];
+/** 水のしずく・火花など */
+const drop = (p: Pen, x: number, y: number, r: number, c: number) => p.c(x, y, r, c).p([[x - r * 0.9, y - r * 0.3], [x, y - r * 2.1], [x + r * 0.9, y - r * 0.3]], c);
+
+const PARKINGS: Record<string, (g: G, big: boolean) => void> = {
+  // 階が重なっていて、中に車が見える
+  'm-multistory': (g, big) => {
+    lot(g);
+    const d = pen(g);
+    const o = 0x1e3a5f;
+    const [x, w, top, n] = big ? [6, 88, 14, 4] : [16, 68, 25, 2];
+    const h = big ? 13 : 20.5;
+    sticker(g, o, (p) => p.r(x, top, w, 67 - top, 2, 0x475569));
+    const cars = [0xef4444, 0xfacc15, 0x38bdf8, 0x4ade80, 0xfb923c, 0xc084fc, 0xffffff, 0xf472b6];
+    let q = 0;
+    for (let i = 0; i < n; i++) {
+      const y = top + h * (i + 1);
+      const last = i === n - 1;
+      // いちばん下は、まんなかが入口
+      for (const cx of big ? [18, 39, 61, 82] : [31, 69]) if (!(last && big && cx > 30 && cx < 70)) miniCar(g, cx, y - 1.6, big ? 0.88 : 1.25, cars[q++ % 8]);
+      d.r(x, y - (last ? 0 : 2.6), w, last ? 1 : 3.6, 0, 0xe2e8f0);
+    }
+    for (const px of [x, x + w - 4]) d.r(px, top, 4, 66 - top, 0, 0xcbd5e1);
+    d.r(big ? 40 : 43, 67 - (big ? 11 : 15), big ? 20 : 14, big ? 11 : 15, 1, 0x1e293b).l([[big ? 41 : 44, 67 - (big ? 5 : 7)], [big ? 59 : 56, 67 - (big ? 5 : 7)]], 1.6, 0xfacc15);
+    sticker(g, o, (p) => p.r(x - 2, top - 3, w + 4, 5, 1.5, 0x3b82f6));
+    if (!big) sticker(g, o, (p) => p.r(41, 3, 18, 18, 4, 0x2563eb));
+    if (!big) {
+      // 車の しるしの看板（上に うかぶ ように柱をつける）
+      miniCar(g, 50, 16.5, 0.85, 0xffffff);
+    } else for (const cx of [26, 74]) miniCar(g, cx, 10.6, 0.8, cx < 50 ? 0x4ade80 : 0xef4444);
+  },
+  // 大きな屋根と 給油機
+  'm-gas': (g, big) => {
+    lot(g);
+    const d = pen(g);
+    const o = 0x7f1d1d;
+    if (big) {
+      sticker(g, o, (p) => p.r(28, 40, 44, 27, 2, 0xfef3c7));
+      windowAt(d, 32, 47, 14, 12);
+      door(d, 53, 46, 14, 21);
+    }
+    const posts = big ? [10, 90] : [20, 80];
+    sticker(g, 0x475569, (p) => posts.forEach((x) => p.r(x - 2, 30, 4, 38, 0, 0xcbd5e1)));
+    const [x, w] = big ? [2, 96] : [11, 78];
+    sticker(g, o, (p) => p.r(x, 22, w, 13, 3, 0xffffff));
+    d.r(x, 26, w, 5, 0, 0xef4444);
+    for (let i = 0; i < (big ? 6 : 4); i++) d.e(x + (w * (i + 0.5)) / (big ? 6 : 4), 34, 7, 1.8, 0xfef08a);
+    // しずくの看板
+    sticker(g, o, (p) => p.c(50, 14, 11.5, 0xfacc15));
+    drop(d, 50, 17, 5, 0xdc2626);
+    d.e(48.2, 17.6, 1.8, 3, 0xffffff, 0.75);
+    const pump = (px: number, c: number) => {
+      sticker(g, 0x1f2937, (p) => p.l([[px + 6, 60], [px + 10, 62], [px + 10, 48], [px + 7, 46]], 1.5, 0x374151).r(px - 6, 43, 12, 24, 2, c));
+      d.r(px - 4, 45.5, 8, 6.5, 1, 0xecfeff).r(px - 3, 47, 6, 1.4, 0, 0x64748b).r(px - 3, 49.4, 4, 1.4, 0, 0x64748b);
+      d.c(px, 58, 3, 0xffffff);
+      drop(d, px, 58.8, 1.3, c);
+    };
+    if (big) [[18, 0xef4444], [80, 0x22c55e]].forEach(([px, col]) => pump(px, col));
+    else [[36, 0xef4444], [62, 0x22c55e]].forEach(([px, col]) => pump(px, col));
+  },
+  // ブラシと あわの せんしゃ機
+  'm-carwash': (g, big) => {
+    lot(g);
+    const d = pen(g);
+    const o = 0x155e75;
+    const [x, w] = big ? [5, 90] : [18, 64];
+    const top = big ? 18 : 26;
+    sticker(g, o, (p) => p.r(x, top, w, 49 - (big ? 0 : 8), 4, 0x22d3ee));
+    d.r(x + 9, top + 13, w - 18, 54 - top, 2, 0x164e63);
+    // しまの屋根
+    for (let i = 0; i < (big ? 9 : 7); i++) d.r(x + 2 + i * (w - 4) / (big ? 9 : 7), top + 2, (w - 4) / (big ? 9 : 7), 8, 0, i % 2 ? 0xffffff : 0x0ea5e9);
+    // 車と、まわるブラシ
+    const cars = big ? [[36, 0xef4444], [66, 0xfacc15]] : [[50, 0xef4444]];
+    cars.forEach(([cx, col]) => miniCar(g, cx, 66, big ? 1.25 : 1.6, col));
+    const brush = (bx: number, col: number) => {
+      sticker(g, o, (p) => p.r(bx - 3.6, top + 14, 7.2, 53 - top, 3, col));
+      for (let y = top + 18; y < 65; y += 5) d.l([[bx - 3, y + 1.5], [bx + 3, y - 1.5]], 1.2, 0xffffff, 0.8);
+    };
+    (big ? [15, 51, 85] : [29, 71]).forEach((bx, i) => brush(bx, i % 2 ? 0xf472b6 : 0xa855f7));
+    // あわ
+    const foam = big ? [[28, 53, 3.4], [33, 49, 2.6], [42, 54, 3], [59, 53, 3], [67, 49, 3], [74, 54, 3.4], [24, 63, 3], [78, 64, 3]] : [[42, 48, 4], [50, 45, 3.4], [58, 49, 3.8], [37, 61, 3.6], [63, 62, 3.6], [47, 51, 2.6]];
+    foam.forEach(([a, b, r]) => d.c(a, b, r, 0x67e8f9).c(a, b, r - 0.7, 0xffffff).c(a - r * 0.3, b - r * 0.3, r * 0.22, 0xa5f3fc));
+    // 看板：あわと しずく
+    sticker(g, o, (p) => p.c(50, big ? 11 : 15, big ? 9.5 : 11, 0xffffff));
+    drop(d, 50, big ? 14 : 18.5, big ? 4.2 : 5, 0x0ea5e9);
+    for (const [a, b, r] of big ? [[12, 11, 4], [22, 7, 2.8], [80, 6, 3], [89, 11, 4]] : [[26, 18, 3.6], [33, 11, 2.4], [70, 11, 2.8], [76, 19, 3.6]]) sticker(g, 0x0891b2, (p) => p.c(a, b, r, 0xecfeff));
+  },
+  // いなずまの看板と 充電器。大きいほうは 太陽光パネルの屋根
+  'm-charge': (g, big) => {
+    lot(g);
+    const d = pen(g);
+    const o = 0x14532d;
+    if (big) {
+      sticker(g, 0x475569, (p) => [10, 90].forEach((x) => p.r(x - 2, 30, 4, 38, 0, 0xcbd5e1)));
+      sticker(g, 0x172554, (p) => p.p([[10, 17], [98, 17], [90, 35], [2, 35]], 0x1d4ed8));
+      for (let i = 1; i < 7; i++) d.l([[10 + (i * 88) / 7, 17.5], [2 + (i * 88) / 7, 34.5]], 0.9, 0x93c5fd);
+      d.l([[6, 26], [94, 26]], 0.9, 0x93c5fd).p([[16, 18], [24, 18], [17, 34], [9, 34]], 0xffffff, 0.22);
+    }
+    const unit = (x: number) => {
+      sticker(g, o, (p) => p.l([[x + 6, 50], [x + 12, 53], [x + 11, 64], [x + 7, 63]], 1.8, 0x166534).r(x - 7, 40, 14, 27, 3.5, 0xffffff));
+      d.r(x - 5, 42.5, 10, 7, 1.5, 0x0f172a).r(x - 3.6, 44.5, 7.2, 3, 0.8, 0x4ade80).r(x - 7, 61, 14, 3, 0, 0x22c55e).p(bolt(x, 55.4, 0.6), 0x16a34a);
+    };
+    (big ? [20, 74] : [30, 66]).forEach(unit);
+    if (big) {
+      // まんなかで、みどりの車が充電中
+      miniCar(g, 47, 66.5, 1.5, 0x34d399);
+      sticker(g, o, (p) => p.l([[26, 51], [31, 56], [35, 60]], 1.6, 0x166534));
+    }
+    const [y, r] = big ? [12, 10.5] : [21, 15];
+    if (!big) sticker(g, 0x475569, (p) => p.r(48, 32, 4, 35, 0, 0xcbd5e1));
+    sticker(g, o, (p) => p.c(50, y, r, 0x22c55e));
+    d.p(bolt(50, y, r / 9.5), 0xfef08a);
+  },
+  // スパナの看板、シャッターの中で 車を なおす
+  'm-garage': (g, big) => {
+    lot(g);
+    const d = pen(g);
+    const o = 0x7c2d12;
+    const [x, w, top] = big ? [4, 92, 22] : [16, 68, 29];
+    sticker(g, o, (p) => p.r(x, top, w, 67 - top, 2, 0xfed7aa).r(x - 2, top - 3, w + 4, 8, 2, 0xf97316));
+    const bay = (bx: number, bw: number, lift: boolean, col: number) => {
+      const by = top + 9;
+      d.r(bx, by, bw, 67 - by, 1.5, 0x334155);
+      for (let i = 0; i < 2; i++) d.r(bx, by + i * 2.6, bw, 2, 0, 0xcbd5e1);
+      const cx = bx + bw / 2;
+      if (lift) {
+        // リフトで持ち上げた車
+        d.r(cx - 1.6, 56, 3.2, 11, 0, 0xfacc15).r(cx - 11, 54.6, 22, 2.2, 1, 0xfacc15);
+        miniCar(g, cx, 54.6, big ? 1.2 : 1.4, col);
+      } else {
+        miniCar(g, cx, 66.5, 1.3, col);
+        d.c(cx + 8, 48, 1.4, 0xfef08a).c(cx + 11, 51, 1, 0xfef08a);
+      }
+    };
+    if (big) {
+      bay(8, 38, true, 0x38bdf8);
+      bay(54, 38, true, 0xf472b6);
+      sticker(g, 0x111827, (p) => [[50, 63.5], [50, 58.5], [50, 53.5]].forEach(([a, b]) => p.e(a, b, 6, 3.6, 0x374151)));
+    } else {
+      bay(22, 38, true, 0x38bdf8);
+      d.r(65, 41, 14, 10, 1, 0xffffff).r(66.3, 42.3, 11.4, 7.4, 1, GLASS);
+      sticker(g, 0x111827, (p) => [[72, 64], [72, 59.4], [72, 54.8]].forEach(([a, b]) => p.e(a, b, 9, 3.6, 0x374151)));
+    }
+    // スパナ（ななめ）
+    const y = big ? 12 : 16;
+    const k = big ? 1 : 1.15;
+    sticker(g, 0x1e293b, (p) => p.l([[50 - 11 * k, y + 5 * k], [50 + 10 * k, y - 4.5 * k]], 4.4 * k, 0xcbd5e1).c(50 - 13 * k, y + 6 * k, 5.4 * k, 0xcbd5e1).c(50 + 12.5 * k, y - 5.5 * k, 5.4 * k, 0xcbd5e1));
+    d.p([[50 + 11 * k, y - 5 * k], [50 + 20 * k, y - 13 * k], [50 + 20.5 * k, y - 5 * k]], big ? 0x475569 : 0x475569).c(50 - 13 * k, y + 6 * k, 2.3 * k, 0x475569);
+  },
+};
+
 // ───────────────────────── おうち
 
 const windowAt = (d: Pen, x: number, y: number, w: number, h: number) =>
@@ -680,6 +850,7 @@ function tree(g: G, big: boolean, key: string): void {
 
 export function makeBuildingTextures(scene: Phaser.Scene): void {
   bake(scene, 'restaurant', (g) => shop(g, false, RESTAURANTS.restaurant));
+  for (const b of PARKING_LOOKS) for (const n of [1, 2]) bake(scene, `${b.key}-${n}`, (g) => PARKINGS[b.key](g, n === 2));
   for (const b of BUILDINGS)
     for (const n of [1, 2]) {
       const big = n === 2;

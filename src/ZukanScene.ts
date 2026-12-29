@@ -6,7 +6,7 @@ import { FAMILY_NAME, VARIANTS, makeVariantTextures, type Family } from './varia
 import { say, sfx } from './sound';
 import { ANIMALS, makeAnimalTextures } from './animals';
 import { CROPS, drawSoil, makeFarmTextures } from './farm';
-import { BUILDINGS, makeBuildingTextures } from './buildings';
+import { BUILDINGS, PARKING_LOOKS, makeBuildingTextures } from './buildings';
 
 export class ZukanScene extends Phaser.Scene {
   constructor() {
@@ -26,7 +26,7 @@ export class ZukanScene extends Phaser.Scene {
       this.farm(param === 'farm2');
       return;
     }
-    // ?zukan=merge は重ねてできるお店、?zukan=merge2 は おうちと木、?zukan=merge3 は レストラン
+    // ?zukan=merge は重ねてできるお店、?zukan=merge2 は おうちと木、?zukan=merge3 は レストラン、?zukan=merge4 は ちゅうしゃじょう
     if (param.startsWith('merge')) {
       makeBuildingTextures(this);
       this.merged(Number(param.slice(5)) || 1);
@@ -117,12 +117,12 @@ export class ZukanScene extends Phaser.Scene {
   private merged(page: number): void {
     const second = page === 2;
     this.add.rectangle(640, 360, 1280, 720, 0xf0f9ff);
-    this.label(640, 32, ['おみせを かさねたら…', 'おうちと 木を かさねたら…', 'レストランを かさねたら…'][page - 1], 32);
-    this.label(1170, 32, ['おうち・木 →', 'レストラン →', 'おみせ →'][page - 1], 20, '#1d4ed8')
+    this.label(640, 32, ['おみせを かさねたら…', 'おうちと 木を かさねたら…', 'レストランを かさねたら…', 'ちゅうしゃじょうを かさねたら…'][page - 1], 32);
+    this.label(1170, 32, ['おうち・木 →', 'レストラン →', 'ちゅうしゃじょう →', 'おみせ →'][page - 1], 20, '#1d4ed8')
       .setInteractive({ useHandCursor: true })
-      .on('pointerup', () => (location.search = `?zukan=merge${(page % 3) + 1}`));
-    const list = BUILDINGS.filter((b) => (b.base === 'shop' ? 1 : b.base === 'restaurant' ? 3 : 2) === page);
-    const cols = second ? 5 : page === 3 ? 3 : 4;
+      .on('pointerup', () => (location.search = `?zukan=merge${(page % 4) + 1}`));
+    const list: Array<{ key: string; name: string; checked?: boolean }> = page === 4 ? PARKING_LOOKS : BUILDINGS.filter((b) => (b.base === 'shop' ? 1 : b.base === 'restaurant' ? 3 : 2) === page);
+    const cols = second ? 5 : page >= 3 ? 3 : 4;
     const w = second ? 244 : 306;
     const T = second ? 112 : 142;
     if (page === 3) {
@@ -139,8 +139,9 @@ export class ZukanScene extends Phaser.Scene {
       const g = this.add.graphics();
       g.fillStyle(0xffffff).fillRoundedRect(x - w / 2, y, w, 316, 18);
       g.lineStyle(4, b.checked ? 0x22c55e : 0xf59e0b).strokeRoundedRect(x - w / 2, y, w, 316, 18);
-      this.label(x - w / 2 + 22, y + 26, String(i + 1 + [0, 13, 7][page - 1]), 22, '#64748b');
-      this.label(x + 8, y + 26, b.name, second ? 20 : 25);
+      this.label(x - w / 2 + 22, y + 26, String(i + 1 + [0, 13, 7, 23][page - 1]), 22, '#64748b');
+      const title = this.label(x + 14, y + 26, b.name, second ? 20 : 25);
+      if (title.width > w - 80) title.setScale((w - 80) / title.width);
       const imgs = [1, 2].map((k) => {
         const cx = x + (k === 1 ? -1 : 1) * (T / 2 + 3);
         const cy = y + (second ? 128 : 138);
