@@ -226,6 +226,35 @@ const ITEMS: Record<string, (g: G) => void> = {
 const S = 2;
 
 /** `${key}-0`・`-1`（歩く2コマ）、`-w0`・`-w1`（手をふる2コマ）、`-h0`・`-h1`（手をあげて歩く2コマ）と、持ち物。どれも 200×200 */
+/** 絵の中の頭の場所（まんなかの x, y と半径。100 が絵の幅）。電車の窓に見える顔に使う */
+const HEADS: Record<string, [number, number, number]> = {
+  'p-boy': [51, 44, 22],
+  'p-girl': [50, 46, 22],
+  'p-dad': [50, 24, 21],
+  'p-mom': [50, 27, 21],
+  'p-grandpa': [50, 34, 21],
+  'p-grandma': [52, 35, 21],
+  'p-baby': [34, 29, 21],
+  'p-dog': [32, 32, 21],
+};
+
+/** 立っている絵から頭だけを丸く切りぬいて、head-p-boy などを作る */
+function makeHeads(scene: Phaser.Scene): void {
+  for (const [key, [x, y, r]] of Object.entries(HEADS)) {
+    if (scene.textures.exists(`head-${key}`)) continue;
+    const src = scene.textures.get(`${key}-0`).getSourceImage() as HTMLCanvasElement;
+    const k = src.width / 100;
+    const size = Math.ceil(r * 2 * k);
+    const tex = scene.textures.createCanvas(`head-${key}`, size, size)!;
+    const c = tex.getContext();
+    c.beginPath();
+    c.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+    c.clip();
+    c.drawImage(src, (r - x) * k, (r - y) * k);
+    tex.refresh();
+  }
+}
+
 export function makePeopleTextures(scene: Phaser.Scene): void {
   const bake = (key: string, draw: (g: G) => void) => {
     if (scene.textures.exists(key)) return;
@@ -236,4 +265,5 @@ export function makePeopleTextures(scene: Phaser.Scene): void {
   };
   for (const p of PEOPLE) for (const n of [0, 1, 'w0', 'w1', 'h0', 'h1'] as const) bake(`${p.key}-${n}`, (g) => LOOKS[p.key](g, n));
   for (const c of CARRY) bake(c.key, ITEMS[c.key]);
+  makeHeads(scene);
 }

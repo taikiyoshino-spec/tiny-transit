@@ -54,7 +54,9 @@ export function zebraTiles(tiles: Tile[]): Set<number> {
       const horiz = !!(t.road & bit(0));
       const beside = (horiz ? [2, 3] : [0, 1]).filter((d) => {
         const [nx, ny] = [x + DIRS[d][0], y + DIRS[d][1]];
-        return inBounds(nx, ny) && isWalkPlace(tiles[ny * COLS + nx]);
+        const n = inBounds(nx, ny) ? tiles[ny * COLS + nx] : null;
+        // 駐車場は、とめた車から人が降りて歩くので、横断歩道をつける
+        return !!n && (isWalkPlace(n) || (!n.off && n.building === 'parking'));
       });
       if (beside.length < need) return;
       // 近くに もう横断歩道があれば、つけない

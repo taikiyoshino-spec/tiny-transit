@@ -82,7 +82,7 @@ import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece,
 import { say as rawSay, sayBoth, sfx as rawSfx } from './sound';
 import { BUILDINGS, buildingOf, isBig, lookName, makeBuildingTextures, type MergeBase } from './buildings';
 import { makePeopleTextures } from './people';
-import { Walkers } from './walkers';
+import { SCALE as WALKER_SCALE, Walkers, type Walker } from './walkers';
 import { SIDE, zebraTiles, type Crossing } from './sidewalk';
 import { emptyLog, logAnswer, type QuizLog } from './quizLog';
 import { englishName, englishScores, setEnglishScores } from './english';
@@ -237,6 +237,7 @@ interface Rider {
   color: number;
   dest: number;
   stops: number; // 乗ってから止まった回数（同じ駅にもどって降りるときに使う）
+  walker?: Walker; // 歩いてきた まちの人（walkers.ts）。いなければ、ホームにいる小さなお客さん
 }
 
 // バス・電車に乗れる人数と、窓から見える顔の位置（乗り物のまんなか下からのずれ）
@@ -372,7 +373,7 @@ export class GameScene extends Phaser.Scene {
   private gates = new Map<number, { view: Phaser.GameObjects.Container; bars: Phaser.GameObjects.Image[]; lights: Phaser.GameObjects.Arc[]; down: number }>();
   private dingTimer = 0;
   // 駅・バス停で待っているお客さん（マス → 人）。保存はしない
-  private waiting = new Map<number, Array<{ color: number; img: Phaser.GameObjects.Image }>>();
+  private waiting = new Map<number, Array<{ color: number; img: Phaser.GameObjects.Image | Phaser.GameObjects.Container; walker?: Walker }>>();
   private riderTimer = 3;
   private heads = new Map<Vehicle, Phaser.GameObjects.Container>();
   // おうちの車のお出かけ
@@ -386,6 +387,29 @@ export class GameScene extends Phaser.Scene {
     closed: (i) => (this.gates.get(i)?.down ?? 0) > 0.15,
     trouble: (i) => this.incidents.has(i),
     carNear: (c) => this.carNear(c),
+    // となりまでにいるか、近づいてくる電車が4マス以内にいる（わたりきるのに3秒ほどかかる）
+    trainNear: (i) =>
+      this.vehicles.some((v) => {
+        if (v.kind !== 'train') return false;
+        const far = (x: number, y: number) => Math.abs(x - (i % COLS)) + Math.abs(y - Math.floor(i / COLS));
+        const d = far(v.x, v.y);
+        return d <= 1 || (d <= 4 && far(v.x + DIRS[v.ex][0], v.y + DIRS[v.ex][1]) < d);
+      }),
+    hasTrain: () => this.vehicles.some((v) => v.kind === 'train'),
+    joinPlatform: (w, i) => {
+      const list = this.waiting.get(i) ?? [];
+      if (list.length >= 3 || this.tiles[i].building !== 'station') return null;
+      this.waiting.set(i, list);
+      list.push({ color: 0, img: w.view, walker: w });
+      return this.waitSpots(i)[list.length - 1];
+    },
+    leavePlatform: (w) => {
+      for (const list of this.waiting.values()) {
+        const k = list.findIndex((r) => r.walker === w);
+        if (k >= 0) list.splice(k, 1);
+      }
+    },
+    aboard: (w) => this.vehicles.some((v) => v.riders?.some((r) => r.walker === w)),
   });
   // お出かけや出動で道を走っている車が、いま進んでいるところ（a から b へ）
   private driving = new Map<Phaser.GameObjects.Image, { ax: number; ay: number; bx: number; by: number }>();
@@ -1938,12 +1962,18 @@ export class GameScene extends Phaser.Scene {
   private placeWaiting(): void {
     for (const [i, list] of this.waiting) {
       if (!this.isStop(i)) {
-        list.forEach((r) => r.img.destroy());
         this.waiting.delete(i);
+        for (const r of list) {
+          if (r.walker) this.walkers.vanish(r.walker);
+          else r.img.destroy();
+        }
         continue;
       }
       const spots = this.waitSpots(i);
-      list.forEach((r, k) => r.img.setPosition(spots[k].x, spots[k].y).setDepth(10 + spots[k].y));
+      list.forEach((r, k) => {
+        if (r.walker) this.walkers.stand(r.walker, spots[k]);
+        else r.img.setPosition(spots[k].x, spots[k].y).setDepth(10 + spots[k].y);
+      });
     }
   }
 
@@ -1952,7 +1982,9 @@ export class GameScene extends Phaser.Scene {
     this.riderTimer -= dt;
     if (this.riderTimer > 0) return;
     this.riderTimer = 3 + Math.random() * 3;
-    const stops = this.tiles.map((_, i) => i).filter((i) => this.isStop(i) && (this.waiting.get(i)?.length ?? 0) < 3);
+    // 駅には、歩いてくる まちの人の場所を空けておく
+    const room = (i: number) => (this.tiles[i].building === 'station' ? 2 : 3);
+    const stops = this.tiles.map((_, i) => i).filter((i) => this.isStop(i) && (this.waiting.get(i)?.length ?? 0) < room(i));
     if (!stops.length) return;
     const i = Phaser.Utils.Array.GetRandom(stops);
     const list = this.waiting.get(i) ?? [];
@@ -1973,10 +2005,19 @@ export class GameScene extends Phaser.Scene {
     const riders = (v.riders ??= []);
     for (const r of riders) r.stops += 1;
     // 行き先に着いた人が降りる。乗った駅にもどってきたときも降りる
-    const off = riders.filter((r) => r.dest === i && r.stops >= 1);
+    // （行き先が ちがう線路の駅だったときは、ひとまわりしたら降りる）
+    const others = this.tiles.map((_, k) => k).filter((k) => k !== i && this.tiles[k].building === this.tiles[i].building);
+    const off = riders.filter((r) => (r.dest === i && r.stops >= 1) || r.stops > Math.max(3, others.length + 1));
     v.riders = riders.filter((r) => !off.includes(r));
     const spots = this.waitSpots(i);
     off.forEach((r, k) => {
+      if (r.walker) {
+        const w = r.walker;
+        const to = spots[k % spots.length];
+        w.view.setPosition(v.sprite.x, v.sprite.y - 10).setDepth(1990).setAlpha(0).setVisible(true).setScale(0.1);
+        this.tweens.add({ targets: w.view, x: to.x, y: to.y, scale: WALKER_SCALE, alpha: 1, duration: 450, delay: k * 250, onComplete: () => this.walkers.alight(w, i) });
+        return;
+      }
       const p = this.add.image(v.sprite.x, v.sprite.y - 30, `rider-${r.color.toString(16)}`).setOrigin(0.5, 1).setScale(0.2).setDepth(1990);
       const to = spots[k % spots.length];
       this.tweens.add({ targets: p, x: to.x, y: to.y, scale: 0.5, duration: 450, delay: k * 250, ease: 'Back.easeOut' });
@@ -1992,13 +2033,16 @@ export class GameScene extends Phaser.Scene {
     // 待っている人が乗る。行き先は、同じ種類のほかの駅・バス停（なければ、ぐるっと回ってこの駅）
     const list = this.waiting.get(i) ?? [];
     const room = Math.max(0, seats - (v.riders?.length ?? 0));
+    // 歩いてきた まちの人を先に乗せる
+    list.sort((a, b) => Number(!!b.walker) - Number(!!a.walker));
     const on = list.splice(0, room);
-    const others = this.tiles.map((_, k) => k).filter((k) => k !== i && this.tiles[k].building === this.tiles[i].building);
+    for (const w of on) if (w.walker) this.walkers.board(w.walker);
     on.forEach((w, k) => {
       const delay = off.length * 250 + 300 + k * 250;
       const sx = w.img.x;
       const sy = w.img.y;
       const p = { t: 0 };
+      const [big, small] = w.walker ? [WALKER_SCALE, 0.1] : [0.5, 0.2];
       this.tweens.add({
         targets: p,
         t: 1,
@@ -2007,11 +2051,15 @@ export class GameScene extends Phaser.Scene {
         onUpdate: () => {
           w.img.x = sx + (v.sprite.x - sx) * p.t;
           w.img.y = sy + (v.sprite.y - 20 - sy) * p.t - Math.sin(p.t * Math.PI) * 40;
-          w.img.setScale(0.5 - 0.3 * p.t).setDepth(1990);
+          w.img.setScale(big - (big - small) * p.t).setDepth(1990);
         },
         onComplete: () => {
-          w.img.destroy();
-          (v.riders ??= []).push({ color: w.color, dest: others.length ? Phaser.Utils.Array.GetRandom(others) : i, stops: 0 });
+          if (w.walker) w.img.setVisible(false);
+          else w.img.destroy();
+          // 帰りの人は、来たときに乗った駅へ
+          const back = w.walker?.homeward && others.includes(w.walker.origin) ? w.walker.origin : -1;
+          const dest = back >= 0 ? back : others.length ? Phaser.Utils.Array.GetRandom(others) : i;
+          (v.riders ??= []).push({ color: w.color, dest, stops: 0, walker: w.walker });
           sfx.pop();
         },
       });
@@ -2038,15 +2086,20 @@ export class GameScene extends Phaser.Scene {
         this.heads.delete(v);
         continue;
       }
-      if (!c || c.getData('sig') !== riders.map((r) => r.color).join(',')) {
+      const sig = riders.map((r) => r.walker?.who.key ?? r.color).join(',');
+      if (!c || c.getData('sig') !== sig) {
         c?.destroy();
         c = this.add.container(0, 0);
-        c.setData('sig', riders.map((r) => r.color).join(','));
-        riders.forEach((r, k) => c!.add(this.add.image(seats[k][0], seats[k][1], `head-${r.color.toString(16)}`)));
+        c.setData('sig', sig);
+        riders.forEach((r, k) => {
+          const head = this.add.image(seats[k][0], seats[k][1], `head-${r.walker?.who.key ?? r.color.toString(16)}`);
+          if (r.walker) head.setDisplaySize(19, 19);
+          c!.add(head);
+        });
         this.heads.set(v, c);
       }
       const flip = v.sprite.flipX;
-      c.list.forEach((h, k) => (h as Phaser.GameObjects.Image).setX(flip ? -seats[k][0] : seats[k][0]));
+      c.list.forEach((h, k) => (h as Phaser.GameObjects.Image).setX(flip ? -seats[k][0] : seats[k][0]).setFlipX(flip));
       const k = v.kind === 'bus' ? ROAD_SIZE : 1;
       c.setPosition(v.sprite.x, v.sprite.y).setDepth(v.sprite.depth + 0.1).setVisible(v.sprite.visible).setScale(v.sprite.scaleX * k, v.sprite.scaleY * k);
     }
@@ -2457,7 +2510,10 @@ export class GameScene extends Phaser.Scene {
         if (isLot(b)) return this.freeSlot(i) >= 0;
         return this.isStop(i) || VISIT_PLACES.includes(b);
       });
-    for (const d of Phaser.Utils.Array.Shuffle(dests)) {
+    // 駐車場は、人が降りて歩くのが見えるので、少し行きやすくする
+    const score = new Map(dests.map((i) => [i, Math.random() + (this.tiles[i].building === 'parking' ? 0.35 : 0)]));
+    dests.sort((a, b) => score.get(b)! - score.get(a)!);
+    for (const d of dests) {
       const route = this.roadRoute(hx, hy, d % COLS, Math.floor(d / COLS));
       if (!route || !route.length) continue;
       this.away.add(home);
@@ -2583,8 +2639,8 @@ export class GameScene extends Phaser.Scene {
           this.time.delayedCall(500, () => say(words));
         }
       }
-      // しばらく止めてから帰る
-      this.time.delayedCall(7000 + Math.random() * 5000, () => {
+      const leave = () => {
+        if (!car.active) return;
         this.lotUse.get(dest)?.delete(slot);
         const lc = center(last.x, last.y);
         if (Math.abs(lc.x - car.x) > 1) car.setFlipX(lc.x < car.x);
@@ -2597,6 +2653,15 @@ export class GameScene extends Phaser.Scene {
           onUpdate: () => car.setDepth(1000 + car.y),
           onComplete: () => this.goHome(home, car, last, null),
         });
+      };
+      // ふつうの駐車場と りったい駐車場では、人が降りて近くのお店や駅へ歩き、もどるまで車は待つ
+      const walks = t.building === 'parking' && (!t.look || buildingOf(t.look)?.key === 'm-multistory');
+      this.time.delayedCall(500, () => {
+        const spot = { x: dc.x + dx, y: dc.y + dy + 14 };
+        const out = walks && this.walkers.fromCar(dest, spot, () => this.time.delayedCall(500, leave));
+        if (out) sfx.pop();
+        // だれも降りなければ、しばらく止めてから帰る
+        else this.time.delayedCall(6500 + Math.random() * 5000, leave);
       });
       return;
     }
@@ -2641,8 +2706,9 @@ export class GameScene extends Phaser.Scene {
     const list = this.waiting.get(dest) ?? [];
     this.waiting.set(dest, list);
     let passenger: number | null = null;
-    if (list.length && Math.random() < 0.5) {
-      const w = list.shift()!;
+    const pick = list.findIndex((r) => !r.walker);
+    if (pick >= 0 && Math.random() < 0.5) {
+      const w = list.splice(pick, 1)[0];
       passenger = w.color;
       this.placeWaiting();
       this.tweens.add({
@@ -4265,6 +4331,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.walkers.clear(animate);
+    for (const v of this.vehicles) if (v.riders) v.riders = v.riders.filter((r) => !r.walker);
 
     // 建物の窓に明かりがつく
     let k = 0;
