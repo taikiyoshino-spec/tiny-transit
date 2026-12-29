@@ -637,8 +637,8 @@ export function hintFor(kind: CardKind, tiles: Tile[], vehicleCount: number): st
 }
 
 // 最初の手札。使い切ったら、ミッションをクリアしてカードをもらう
-// 車と電車は1台ずつ。おうちもある。はたらく車は、プレゼントでもらう
-const FIRST_HAND: CardKind[] = ['road', 'roadCurve', 'rail', 'house', 'car', 'train'];
+// 車と電車は1台ずつ、木は1本。おうちもある。はたらく車は、プレゼントでもらう
+const FIRST_HAND: CardKind[] = ['road', 'roadCurve', 'rail', 'house', 'tree', 'car', 'train'];
 const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 // 問題のごほうびは、まちを作るものだけ。乗り物や、事件に使う建物は プレゼントや まちを広げたときにもらう
 const OTHER_WEIGHTS: Array<[CardKind, number]> = [
@@ -652,7 +652,7 @@ export function makeCard(kind: CardKind): HandCard {
 }
 
 export function firstHand(): HandCard[] {
-  return FIRST_HAND.map(makeCard);
+  return FIRST_HAND.map((k) => (k === 'tree' ? { ...makeCard(k), uses: 1 } : makeCard(k)));
 }
 
 function weighted(list: Array<[CardKind, number]>): CardKind {
