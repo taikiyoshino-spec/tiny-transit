@@ -6,6 +6,7 @@ import { FAMILY_NAME, VARIANTS, makeVariantTextures, type Family } from './varia
 import { say, sfx } from './sound';
 import { ANIMALS, makeAnimalTextures } from './animals';
 import { CROPS, drawSoil, makeFarmTextures } from './farm';
+import { BUILDINGS, makeBuildingTextures } from './buildings';
 
 export class ZukanScene extends Phaser.Scene {
   constructor() {
@@ -23,6 +24,12 @@ export class ZukanScene extends Phaser.Scene {
     // ?zukan=farm は畑の野菜、?zukan=farm2 は なや・トラクターと、畑を並べた見本
     if (param === 'farm' || param === 'farm2') {
       this.farm(param === 'farm2');
+      return;
+    }
+    // ?zukan=merge は重ねてできるお店、?zukan=merge2 は おうちと木
+    if (param === 'merge' || param === 'merge2') {
+      makeBuildingTextures(this);
+      this.merged(param === 'merge2');
       return;
     }
     const family = param as Family;
@@ -104,6 +111,44 @@ export class ZukanScene extends Phaser.Scene {
 
   private label(x: number, y: number, text: string, size: number, color = '#0f172a'): Phaser.GameObjects.Text {
     return this.add.text(x, y, text, { fontFamily: 'sans-serif', fontSize: `${size}px`, color, fontStyle: 'bold' }).setOrigin(0.5);
+  }
+
+  /** 重ねてできる建物と木の一覧 */
+  private merged(second: boolean): void {
+    this.add.rectangle(640, 360, 1280, 720, 0xf0f9ff);
+    this.label(640, 32, second ? 'おうちと 木を かさねたら…' : 'おみせを かさねたら…', 32);
+    this.label(1170, 32, second ? '← おみせ' : 'おうち・木 →', 20, '#1d4ed8')
+      .setInteractive({ useHandCursor: true })
+      .on('pointerup', () => (location.search = second ? '?zukan=merge' : '?zukan=merge2'));
+    const list = BUILDINGS.filter((b) => (b.base === 'shop') !== second);
+    const cols = second ? 5 : 4;
+    const w = second ? 244 : 306;
+    const T = second ? 112 : 142;
+    list.forEach((b, i) => {
+      const row = Math.floor(i / cols);
+      const n = Math.min(cols, list.length - row * cols);
+      const x = 640 + ((i % cols) - (n - 1) / 2) * (w + 8);
+      const y = 64 + row * 326;
+      const g = this.add.graphics();
+      g.fillStyle(0xffffff).fillRoundedRect(x - w / 2, y, w, 316, 18);
+      g.lineStyle(4, b.checked ? 0x22c55e : 0xf59e0b).strokeRoundedRect(x - w / 2, y, w, 316, 18);
+      this.label(x - w / 2 + 22, y + 26, String(i + 1 + (second ? 7 : 0)), 22, '#64748b');
+      this.label(x + 8, y + 26, b.name, second ? 20 : 25);
+      const imgs = [1, 2].map((k) => {
+        const cx = x + (k === 1 ? -1 : 1) * (T / 2 + 3);
+        const cy = y + (second ? 128 : 138);
+        g.fillStyle(0x9ad86b).fillRoundedRect(cx - T / 2, cy - T / 2, T, T, 8);
+        return this.add.image(cx, cy, `${b.key}-${k}`).setDisplaySize(T * 0.95, T * 0.95);
+      });
+      this.label(x - T / 2 - 3, y + (second ? 202 : 226), '1かいめ', 16, '#475569');
+      this.label(x + T / 2 + 3, y + (second ? 202 : 226), 'おおきい', 16, '#475569');
+      // ゲームの中での大きさの目安
+      imgs.forEach((_, k) => this.add.image(x + (k ? 1 : -1) * (T / 2 + 3), y + (second ? 260 : 274), `${b.key}-${k + 1}`).setDisplaySize(72, 72));
+      this.add.zone(x - w / 2, y, w, 316).setOrigin(0).setInteractive({ useHandCursor: true }).on('pointerup', () => {
+        sfx.pop();
+        say(b.name);
+      });
+    });
   }
 
   /** 畑の1マス（土と野菜） */

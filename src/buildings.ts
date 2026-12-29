@@ -1,0 +1,527 @@
+// おみせ・おうち・木を 重ねたときに できるもの。絵はすべてコードで描くオリジナル（実在のお店の色分けやマークはまねず、文字も入れない）。
+// 動物や畑と同じく、一覧 → 絵 → 保護者が1つずつ確かめて（checked）から出す。
+import Phaser from 'phaser';
+import { Pen, oval, pen, sticker } from './animals';
+
+type G = Phaser.GameObjects.Graphics;
+
+export type MergeBase = 'shop' | 'house' | 'tree';
+export interface Building {
+  key: string; // 絵のキー。`${key}-1`（はじめて重ねた）と `${key}-2`（同じ物を重ねて大きくなった）
+  base: MergeBase;
+  name: string;
+  checked: boolean; // 保護者が「分かる」と確認したか
+}
+
+export const BUILDINGS: Building[] = [
+  { key: 'm-bakery', base: 'shop', name: 'パンやさん', checked: false },
+  { key: 'm-cake', base: 'shop', name: 'ケーキやさん', checked: false },
+  { key: 'm-flower', base: 'shop', name: 'おはなやさん', checked: false },
+  { key: 'm-toy', base: 'shop', name: 'おもちゃやさん', checked: false },
+  { key: 'm-ice', base: 'shop', name: 'アイスやさん', checked: false },
+  { key: 'm-convenience', base: 'shop', name: 'コンビニ', checked: false },
+  { key: 'm-department', base: 'shop', name: 'デパート', checked: false },
+  { key: 'm-tall', base: 'house', name: '2かいだての おうち', checked: false },
+  { key: 'm-treehouse', base: 'house', name: 'ツリーハウス', checked: false },
+  { key: 'm-sweets', base: 'house', name: 'おかしの おうち', checked: false },
+  { key: 'm-mushroom', base: 'house', name: 'きのこの おうち', checked: false },
+  { key: 'm-castle', base: 'house', name: 'おしろ', checked: false },
+  { key: 'm-apple', base: 'tree', name: 'りんごの き', checked: false },
+  { key: 'm-orange', base: 'tree', name: 'みかんの き', checked: false },
+  { key: 'm-peach', base: 'tree', name: 'ももの き', checked: false },
+  { key: 'm-sakura', base: 'tree', name: 'さくらの き', checked: false },
+  { key: 'm-maple', base: 'tree', name: 'もみじの き', checked: false },
+];
+
+const S = 2; // 座標は 100×100（1マス）で考え、2倍の細かさで描く
+const GLASS = 0xbfe9ff;
+const WOOD = 0x92400e;
+
+function bake(scene: Phaser.Scene, key: string, draw: (g: G) => void): void {
+  if (scene.textures.exists(key)) return;
+  const g = scene.make.graphics({ x: 0, y: 0 }, false);
+  draw(g);
+  g.generateTexture(key, 100 * S, 100 * S);
+  g.destroy();
+}
+
+const shade = (d: Pen, x: number, y: number, w: number) => d.e(x, y, w, 7, 0x000000, 0.13);
+
+function star(x: number, y: number, r: number, inner = 0.45, n = 5): number[][] {
+  return Array.from({ length: n * 2 }, (_, k) => {
+    const a = -Math.PI / 2 + (k * Math.PI) / n;
+    const q = k % 2 ? r * inner : r;
+    return [x + Math.cos(a) * q, y + Math.sin(a) * q];
+  });
+}
+
+function flag(p: Pen, x: number, y: number, h: number, c: number): void {
+  p.l([[x, y], [x, y - h]], 1.4, 0x6b7280).p([[x + 0.5, y - h], [x + 9, y - h + 3], [x + 0.5, y - h + 6]], c);
+}
+
+/** 5まいの花びらの花 */
+function bloom(p: Pen, x: number, y: number, r: number, c: number, mid = 0xfde047): void {
+  for (let k = 0; k < 5; k++) {
+    const a = -Math.PI / 2 + (k * Math.PI * 2) / 5;
+    p.c(x + Math.cos(a) * r * 0.58, y + Math.sin(a) * r * 0.58, r * 0.46, c);
+  }
+  p.c(x, y, r * 0.34, mid);
+}
+
+// ───────────────────────── おみせ
+
+interface ShopLook {
+  out: number; // 縁取り
+  wall: number;
+  a: number; // 日よけの色
+  b: number;
+  goods: (d: Pen, x: number, y: number) => void; // 窓の品物1つ（下の まんなかが x, y）
+  icon: (g: G, x: number, y: number, k: number) => void; // 屋根の上の大きな目印（下の まんなかが x, y、高さは約32×k）
+}
+
+/** 駐車場つきの お店。big は2かいだてで、横はばいっぱい */
+function shop(g: G, big: boolean, o: ShopLook): void {
+  const d = pen(g);
+  d.r(4, 66, 92, 30, 3, 0x9ca3af).r(48.5, 70, 3, 22, 1, 0xffffff);
+  const [x, w, top] = big ? [5, 90, 21] : [18, 64, 40];
+  const aw = big ? 42 : 40;
+  sticker(g, o.out, (p) => p.r(x, top, w, 67 - top, big ? 4 : 2, o.wall));
+  if (big) for (const wx of [10, 77]) d.r(wx, 26, 13, 11, 2, 0xffffff).r(wx + 1.5, 27.5, 10, 8, 1, GLASS);
+  // まど と ドア
+  const gx = x + 5;
+  const gw = big ? 50 : 30;
+  d.r(gx, aw + 9, gw, 14, 1.5, 0xffffff).r(gx + 1.5, aw + 9, gw - 3, 12.5, 1, GLASS);
+  const n = big ? 5 : 3;
+  for (let i = 0; i < n; i++) o.goods(d, gx + (gw * (i + 0.5)) / n, aw + 20.5);
+  const dx = x + w - (big ? 27 : 23);
+  const dw = big ? 21 : 17;
+  d.r(dx, aw + 9, dw, 67 - aw - 9, 1.5, WOOD).r(dx + 2.5, aw + 11, dw - 5, 9, 1, GLASS).c(dx + dw - 4, aw + 21.5, 1.1, 0xfde047);
+  // しましまの日よけ
+  const k = big ? 9 : 7;
+  const x0 = x - 3;
+  const sw = (w + 6) / k;
+  sticker(g, o.out, (p) => {
+    p.r(x0, aw - 3, w + 6, 8, 1, o.a);
+    for (let i = 0; i < k; i++) p.c(x0 + sw * (i + 0.5), aw + 5, sw / 2, i % 2 ? o.b : o.a);
+  });
+  for (let i = 0; i < k; i++) d.r(x0 + sw * i, aw - 3, sw, 8, 0, i % 2 ? o.b : o.a);
+  o.icon(g, 50, aw - 4, big ? 1.12 : 1);
+  if (big) sticker(g, 0x374151, (p) => (flag(p, 9, 20, 14, o.a), flag(p, 87, 20, 14, o.a)));
+}
+
+const SHOPS: Record<string, ShopLook> = {
+  'm-bakery': {
+    out: 0x7c2d12, wall: 0xfef3c7, a: 0xf59e0b, b: 0xfffbeb,
+    goods: (d, x, y) => d.e(x, y - 3, 8, 5.5, 0xd97706).l([[x - 1.5, y - 4.5], [x - 0.5, y - 2.5]], 0.8, 0xfef3c7).l([[x + 1, y - 4.5], [x + 2, y - 2.5]], 0.8, 0xfef3c7),
+    icon: (g, x, y, k) => {
+      // やまがたの食パン
+      sticker(g, 0x7c2d12, (p) => p.r(x - 17 * k, y - 21 * k, 34 * k, 21 * k, 4 * k, 0xd97706).c(x - 10 * k, y - 21 * k, 9.5 * k, 0xd97706).c(x + 10 * k, y - 21 * k, 9.5 * k, 0xd97706).c(x, y - 23 * k, 9 * k, 0xd97706));
+      const d = pen(g);
+      d.r(x - 13.5 * k, y - 20 * k, 27 * k, 17 * k, 3 * k, 0xfef3c7).c(x - 8 * k, y - 20 * k, 7 * k, 0xfef3c7).c(x + 8 * k, y - 20 * k, 7 * k, 0xfef3c7).c(x, y - 21 * k, 7 * k, 0xfef3c7);
+    },
+  },
+  'm-cake': {
+    out: 0x831843, wall: 0xfdf2f8, a: 0xf472b6, b: 0xffffff,
+    goods: (d, x, y) => d.p([[x - 4, y], [x + 4, y], [x + 4, y - 5], [x - 4, y - 5]], 0xfde68a).r(x - 4, y - 6.5, 8, 3, 1, 0xffffff).c(x, y - 7.5, 1.8, 0xef4444),
+    icon: (g, x, y, k) => {
+      // いちごの のった まるいケーキ
+      sticker(g, 0x831843, (p) => p.r(x - 21 * k, y - 17 * k, 42 * k, 17 * k, 4 * k, 0xfde68a).e(x, y - 17 * k, 42 * k, 10 * k, 0xffffff));
+      const d = pen(g);
+      d.r(x - 21 * k, y - 17 * k, 42 * k, 5 * k, 0, 0xffffff);
+      for (let i = -3; i <= 3; i++) d.c(x + i * 6 * k, y - 12 * k, 3 * k, 0xffffff);
+      d.r(x - 21 * k, y - 6 * k, 42 * k, 2.4 * k, 0, 0xf87171);
+      for (const i of [-13, 0, 13]) {
+        const yy = y - (i ? 18 : 20) * k;
+        sticker(g, 0x9f1239, (p) => p.p([[x + (i - 4.5) * k, yy - 5 * k], [x + (i + 4.5) * k, yy - 5 * k], [x + i * k, yy + 3 * k]], 0xef4444).e(x + i * k, yy - 5 * k, 9 * k, 6 * k, 0xef4444));
+        d.p(star(x + i * k, yy - 7.5 * k, 3.4 * k), 0x22c55e);
+      }
+    },
+  },
+  'm-flower': {
+    out: 0x14532d, wall: 0xecfccb, a: 0x22c55e, b: 0xf0fdf4,
+    goods: (d, x, y) => {
+      d.l([[x, y], [x, y - 5]], 1.2, 0x16a34a);
+      bloom(d, x, y - 7, 4, [0xf43f5e, 0xa855f7, 0xfb923c][Math.round(x) % 3]);
+    },
+    icon: (g, x, y, k) => {
+      // 大きな花たば
+      sticker(g, 0x14532d, (p) => {
+        for (const a of [-19, 19]) p.p(oval(x + a * k, y - 5 * k, 9 * k, 4.5 * k, a > 0 ? -0.5 : 0.5), 0x4ade80);
+      });
+      sticker(g, 0x9f1239, (p) => bloom(p, x - 14 * k, y - 13 * k, 10.5 * k, 0xfb7185));
+      sticker(g, 0x6b21a8, (p) => bloom(p, x + 14 * k, y - 13 * k, 10.5 * k, 0xc084fc));
+      sticker(g, 0x9a3412, (p) => bloom(p, x, y - 19 * k, 13 * k, 0xffffff, 0xfacc15));
+    },
+  },
+  'm-toy': {
+    out: 0x1e3a8a, wall: 0xdbeafe, a: 0xef4444, b: 0xfde047,
+    goods: (d, x, y) => d.r(x - 3.5, y - 7, 7, 7, 1, [0xef4444, 0x3b82f6, 0x22c55e][Math.round(x) % 3]).c(x, y - 3.5, 1.7, 0xffffff),
+    icon: (g, x, y, k) => {
+      // くまの ぬいぐるみと つみき
+      sticker(g, 0x1e3a8a, (p) => p.r(x - 31 * k, y - 11 * k, 12 * k, 11 * k, 1.5, 0x3b82f6).r(x + 19 * k, y - 11 * k, 12 * k, 11 * k, 1.5, 0x22c55e).p([[x + 18 * k, y - 12 * k], [x + 32 * k, y - 12 * k], [x + 25 * k, y - 21 * k]], 0xfacc15));
+      sticker(g, 0x5b2c0b, (p) => p.c(x - 11 * k, y - 26 * k, 6 * k, 0xc2813f).c(x + 11 * k, y - 26 * k, 6 * k, 0xc2813f).e(x, y - 14 * k, 33 * k, 28 * k, 0xc2813f));
+      const d = pen(g);
+      d.c(x - 11 * k, y - 26 * k, 3 * k, 0xf5d0a9).c(x + 11 * k, y - 26 * k, 3 * k, 0xf5d0a9);
+      d.e(x, y - 9 * k, 16 * k, 12 * k, 0xfde6c8).e(x, y - 12 * k, 6 * k, 4.4 * k, 0x3b1d0a);
+      d.c(x - 8 * k, y - 17 * k, 2.2 * k, 0x111827).c(x + 8 * k, y - 17 * k, 2.2 * k, 0x111827);
+      d.l([[x - 3 * k, y - 6.5 * k], [x, y - 5 * k], [x + 3 * k, y - 6.5 * k]], 1.1 * k, 0x3b1d0a);
+    },
+  },
+  'm-ice': {
+    out: 0x155e75, wall: 0xecfeff, a: 0x67e8f9, b: 0xffffff,
+    goods: (d, x, y) => d.p([[x - 3, y - 5], [x + 3, y - 5], [x, y]], 0xd97706).c(x, y - 6.5, 3.4, [0xf9a8d4, 0x86efac, 0xfde68a][Math.round(x) % 3]),
+    icon: (g, x, y, k) => {
+      // 3だんの アイスクリーム
+      k *= 0.86;
+      sticker(g, 0x7c2d12, (p) => p.p([[x - 10 * k, y - 14 * k], [x + 10 * k, y - 14 * k], [x + 2 * k, y + 1 * k], [x - 2 * k, y + 1 * k]], 0xf0a94a));
+      const d = pen(g);
+      d.l([[x - 6 * k, y - 11 * k], [x + 2 * k, y - 1 * k]], 1, 0xb45309).l([[x + 6 * k, y - 11 * k], [x - 2 * k, y - 1 * k]], 1, 0xb45309);
+      sticker(g, 0x831843, (p) => p.c(x - 8 * k, y - 18 * k, 8.5 * k, 0xf9a8d4).c(x + 8 * k, y - 18 * k, 8.5 * k, 0x86efac).c(x, y - 27 * k, 8.5 * k, 0xfffbeb));
+      d.c(x + 8 * k, y - 18 * k, 8.5 * k, 0x86efac).c(x - 8 * k, y - 18 * k, 8.5 * k, 0xf9a8d4).c(x, y - 27 * k, 8.5 * k, 0xfffbeb);
+      for (const [a, b] of [[6, -20], [11, -16], [7, -13]]) d.c(x + a * k, y + b * k, 1.3 * k, 0x5b2c0b);
+      d.e(x - 11 * k, y - 21 * k, 4 * k, 3 * k, 0xffffff, 0.8).c(x + 1 * k, y - 34 * k, 2.8 * k, 0xef4444);
+    },
+  },
+};
+
+/** コンビニ：平たい屋根と、横にひろい看板（むらさきと黄色）、大きなガラス、おにぎりの目印 */
+function convenience(g: G, big: boolean): void {
+  const d = pen(g);
+  const out = 0x3b0764;
+  d.r(4, 66, 92, 30, 3, 0x9ca3af).r(48.5, 70, 3, 22, 1, 0xffffff);
+  const [x, w, top] = big ? [4, 92, 24] : [12, 76, 36];
+  sticker(g, out, (p) => p.r(x, top, w, 67 - top, 2, 0xf8fafc));
+  const by = big ? 24 : 34;
+  sticker(g, out, (p) => p.r(x - 1, by, w + 2, 11, 2, 0x8b5cf6));
+  d.r(x - 1, by + 7, w + 2, 3, 0, 0xfde047);
+  if (big) for (let i = 0; i < 6; i++) d.r(x + 4 + i * 14.4, 37, 12, 7, 1, GLASS);
+  // ガラスばり：たなに品物、まんなかに 自動ドア
+  const gy = big ? 47 : 48;
+  const gh = 66 - gy;
+  d.r(x + 3, gy, w - 6, gh, 1, GLASS);
+  const goods = [0xef4444, 0x22c55e, 0xf59e0b, 0x3b82f6, 0xec4899];
+  for (let r = 0; r < 2; r++) {
+    const yy = gy + 6.5 + r * 8;
+    for (let i = 0; i < (big ? 14 : 11); i++) {
+      const gx = x + 6 + i * 6.1;
+      if (Math.abs(gx + 2 - 50) > 12) d.r(gx, yy - 4, 4, 4.5, 0.8, goods[(i + r * 2) % 5]);
+    }
+    d.r(x + 3, yy + 0.6, w - 6, 1.2, 0, 0x94a3b8);
+  }
+  d.r(39, gy, 22, gh + 1, 0, 0x64748b).r(40.5, gy + 1.5, 9, gh - 0.5, 0, 0xe0f2fe).r(50.5, gy + 1.5, 9, gh - 0.5, 0, 0xe0f2fe);
+  // おにぎり
+  const k = big ? 1.12 : 1;
+  const y = big ? 35 : 38;
+  const rice = (r: number, h: number): number[][] => {
+    // 3つの角の丸を つないだ形（ふくらみすぎない三角）
+    const pts: number[][] = [];
+    for (const [cx, cy, a0] of [[50, y - h, -150], [50 + 11 * k, y - r, -30], [50 - 11 * k, y - r, 90]])
+      for (let i = 0; i <= 8; i++) {
+        const a = ((a0 + i * 15) * Math.PI) / 180;
+        pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+      }
+    return pts;
+  };
+  sticker(g, out, (p) => p.p(rice(6 * k, 21 * k), 0xffffff));
+  d.r(50 - 7 * k, y - 11 * k, 14 * k, 10.5 * k, 1.5, 0x1f2937);
+  if (big) sticker(g, 0x374151, (p) => (flag(p, 10, 22, 15, 0x8b5cf6), flag(p, 85, 22, 15, 0xfacc15)));
+}
+
+/** デパート：窓のならんだ高いビル。大きくなると、まんなかに時計のある塔と、両がわに ききゅう */
+function department(g: G, big: boolean): void {
+  const d = pen(g);
+  const out = 0x312e81;
+  d.r(4, 66, 92, 30, 3, 0x9ca3af).r(48.5, 70, 3, 22, 1, 0xffffff);
+  const block = (x: number, w: number, top: number, cols: number, rows: number, from: number) => {
+    sticker(g, out, (p) => p.r(x, top, w, 67 - top, 2, 0xe0e7ff).r(x - 1.5, top - 3, w + 3, 6, 1.5, 0xfacc15));
+    const cw = (w - 6) / cols;
+    for (let r = 0; r < rows; r++) for (let i = 0; i < cols; i++) d.r(x + 3 + cw * i + 1.2, from + r * 9, cw - 2.4, 6.5, 1, (r + i) % 3 === 1 ? 0xfde68a : GLASS);
+  };
+  if (big) {
+    block(4, 92, 29, 9, 1, 35);
+    block(29, 42, 12, 4, 1, 35);
+    sticker(g, out, (p) => p.c(50, 23.5, 7, 0xffffff));
+    d.l([[50, 23.5], [50, 19]], 1.3, 0x1f2937).l([[50, 23.5], [53.5, 25]], 1.3, 0x1f2937);
+    for (const [x, c] of [[15, 0xef4444], [85, 0x3b82f6]]) {
+      sticker(g, out, (p) => p.l([[x, 26], [x, 18]], 0.6, 0x94a3b8).c(x, 11, 7.5, c));
+      d.e(x, 11, 6, 15, 0xffffff, 0.55);
+    }
+    sticker(g, 0x374151, (p) => (flag(p, 36, 9, 6, 0x22c55e), flag(p, 56, 9, 6, 0xec4899)));
+  } else {
+    block(22, 56, 16, 4, 3, 21);
+    sticker(g, 0x374151, (p) => (flag(p, 30, 12, 9, 0xef4444), flag(p, 50, 12, 9, 0x22c55e), flag(p, 70, 12, 9, 0x3b82f6)));
+  }
+  const [x, w] = big ? [4, 92] : [22, 56];
+  sticker(g, out, (p) => p.r(x - 2, 46, w + 4, 5, 1.5, 0xef4444));
+  const sw = (w - 26) / 2;
+  d.r(x + 3, 53, sw, 12, 1, GLASS).r(x + w - 3 - sw, 53, sw, 12, 1, GLASS);
+  // ショーウインドーの ふく
+  const n = big ? 3 : 1;
+  for (const side of [x + 3, x + w - 3 - sw])
+    for (let i = 0; i < n; i++) {
+      const c = side + (sw * (i + 0.5)) / n;
+      d.p([[c - 3.4, 65], [c + 3.4, 65], [c + 1, 58], [c - 1, 58]], [0xf43f5e, 0x3b82f6, 0xf59e0b][(i + (side > 50 ? 1 : 0)) % 3]).c(c, 56.6, 1.9, 0xf5c9a0);
+    }
+  d.r(41, 52.5, 18, 14.5, 1, WOOD).r(42.5, 54, 7, 12.5, 0.5, 0xfef3c7).r(50.5, 54, 7, 12.5, 0.5, 0xfef3c7);
+}
+
+// ───────────────────────── おうち
+
+const windowAt = (d: Pen, x: number, y: number, w: number, h: number) =>
+  d.r(x, y, w, h, 1.5, 0xffffff).r(x + 1.5, y + 1.5, w - 3, h - 3, 1, GLASS).r(x + w / 2 - 0.6, y + 1, 1.2, h - 2, 0, 0xffffff);
+const door = (d: Pen, x: number, y: number, w: number, h: number, c = WOOD) =>
+  d.r(x, y, w, h, Math.min(5, w / 2), c).r(x, y + h - 5, w, 5, 0, c).c(x + w - 3.2, y + h * 0.58, 1.2, 0xfacc15);
+
+const HOUSES: Record<string, (g: G, big: boolean) => void> = {
+  'm-tall': (g, big) => {
+    const d = pen(g);
+    const o = 0x7c2d12;
+    if (!big) {
+      shade(d, 50, 91, 66);
+      sticker(g, o, (p) => p.r(64, 12, 8, 18, 1, 0x9ca3af).r(24, 36, 52, 55, 2, 0xfde68a).p([[15, 39], [50, 10], [85, 39]], 0xf87171));
+      windowAt(d, 30, 44, 15, 13);
+      windowAt(d, 55, 44, 15, 13);
+      windowAt(d, 57, 66, 14, 13);
+      d.r(24, 60, 52, 2.5, 0, 0xf59e0b);
+      door(d, 34, 66, 16, 25);
+      return;
+    }
+    // 大きなおやしき
+    shade(d, 50, 92, 96);
+    sticker(g, o, (p) => p.r(5, 48, 90, 43, 2, 0xfef3c7).p([[2, 50], [10, 34], [90, 34], [98, 50]], 0xef4444));
+    sticker(g, o, (p) => p.r(30, 30, 40, 61, 2, 0xfde68a).p([[23, 33], [50, 6], [77, 33]], 0xdc2626));
+    d.c(50, 22, 4.5, 0xffffff).c(50, 22, 3, GLASS);
+    windowAt(d, 34, 39, 13, 13);
+    windowAt(d, 53, 39, 13, 13);
+    for (const x of [9, 76]) windowAt(d, x, 57, 15, 14);
+    d.r(30, 57, 40, 2.5, 0, 0xf59e0b);
+    door(d, 41, 65, 18, 26, 0x7c2d12);
+    sticker(g, 0x14532d, (p) => [8, 19, 81, 92].forEach((x) => p.c(x, 86, 6, 0x22c55e)));
+    [6, 21, 80, 93].forEach((x, i) => d.c(x, 84, 1.8, i % 2 ? 0xfde047 : 0xf472b6));
+  },
+  'm-treehouse': (g, big) => {
+    const d = pen(g);
+    shade(d, 50, 92, 60);
+    sticker(g, 0x451a03, (p) => p.p([[42, 40], [58, 40], [60, 82], [68, 92], [32, 92], [40, 82]], 0xa0652f));
+    sticker(g, 0x14532d, (p) => (big ? [[20, 32, 17], [80, 32, 17], [50, 21, 18], [34, 40, 15], [66, 40, 15]] : [[31, 32, 17], [69, 32, 17], [50, 21, 18]]).forEach(([x, y, r]) => p.c(x, y, r, 0x22c55e)));
+    d.c(big ? 42 : 43, 12, 7, 0x4ade80).c(big ? 14 : 25, 24, 5, 0x4ade80);
+    const hut = (x: number, y: number, w: number, roof: number) => {
+      sticker(g, 0x451a03, (p) => p.r(x - w / 2, y - 19, w, 19, 1, 0xf5c98a).p([[x - w / 2 - 5, y - 17], [x, y - 32], [x + w / 2 + 5, y - 17]], roof).r(x - w / 2 - 5, y, w + 10, 4, 1, 0x7c4a1e));
+      d.l([[x - w / 2, y - 9.5], [x + w / 2, y - 9.5]], 0.7, 0xc98f4c);
+    };
+    if (!big) {
+      hut(50, 62, 30, 0xef4444);
+      windowAt(d, 38, 48, 10, 9);
+      door(d, 52, 47, 9, 15);
+      sticker(g, 0x451a03, (p) => {
+        p.l([[62, 66], [70, 92]], 2, 0xd9a05b).l([[70, 66], [78, 92]], 2, 0xd9a05b);
+        for (let i = 0; i < 4; i++) p.l([[64 + i * 2, 71 + i * 6], [72 + i * 2, 71 + i * 6]], 1.8, 0xd9a05b);
+      });
+      return;
+    }
+    // 小屋が2つ。つりばしと、すべりだい
+    hut(24, 60, 24, 0x3b82f6);
+    hut(74, 52, 26, 0xef4444);
+    windowAt(d, 19, 46, 10, 9);
+    windowAt(d, 63, 38, 9, 9);
+    door(d, 76, 37, 8, 15);
+    sticker(g, 0x451a03, (p) => p.l([[40, 61], [48, 64], [56, 55]], 3, 0xd9a05b));
+    d.l([[40, 53], [48, 57], [56, 47]], 1, 0x7c4a1e);
+    sticker(g, 0x713f12, (p) => p.l([[84, 57], [89, 76], [96, 90]], 6, 0xfacc15));
+    sticker(g, 0x451a03, (p) => {
+      p.l([[14, 65], [10, 92]], 2, 0xd9a05b).l([[22, 65], [20, 92]], 2, 0xd9a05b);
+      for (let i = 0; i < 4; i++) p.l([[13.5 - i, 70 + i * 6], [21.5 - i * 0.4, 70 + i * 6]], 1.8, 0xd9a05b);
+    });
+    sticker(g, 0x374151, (p) => flag(p, 74, 20, 12, 0xfacc15));
+  },
+  'm-sweets': (g, big) => {
+    const d = pen(g);
+    const o = 0x5b2c0b;
+    shade(d, 50, 92, big ? 96 : 70);
+    const icing = (x0: number, x1: number, y: number, r: number) => {
+      const n = Math.round((x1 - x0) / (r * 2));
+      const w = (x1 - x0) / n;
+      for (let i = 0; i < n; i++) d.c(x0 + w * (i + 0.5), y + (i % 2 ? 2 : 0), w / 2 + 0.4, 0xffffff);
+    };
+    const drops = [0xef4444, 0x22c55e, 0xfacc15, 0x3b82f6, 0xa855f7];
+    const lolly = (x: number, y: number, r: number, c: number) => {
+      sticker(g, 0x831843, (p) => p.l([[x, y], [x, 91]], 1.8, 0xffffff).c(x, y, r, c));
+      d.c(x, y, r * 0.62, 0xffffff).c(x, y, r * 0.32, c);
+    };
+    if (big) {
+      sticker(g, o, (p) => p.r(12, 56, 76, 35, 2, 0xd9995a).p([[4, 58], [18, 38], [82, 38], [96, 58]], 0x7b3f1d));
+      icing(5, 95, 57, 4);
+      sticker(g, o, (p) => p.r(30, 34, 40, 24, 1, 0xe8b27a));
+    } else sticker(g, o, (p) => p.r(23, 48, 54, 43, 2, 0xd9995a));
+    // 屋根：チョコレートに、クリームと あめ
+    const [rx, ry, rt] = big ? [27, 37, 9] : [36, 50, 13];
+    sticker(g, o, (p) => p.p([[50 - rx, ry], [50, rt], [50 + rx, ry]], 0x7b3f1d));
+    icing(50 - rx, 50 + rx, ry, 4);
+    const h = ry - rt;
+    [[0, 0.38], [-0.3, 0.68], [0.3, 0.68], [0, 0.72]].forEach(([a, b], i) => d.c(50 + a * rx, rt + b * h, 2.8, drops[i]).c(49.2 + a * rx, rt + b * h - 0.8, 0.8, 0xffffff));
+    sticker(g, 0x9f1239, (p) => p.c(50, rt - 1, 4, 0xef4444));
+    // ビスケットの窓と、板チョコのドア
+    const biscuit = (x: number, y: number) => {
+      sticker(g, o, (p) => p.r(x - 7, y - 7, 14, 14, 3, 0xfde68a));
+      d.r(x - 4.5, y - 4.5, 9, 9, 1, 0xf9a8d4).r(x - 0.6, y - 4.5, 1.2, 9, 0, 0xfde68a).r(x - 4.5, y - 0.6, 9, 1.2, 0, 0xfde68a);
+    };
+    const chocoDoor = (x: number, y: number, w: number) => {
+      sticker(g, 0x3b1d0a, (p) => p.r(x, y, w, 91 - y, 1.5, 0x8b4a22));
+      for (let r = 0; r < 3; r++) for (let q = 0; q < 2; q++) d.r(x + 1.5 + (q * (w - 1.5)) / 2, y + 1.8 + (r * (90 - y)) / 3, w / 2 - 2.2, (91 - y) / 3 - 2, 0.8, 0xa9622f);
+    };
+    if (big) {
+      biscuit(41, 48);
+      biscuit(59, 48);
+      biscuit(25, 74);
+      biscuit(75, 74);
+      chocoDoor(41, 66, 18);
+      lolly(7, 68, 6.5, 0xf472b6);
+      lolly(93, 68, 6.5, 0x38bdf8);
+    } else {
+      biscuit(65, 67);
+      chocoDoor(32, 63, 17);
+      lolly(13, 70, 6, 0xf472b6);
+    }
+  },
+  'm-mushroom': (g, big) => {
+    const d = pen(g);
+    shade(d, 50, 92, big ? 96 : 60);
+    const one = (x: number, w: number, top: number, cap: number, cy: number, rich: boolean) => {
+      // かさの下の じくが おうち
+      sticker(g, 0x5b3a1a, (p) => p.p([[x - w * 0.27, cy], [x + w * 0.27, cy], [x + w * 0.33, 91], [x - w * 0.33, 91]], 0xfff1d6));
+      const h = cy - top;
+      const dome: number[][] = [];
+      for (let i = 0; i <= 20; i++) {
+        const a = Math.PI + (i / 20) * Math.PI;
+        dome.push([x + (Math.cos(a) * w) / 2, cy + Math.sin(a) * h]);
+      }
+      sticker(g, 0x7f1d1d, (p) => p.p(dome, cap).e(x, cy, w, h * 0.3, cap));
+      for (const [a, b, r] of [[0, 0.62, 0.1], [-0.27, 0.36, 0.075], [0.28, 0.38, 0.08], [-0.05, 0.16, 0.05], [0.4, 0.08, 0.045], [-0.4, 0.06, 0.05]]) d.c(x + a * w, cy - b * h, r * w, 0xffffff);
+      if (rich) {
+        door(d, x - 13, cy + 13, 13, 91 - cy - 13);
+        d.c(x + 10, cy + 20, 6, WOOD).c(x + 10, cy + 20, 4.6, GLASS).r(x + 9.4, cy + 15.5, 1.2, 9, 0, WOOD);
+      } else door(d, x - 5, 77, 10, 14);
+    };
+    if (big) {
+      one(15, 28, 48, 0xfb923c, 66, false);
+      one(85, 28, 48, 0xa855f7, 66, false);
+      sticker(g, 0x374151, (p) => p.r(66, 8, 7, 18, 1, 0xd6b48a));
+    }
+    one(50, big ? 74 : 66, big ? 7 : 16, 0xef4444, big ? 50 : 54, true);
+    if (big) windowAt(d, 43, 56, 14, 0.1 + 6);
+  },
+  'm-castle': (g, big) => {
+    const d = pen(g);
+    const o = 0x334155;
+    shade(d, 50, 92, big ? 98 : 78);
+    const tower = (x: number, w: number, top: number, roof: number, rh: number) => {
+      sticker(g, o, (p) => p.r(x - w / 2, top, w, 91 - top, 1, 0xf1f5f9).p([[x - w / 2 - 3, top + 1], [x, top - rh], [x + w / 2 + 3, top + 1]], roof));
+      d.r(x - 2.5, top + 7, 5, 8, 2.5, 0x475569);
+      sticker(g, 0x374151, (p) => flag(p, x, top - rh, 6, 0xfacc15));
+    };
+    const wall = (x: number, w: number, top: number) => {
+      sticker(g, o, (p) => {
+        p.r(x, top, w, 91 - top, 0, 0xe2e8f0);
+        const n = Math.round(w / 9);
+        for (let i = 0; i < n; i += 2) p.r(x + (w * i) / n, top - 5, w / n, 6, 0, 0xe2e8f0);
+      });
+      for (const [a, b] of [[0.12, 0.25], [0.78, 0.35], [0.1, 0.7], [0.82, 0.75]]) d.r(x + w * a, top + (91 - top) * b, 6, 2.6, 0.8, 0xcbd5e1);
+    };
+    if (big) {
+      tower(50, 24, 32, 0x7c3aed, 20);
+      wall(16, 68, 56);
+      tower(12, 16, 46, 0x3b82f6, 18);
+      tower(88, 16, 46, 0x3b82f6, 18);
+      tower(31, 13, 44, 0xec4899, 15);
+      tower(69, 13, 44, 0xec4899, 15);
+      d.p(star(50, 48, 5), 0xfacc15);
+    } else {
+      wall(26, 48, 52);
+      tower(22, 17, 42, 0x3b82f6, 20);
+      tower(78, 17, 42, 0x3b82f6, 20);
+    }
+    const w = big ? 20 : 18;
+    sticker(g, 0x451a03, (p) => p.r(50 - w / 2, 65, w, 26, 9, WOOD).r(50 - w / 2, 80, w, 11, 0, WOOD));
+    d.l([[50, 66], [50, 90]], 1, 0x451a03).c(47, 80, 1.3, 0xfacc15).c(53, 80, 1.3, 0xfacc15);
+  },
+};
+
+// ───────────────────────── 木
+
+interface TreeLook {
+  out: number;
+  c: number;
+  light: number;
+  fruit?: (g: G, x: number, y: number, r: number) => void;
+}
+
+const stalk = (d: Pen, x: number, y: number, r: number) => d.l([[x, y - r * 0.8], [x + r * 0.2, y - r * 1.5]], r * 0.28, 0x5b2c0b).p(oval(x + r * 0.8, y - r * 1.25, r * 0.55, r * 0.28, -0.4), 0xbbf7d0);
+
+const TREES: Record<string, TreeLook> = {
+  'm-apple': {
+    out: 0x14532d, c: 0x22c55e, light: 0x4ade80,
+    fruit: (g, x, y, r) => {
+      sticker(g, 0x7f1d1d, (p) => p.c(x - r * 0.35, y, r * 0.8, 0xef4444).c(x + r * 0.35, y, r * 0.8, 0xef4444));
+      stalk(pen(g).c(x - r * 0.5, y - r * 0.3, r * 0.25, 0xffffff, 0.8), x, y, r);
+    },
+  },
+  'm-orange': {
+    out: 0x14532d, c: 0x16a34a, light: 0x22c55e,
+    fruit: (g, x, y, r) => {
+      sticker(g, 0x9a3412, (p) => p.e(x, y, r * 2.3, r * 2, 0xfb923c));
+      pen(g).c(x - r * 0.4, y - r * 0.3, r * 0.25, 0xffffff, 0.8).p(star(x, y - r * 0.75, r * 0.55), 0x166534);
+    },
+  },
+  'm-peach': {
+    out: 0x14532d, c: 0x4ade80, light: 0x86efac,
+    fruit: (g, x, y, r) => {
+      r *= 1.35;
+      const d = pen(g);
+      for (const q of [-1, 1]) d.p(oval(x + q * r * 0.6, y - r * 0.95, r * 0.6, r * 0.27, q * 0.45), 0x166534);
+      sticker(g, 0xbe185d, (p) => p.c(x - r * 0.28, y, r * 0.78, 0xfecdd3).c(x + r * 0.28, y, r * 0.78, 0xfecdd3).p([[x - r * 0.95, y + r * 0.3], [x + r * 0.95, y + r * 0.3], [x, y + r * 1.02]], 0xfecdd3));
+      d.c(x + r * 0.4, y + r * 0.05, r * 0.5, 0xfb7185, 0.45).l([[x, y - r * 0.7], [x - r * 0.18, y - r * 0.05], [x, y + r * 0.6]], r * 0.13, 0xe11d48, 0.75);
+    },
+  },
+  'm-sakura': { out: 0x9d174d, c: 0xf9a8d4, light: 0xfbcfe8, fruit: (g, x, y, r) => bloom(pen(g), x, y, r * 1.15, 0xffffff, 0xf472b6) },
+  'm-maple': { out: 0x7f1d1d, c: 0xea580c, light: 0xfb923c, fruit: (g, x, y, r) => pen(g).p(star(x, y, r * 1.5, 0.42, 5), 0xdc2626).l([[x, y], [x, y + r * 1.7]], r * 0.25, 0x991b1b) },
+};
+
+function tree(g: G, big: boolean, key: string): void {
+  const o = TREES[key];
+  const d = pen(g);
+  shade(d, 50, 92, big ? 74 : 44);
+  if (big) sticker(g, 0x451a03, (p) => p.p([[42, 52], [58, 52], [59, 80], [68, 92], [32, 92], [41, 80]], 0x8b5a2b));
+  else sticker(g, 0x451a03, (p) => p.r(45, 58, 10, 34, 2, 0x8b5a2b));
+  const crown = big ? [[22, 42, 19], [78, 42, 19], [34, 22, 18], [66, 22, 18], [50, 46, 21]] : [[33, 52, 16], [67, 52, 16], [50, 38, 19]];
+  sticker(g, o.out, (p) => crown.forEach(([x, y, r]) => p.c(x, y, r, o.c)));
+  if (big) d.c(50, 30, 20, o.c);
+  (big ? [[28, 14, 7], [14, 36, 6], [60, 12, 6]] : [[43, 29, 6], [25, 48, 4]]).forEach(([x, y, r]) => d.c(x, y, r, o.light));
+  const at = big
+    ? [[26, 26], [48, 17], [70, 24], [14, 46], [36, 42], [58, 38], [82, 44], [48, 58]]
+    : [[42, 38], [60, 44], [32, 56], [50, 59 - 3]];
+  at.forEach(([x, y]) => o.fruit!(g, x, y, big ? 4.6 : 4.4));
+  if (!big) return;
+  // 大きな木の足もと：実は かごに いっぱい、花や葉は まいちる
+  if (key === 'm-sakura' || key === 'm-maple') {
+    const c = key === 'm-sakura' ? 0xf472b6 : 0xdc2626;
+    for (const [x, y] of [[12, 74], [24, 86], [78, 72], [90, 82], [72, 90], [30, 70]]) key === 'm-sakura' ? d.p(oval(x, y, 3, 1.8, x), c) : d.p(star(x, y, 4, 0.42), c);
+    return;
+  }
+  for (const [x, y] of [[73, 79], [81, 77], [89, 79]]) o.fruit!(g, x, y, 4.2);
+  sticker(g, 0x451a03, (p) => p.p([[67, 81], [95, 81], [91, 93], [71, 93]], 0xd9a05b));
+  d.l([[69, 85], [93, 85]], 1, 0xa0652f).l([[70, 89], [92, 89]], 1, 0xa0652f);
+}
+
+export function makeBuildingTextures(scene: Phaser.Scene): void {
+  for (const b of BUILDINGS)
+    for (const n of [1, 2]) {
+      const big = n === 2;
+      bake(scene, `${b.key}-${n}`, (g) => {
+        if (b.key === 'm-convenience') convenience(g, big);
+        else if (b.key === 'm-department') department(g, big);
+        else if (b.base === 'shop') shop(g, big, SHOPS[b.key]);
+        else if (b.base === 'house') HOUSES[b.key](g, big);
+        else tree(g, big, b.key);
+      });
+    }
+}
