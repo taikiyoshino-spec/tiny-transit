@@ -7,6 +7,7 @@ import { say, sfx } from './sound';
 import { ANIMALS, makeAnimalTextures } from './animals';
 import { CROPS, drawSoil, makeFarmTextures } from './farm';
 import { CARRY, PEOPLE, makePeopleTextures } from './people';
+import { FEEDS, KEEPERS, makeKeeperTextures } from './keeper';
 import { BUILDINGS, makeBuildingTextures } from './buildings';
 
 export class ZukanScene extends Phaser.Scene {
@@ -38,6 +39,14 @@ export class ZukanScene extends Phaser.Scene {
       makeBuildingTextures(this);
       makePeopleTextures(this);
       this.people();
+      return;
+    }
+    // ?zukan=keeper は 動物園の えさやり
+    if (param === 'keeper') {
+      makeBuildingTextures(this);
+      makePeopleTextures(this);
+      makeKeeperTextures(this);
+      this.keeper();
       return;
     }
     const family = param as Family;
@@ -119,6 +128,68 @@ export class ZukanScene extends Phaser.Scene {
 
   private label(x: number, y: number, text: string, size: number, color = '#0f172a'): Phaser.GameObjects.Text {
     return this.add.text(x, y, text, { fontFamily: 'sans-serif', fontSize: `${size}px`, color, fontStyle: 'bold' }).setOrigin(0.5);
+  }
+
+  /** 動物園の えさやり：飼育員・そうこ・トラック・木の実と、町に置いた見本 */
+  private keeper(): void {
+    this.add.rectangle(640, 360, 1280, 720, 0xf0f9ff);
+    this.label(640, 28, 'どうぶつえんの えさやり', 30);
+    const card = (x: number, y: number, w: number, h: number, title: string) => {
+      this.add.graphics().fillStyle(0xffffff).fillRoundedRect(x, y, w, h, 16).lineStyle(3, 0xf59e0b).strokeRoundedRect(x, y, w, h, 16);
+      this.label(x + w / 2, y + h - 18, title, 18);
+    };
+    const pic = (x: number, y: number, key: string, size: number) => {
+      const i = this.add.image(x, y, key);
+      return i.setScale(size / i.width);
+    };
+    KEEPERS.forEach((k, i) => {
+      card(16 + i * 206, 56, 198, 224, `${i + 1}. ${k.name}`);
+      pic(115 + i * 206, 152, `${k.key}-${i ? 'w0' : '0'}`, 178);
+    });
+    card(428, 56, 420, 224, '3. えさの そうこ（からっぽ → いっぱい）');
+    pic(533, 150, 'z-store-0', 176);
+    pic(743, 150, 'z-store-1', 176);
+    card(856, 56, 408, 224, '4. どうぶつえんの トラック');
+    pic(960, 150, 'z-truck-0', 184);
+    pic(1160, 150, 'z-truck-1', 184);
+    FEEDS.forEach((f, i) => {
+      const x = 16 + i * 179;
+      card(x, 290, 171, 130, `${i + 5}. ${f.name}`);
+      pic(x + 85, 330, f.key, 74);
+      this.label(x + 85, 379, f.from, 13, '#475569');
+    });
+    // 町に置いた見本（1マス = 105）
+    const T = 105;
+    const [ox, oy] = [16, 432];
+    const g = this.add.graphics();
+    g.fillStyle(0x9ad86b).fillRoundedRect(ox, oy, 1248, 276, 16);
+    const road = this.add.graphics();
+    for (let k = 0; k < 6; k++) drawRoadPiece(road, ox + 4 + (k + 0.5) * T, oy + 200, T, 3);
+    ['tree-big', 'm-apple-1', 'm-orange-1', 'm-peach-1'].forEach((k, i) => {
+      const key = this.textures.exists(k) ? k : 'tree';
+      this.add.image(ox + 4 + (i + 0.5) * T, oy + 90, key).setDisplaySize(T, T);
+    });
+    this.add.image(ox + 4 + 4.5 * T, oy + 90, 'z-store-1').setDisplaySize(T, T);
+    this.add.image(ox + 4 + 2.4 * T, oy + 192, 'z-truck-1').setDisplaySize(82, 69);
+    ['f-apple', 'f-orange'].forEach((k, i) => pic(ox + 4 + (2.15 + i * 0.3) * T, oy + 142 + i * 8, k, 24));
+    // 園（入口と、つながった動物）
+    const zx = ox + 660;
+    g.fillStyle(0xe9d8a6).fillRect(zx, oy + 45, T * 4, T * 2);
+    g.lineStyle(5, 0x92561d).strokeRect(zx, oy + 45, T * 4, T * 2);
+    const put = (c: number, r: number, key: string) => this.add.image(zx + (c + 0.5) * T, oy + 45 + (r + 0.5) * T, key).setDisplaySize(T, T);
+    put(0, 1, 'zoo');
+    put(0, 0, 'a-giraffe');
+    put(1, 0, 'a-panda');
+    put(2, 0, 'a-lion');
+    put(3, 0, 'a-monkey');
+    put(1, 1, 'a-elephant');
+    put(2, 1, 'a-koala');
+    put(3, 1, 'a-gorilla');
+    pic(zx + 1.88 * T, oy + 45 + 1.62 * T, 'z-keeper1-0', 62);
+    pic(zx + 3.82 * T, oy + 40, 'z-hungry', 50);
+    pic(zx + 1.5 * T, oy + 45 + 1.02 * T, 'z-heart', 34);
+    this.label(zx + T * 4 + 82, oy + 90, 'おなかが すくと\nふきだしが でる', 17, '#334155').setAlign('center');
+    this.label(zx + T * 4 + 82, oy + 190, 'さわると\nしいくいんさんが\nえさを あげにくる', 17, '#334155').setAlign('center');
   }
 
   /** 重ねてできる建物と木の一覧 */

@@ -38,7 +38,7 @@ export const CARRY: Array<{ key: string; name: string; grip?: [number, number]; 
 const SKIN = 0xfcd9b6;
 const INK = 0x3f2a1d;
 
-interface Look {
+export interface Look {
   x: number; // 体の まんなか
   head: number; // 頭の まんなかの y
   r: number; // 頭の大きさ
@@ -55,9 +55,9 @@ interface Look {
 }
 
 /** 歩く2コマ（0・1）、手をふる2コマ（w0・w1）、手をあげて歩く2コマ（h0・h1。横断歩道用） */
-type Pose = 0 | 1 | 'w0' | 'w1' | 'h0' | 'h1';
+export type Pose = 0 | 1 | 'w0' | 'w1' | 'h0' | 'h1';
 
-function body(g: G, o: Look, pose: Pose): void {
+export function body(g: G, o: Look, pose: Pose): void {
   const d = pen(g);
   const { x, head, r, hip } = o;
   const neck = head + r - 3;
@@ -99,7 +99,7 @@ function body(g: G, o: Look, pose: Pose): void {
 }
 
 /** 頭の上はんぶんの髪。front は おでこの生えぎわの高さ */
-const cap = (p: Pen, x: number, y: number, r: number, c: number, front = 0.25): Pen => {
+export const cap = (p: Pen, x: number, y: number, r: number, c: number, front = 0.25): Pen => {
   const pts: number[][] = [];
   for (let i = 0; i <= 14; i++) {
     const a = Math.PI * 0.86 + (i / 14) * Math.PI * 1.08;
