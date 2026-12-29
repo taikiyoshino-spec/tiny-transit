@@ -5,8 +5,8 @@ import { BUILDINGS, lookName, type MergeBase } from './buildings';
 import { CARD_INFO } from './model';
 import { say, sfx } from './sound';
 
-const TABS: MergeBase[] = ['shop', 'restaurant', 'house', 'tree'];
-const TAB = { x0: 24, w: 264, h: 92, gap: 10, y: 14 };
+const TABS: MergeBase[] = ['shop', 'restaurant', 'parking', 'house', 'tree'];
+const TAB = { x0: 16, w: 218, h: 92, gap: 8, y: 14 };
 const COLS = 4;
 const CELL = { w: 304, h: 288, x0: 640, y0: 122, gap: 8 };
 const SHADOW = 0xb6c2d1;
@@ -49,6 +49,11 @@ export class BookScene extends Phaser.Scene {
     return this.add.text(x, y, words, { fontFamily: 'sans-serif', fontSize: `${size}px`, color, fontStyle: 'bold' }).setOrigin(0.5);
   }
 
+  /** 長い言葉は、w に収まるように小さくする */
+  private fit(t: Phaser.GameObjects.Text, w: number): void {
+    if (t.width > w) t.setScale(w / t.width);
+  }
+
   private draw(): void {
     this.page.removeAll(true);
     const add = <T extends Phaser.GameObjects.GameObject>(o: T): T => {
@@ -62,12 +67,12 @@ export class BookScene extends Phaser.Scene {
       const all = BUILDINGS.filter((b) => b.base === base).flatMap((b) => [`${b.key}-1`, `${b.key}-2`]);
       g.fillStyle(on ? 0xf59e0b : 0xffffff).fillRoundedRect(x, TAB.y, TAB.w, TAB.h, 20);
       g.lineStyle(4, 0xf59e0b).strokeRoundedRect(x, TAB.y, TAB.w, TAB.h, 20);
-      const icon = add(this.add.image(x + 48, TAB.y + TAB.h / 2, base));
-      icon.setScale(76 / icon.width);
-      add(this.text(x + 170, TAB.y + 32, CARD_INFO[base].name, 27, on ? '#ffffff' : '#78350f'));
+      const icon = add(this.add.image(x + 38, TAB.y + TAB.h / 2, base));
+      icon.setScale(64 / icon.width);
+      this.fit(add(this.text(x + 142, TAB.y + 32, CARD_INFO[base].name, 27, on ? '#ffffff' : '#78350f')), 136);
       // あつめた数
       const n = all.filter((k) => this.found.includes(k)).length;
-      add(this.text(x + 170, TAB.y + 66, `${n} / ${all.length}`, 22, on ? '#fffbeb' : '#b45309'));
+      add(this.text(x + 142, TAB.y + 66, `${n} / ${all.length}`, 22, on ? '#fffbeb' : '#b45309'));
       add(this.add.zone(x, TAB.y, TAB.w, TAB.h).setOrigin(0))
         .setInteractive({ useHandCursor: true })
         .on('pointerup', () => {
@@ -79,7 +84,7 @@ export class BookScene extends Phaser.Scene {
     });
 
     const list = BUILDINGS.filter((b) => b.base === this.tab);
-    const cols = list.length === 6 || list.length === 5 ? 3 : COLS;
+    const cols = list.length <= 6 ? 3 : COLS;
     list.forEach((b, i) => {
       const row = Math.floor(i / cols);
       const n = Math.min(cols, list.length - row * cols);
@@ -89,7 +94,7 @@ export class BookScene extends Phaser.Scene {
       const any = got[0] || got[1];
       g.fillStyle(0xffffff).fillRoundedRect(cx - CELL.w / 2, y, CELL.w, CELL.h, 20);
       g.lineStyle(5, got[0] && got[1] ? 0xfacc15 : any ? 0x22c55e : 0xe2e8f0).strokeRoundedRect(cx - CELL.w / 2, y, CELL.w, CELL.h, 20);
-      add(this.text(cx, y + 34, any ? b.name : '？？？', 27, any ? '#1f2937' : '#94a3b8'));
+      this.fit(add(this.text(cx, y + 34, any ? b.name : '？？？', 27, any ? '#1f2937' : '#94a3b8')), CELL.w - 24);
       [1, 2].forEach((k) => {
         const has = got[k - 1];
         const x = cx + (k === 1 ? -1 : 1) * 74;

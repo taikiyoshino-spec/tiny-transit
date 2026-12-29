@@ -2352,6 +2352,8 @@ export class GameScene extends Phaser.Scene {
             [cx, cy + p.h / 4 + 6],
           ];
     }
+    // 重ねて ガソリンスタンドなどになった駐車場は、建物の手前に2台
+    if (b === 'parking' && this.tiles[i].look) return LOT_SLOTS.shop;
     return isLot(b) ? LOT_SLOTS[b] : [];
   }
 
@@ -2406,6 +2408,81 @@ export class GameScene extends Phaser.Scene {
     return false;
   }
 
+  /** ガソリンスタンドなどに来た車に、することを見せる（車は止まってから7秒以上いる） */
+  private serveCar(look: string, dc: { x: number; y: number }, car: Phaser.GameObjects.Image): void {
+    const kind = buildingOf(look)?.key;
+    const words: Record<string, string> = {
+      'm-multistory': 'りったい ちゅうしゃじょうに とめるよ',
+      'm-gas': 'ガソリンを いれるよ',
+      'm-carwash': 'くるまを あらうよ',
+      'm-charge': 'でんきを じゅうでんするよ',
+      'm-garage': 'くるまを みてもらうよ',
+    };
+    if (!kind || !car.active) return;
+    if (this.time.now - this.shopSaidAt > 15000) {
+      this.shopSaidAt = this.time.now;
+      say(words[kind]);
+    }
+    const { x, y, scale } = car;
+    const depth = car.depth + 1;
+    const cy = y - 14;
+    if (kind === 'm-multistory') {
+      // 入口から中へ入り、帰るときに出てくる
+      this.tweens.add({ targets: car, x: dc.x, y: dc.y + 14, scale: scale * 0.4, alpha: 0, delay: 300, duration: 600 });
+      this.time.delayedCall(5400, () => {
+        if (car.active) this.tweens.add({ targets: car, x, y, scale, alpha: 1, duration: 600 });
+      });
+      return;
+    }
+    /** n 回、間をあけて make を呼ぶ */
+    const each = (n: number, gap: number, make: (k: number) => void) => {
+      for (let k = 0; k < n; k++) this.time.delayedCall(k * gap, () => car.active && make(k));
+    };
+    const gone = (o: Phaser.GameObjects.GameObject) => () => o.destroy();
+    if (kind === 'm-gas') {
+      // 給油機から、しずくが車へ入っていく
+      each(9, 330, () => {
+        const o = this.add.circle(x + (x < dc.x ? 10 : -10), dc.y + 8, 5, 0xf59e0b).setStrokeStyle(2, 0xffffff).setDepth(depth);
+        this.tweens.add({ targets: o, x, y: cy, scale: 0.4, duration: 380, ease: 'Cubic.easeIn', onComplete: gone(o) });
+      });
+    } else if (kind === 'm-carwash') {
+      // あわだらけになって、最後に ぴかぴか
+      each(26, 110, () => {
+        const o = this.add.circle(x + Phaser.Math.Between(-20, 20), cy + Phaser.Math.Between(-9, 11), Phaser.Math.Between(4, 8), 0xffffff, 0.95).setStrokeStyle(1.5, 0x67e8f9).setDepth(depth).setScale(0.2);
+        this.tweens.add({ targets: o, scale: 1, duration: 250 });
+        this.tweens.add({ targets: o, y: o.y - 14, alpha: 0, delay: 800, duration: 500, onComplete: gone(o) });
+      });
+    } else if (kind === 'm-charge') {
+      // 車が みどりに光って、いなずまが うかぶ
+      each(5, 620, () => {
+        const ring = this.add.circle(x, cy, 14).setStrokeStyle(4, 0x22c55e).setDepth(depth);
+        this.tweens.add({ targets: ring, scale: 1.9, alpha: 0, duration: 600, onComplete: gone(ring) });
+        const b = this.add.graphics({ x, y: cy - 16 }).setDepth(depth + 0.1);
+        b.fillStyle(0xfacc15).fillPoints([[3, -14], [-9, 2], [-1, 2], [-3, 14], [9, -3], [1, -3]].map(([a, c]) => new Phaser.Math.Vector2(a, c)), true);
+        this.tweens.add({ targets: b, y: cy - 34, alpha: 0, duration: 600, onComplete: gone(b) });
+      });
+    } else {
+      // 車が ゆれて、火花がちる
+      this.tweens.add({ targets: car, angle: { from: -5, to: 5 }, duration: 110, yoyo: true, repeat: 11, onComplete: () => car.setAngle(0) });
+      each(8, 330, (k) => {
+        for (let q = 0; q < 4; q++) {
+          const o = this.add.circle(x + (k % 2 ? 16 : -16), cy + 6, 3, q % 2 ? 0xfacc15 : 0xfb923c).setDepth(depth);
+          this.tweens.add({ targets: o, x: o.x + Phaser.Math.Between(-18, 18), y: o.y - Phaser.Math.Between(8, 26), alpha: 0, duration: 380, onComplete: gone(o) });
+        }
+      });
+    }
+    // おわると、車が ぴょんと はねて きらきら
+    this.time.delayedCall(3900, () => {
+      if (!car.active) return;
+      this.tweens.add({ targets: car, y: y - 12, duration: 160, yoyo: true });
+      for (let k = 0; k < 6; k++) {
+        const a = (k * Math.PI) / 3;
+        const o = this.add.image(x, cy, 'star').setScale(0.08).setDepth(depth);
+        this.tweens.add({ targets: o, x: x + Math.cos(a) * 30, y: cy + Math.sin(a) * 24, scale: 0.2, alpha: 0, duration: 650, onComplete: gone(o) });
+      }
+    });
+  }
+
   /** 行き先に着いた。お店・駐車場では止まって待ち、駅・バス停では人を降ろすか乗せる */
   private arrive(home: number, dest: number, car: Phaser.GameObjects.Image, last: { x: number; y: number }): void {
     const t = this.tiles[dest];
@@ -2427,6 +2504,7 @@ export class GameScene extends Phaser.Scene {
         onComplete: () => car.setDepth(10 + dc.y + 31 + dy * 0.01),
       });
       if (t.building === 'pier') this.time.delayedCall(450, () => this.dropToPier(dest, car));
+      if (t.building === 'parking' && t.look) this.time.delayedCall(450, () => this.serveCar(t.look!, dc, car));
       if (t.building === 'shop' || t.building === 'restaurant') {
         this.time.delayedCall(450, () => this.sparkle(dest % COLS, Math.floor(dest / COLS)));
         if (this.time.now - this.shopSaidAt > 15000) {

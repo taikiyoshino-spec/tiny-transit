@@ -5,7 +5,7 @@ import { Pen, oval, pen, sticker } from './animals';
 
 type G = Phaser.GameObjects.Graphics;
 
-export type MergeBase = 'shop' | 'restaurant' | 'house' | 'tree';
+export type MergeBase = 'shop' | 'restaurant' | 'parking' | 'house' | 'tree';
 export interface Building {
   key: string; // 絵のキー。`${key}-1`（はじめて重ねた）と `${key}-2`（同じ物を重ねて大きくなった）
   base: MergeBase;
@@ -27,6 +27,12 @@ export const BUILDINGS: Building[] = [
   { key: 'm-burger', base: 'restaurant', name: 'ハンバーガーやさん', checked: true },
   { key: 'm-pizza', base: 'restaurant', name: 'ピザやさん', checked: true },
   { key: 'm-takoyaki', base: 'restaurant', name: 'たこやきやさん', checked: true },
+  { key: 'm-gyudon', base: 'restaurant', name: 'ぎゅうどんやさん', checked: true },
+  { key: 'm-multistory', base: 'parking', name: 'りったい ちゅうしゃじょう', checked: true },
+  { key: 'm-gas', base: 'parking', name: 'ガソリンスタンド', checked: true },
+  { key: 'm-carwash', base: 'parking', name: 'せんしゃじょう', checked: true },
+  { key: 'm-charge', base: 'parking', name: 'じゅうでんスタンド', checked: true },
+  { key: 'm-garage', base: 'parking', name: 'せいびこうじょう', checked: true },
   { key: 'm-tall', base: 'house', name: '2かいだての おうち', checked: true },
   { key: 'm-treehouse', base: 'house', name: 'ツリーハウス', checked: true },
   { key: 'm-sweets', base: 'house', name: 'おかしの おうち', checked: true },
@@ -49,15 +55,6 @@ export function lookName(look: string): string {
   if (!b) return '';
   return isBig(look) ? `おおきな ${b.name}` : b.name;
 }
-
-/** 駐車場を重ねてできる物。保護者が絵を確かめるまで、ゲームには出さない（確かめたら BUILDINGS に入れる） */
-export const PARKING_LOOKS: Array<{ key: string; name: string }> = [
-  { key: 'm-multistory', name: 'りったい ちゅうしゃじょう' },
-  { key: 'm-gas', name: 'ガソリンスタンド' },
-  { key: 'm-carwash', name: 'せんしゃじょう' },
-  { key: 'm-charge', name: 'じゅうでんスタンド' },
-  { key: 'm-garage', name: 'せいびこうじょう' },
-];
 
 const S = 2; // 座標は 100×100（1マス）で考え、2倍の細かさで描く
 const GLASS = 0xbfe9ff;
@@ -263,6 +260,30 @@ const RESTAURANTS: Record<string, ShopLook> = {
       sticker(g, 0x831843, (p) => p.c(x + 9 * k, t - 4 * k, 5.4 * k, 0xffffff));
       d.c(x - 3 * k, t - 4 * k, 2.8 * k, 0xf59e0b).c(x + 9 * k, t - 4 * k, 3 * k, 0xf472b6).c(x + 9.7 * k, t - 3.6 * k, 1.5 * k, 0xffffff);
       for (const q of [-13, 0, 13]) d.l([[x + (q - 2) * k, t + 7.5 * k - Math.abs(q) * 0.12 * k], [x + (q + 2) * k, t + 7.5 * k - Math.abs(q) * 0.12 * k]], 1.5 * k, 0xfde047);
+    },
+  },
+  'm-gyudon': {
+    out: 0x422006, wall: 0xfef3c7, a: 0x78350f, b: 0xfde68a, lantern: 0xfacc15,
+    goods: (d, x, y) => d.e(x, y - 4, 7.5, 2.8, 0x92400e).p(bowl(x, y - 4, 7.5, 4), 0x2563eb).c(x, y - 5, 1.3, 0xfacc15),
+    icon: (g, x, y, k) => {
+      const t = y - 15 * k;
+      sticker(g, 0x451a03, (p) => p.l([[x + 8 * k, t], [x + 25 * k, t - 14 * k]], 1.9 * k, 0xd9a05b).l([[x + 12 * k, t], [x + 27 * k, t - 9 * k]], 1.9 * k, 0xd9a05b));
+      // ごはんと、その上に もりあがった牛肉
+      sticker(g, 0x451a03, (p) => p.e(x, t - 1 * k, 40 * k, 18 * k, 0xffffff).p(oval(x, t - 4 * k, 18 * k, 9.5 * k, 0), 0xa0522d));
+      sticker(g, 0x1e3a8a, (p) => p.r(x - 8 * k, y - 3 * k, 16 * k, 3 * k, 1, 0xffffff).p(bowl(x, t + 1 * k, 45 * k, 13.5 * k), 0xffffff));
+      const d = pen(g);
+      d.p(bowl(x, t + 1 * k, 45 * k, 13.5 * k), 0xffffff);
+      d.l([[x - 21 * k, t + 3.2 * k], [x + 21 * k, t + 3.2 * k]], 1.8 * k, 0x2563eb);
+      for (const q of [-11, 0, 11]) d.c(x + q * k, t + 8 * k, 2.2 * k, 0x2563eb).c(x + q * k, t + 8 * k, 1 * k, 0xffffff);
+      // うす切りの肉の ひだと、たまねぎ
+      for (const [a, b, r] of [[-12, -4, 0.3], [-5, -9, -0.2], [5, -9.5, 0.25], [12, -4.5, -0.3], [-4, -3, 0.15], [6, -3, -0.1]] as const) {
+        d.p(oval(x + a * k, t + b * k, 6.4 * k, 2.7 * k, r), 0x7c3a1a).p(oval(x + (a - 0.4) * k, t + (b - 0.9) * k, 5.2 * k, 1.5 * k, r), 0xc27a4e);
+      }
+      for (const [a, b] of [[-14, -7], [1, -5.6], [13, -8]]) d.l([[x + (a - 2) * k, t + b * k], [x + a * k, t + (b - 1.4) * k], [x + (a + 2) * k, t + b * k]], 1.3 * k, 0xfef9c3);
+      // たまごと、べにしょうが
+      sticker(g, 0x9a3412, (p) => p.c(x + 0.5 * k, t - 10 * k, 5 * k, 0xfbbf24));
+      d.e(x - 1 * k, t - 11.8 * k, 3 * k, 2 * k, 0xffffff, 0.8);
+      for (const [a, b] of [[-11, -9], [-9.5, -11], [-8.4, -8.6]]) d.l([[x + (a - 1.8) * k, t + b * k], [x + (a + 1.8) * k, t + (b - 1) * k]], 1.3 * k, 0xef4444);
     },
   },
   'm-sushi': {
@@ -850,7 +871,6 @@ function tree(g: G, big: boolean, key: string): void {
 
 export function makeBuildingTextures(scene: Phaser.Scene): void {
   bake(scene, 'restaurant', (g) => shop(g, false, RESTAURANTS.restaurant));
-  for (const b of PARKING_LOOKS) for (const n of [1, 2]) bake(scene, `${b.key}-${n}`, (g) => PARKINGS[b.key](g, n === 2));
   for (const b of BUILDINGS)
     for (const n of [1, 2]) {
       const big = n === 2;
@@ -859,6 +879,7 @@ export function makeBuildingTextures(scene: Phaser.Scene): void {
         else if (b.key === 'm-department') department(g, big);
         else if (b.base === 'shop') shop(g, big, SHOPS[b.key]);
         else if (b.base === 'restaurant') shop(g, big, RESTAURANTS[b.key]);
+        else if (b.base === 'parking') PARKINGS[b.key](g, big);
         else if (b.base === 'house') HOUSES[b.key](g, big);
         else tree(g, big, b.key);
       });

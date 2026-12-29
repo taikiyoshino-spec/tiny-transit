@@ -75,7 +75,7 @@ export interface Tile {
   building: Building;
   gate?: boolean; // 道と線路が交わるところに置いた踏切（遮断機）
   off?: boolean; // まだ広げていない場所（置けない・見えない）
-  level?: number; // 建物のパワーアップの段（1〜3。ないときは1）。おみせ・レストラン・おうち・木では使わず、look を使う
+  level?: number; // 建物のパワーアップの段（1〜3。ないときは1）。おみせ・レストラン・ちゅうしゃじょう・おうち・木では使わず、look を使う
   look?: string; // 重ねて できた物の絵のキー（m-bakery-1 は パンやさん、m-bakery-2 は 大きなパンやさん）
   homeCar?: boolean; // おうちの車（出かけていても、このおうちの車）
   deck?: { layer: Layer; mask: number }; // 立体交差の橋（上の段）。下の道・線路を十字にまたぐ
@@ -161,7 +161,7 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   busstop: { name: 'バスてい', uses: 1, category: 'building' },
   shop: { name: 'おみせ', uses: 2, category: 'building' },
   restaurant: { name: 'レストラン', uses: 2, category: 'building' },
-  parking: { name: 'ちゅうしゃじょう', uses: 1, category: 'building' },
+  parking: { name: 'ちゅうしゃじょう', uses: 2, category: 'building' },
   house: { name: 'おうち', uses: 2, category: 'building' },
   tree: { name: 'き', uses: 2, category: 'building' },
   firestation: { name: 'しょうぼうしょ', uses: 1, category: 'building' },
@@ -538,7 +538,7 @@ export const hasStation = (tiles: Tile[], kind: Responder) => tiles.some((t) => 
 export const MAX_BUILDING_LEVEL = 3;
 export const levelOf = (tile: Tile) => tile.level ?? 1;
 
-/** 重ねると、お楽しみの種類に変わる物（おみせ・レストラン・おうち・木） */
+/** 重ねると、お楽しみの種類に変わる物（おみせ・レストラン・ちゅうしゃじょう・おうち・木） */
 export const isMergeBase = (kind: CardKind | Building): kind is MergeBase => BUILDINGS.some((b) => b.base === kind);
 
 /**
@@ -567,6 +567,7 @@ const OLD_LOOKS: Partial<Record<MergeBase, [string, string]>> = {
   house: ['m-tall-1', 'm-tall-2'],
   tree: ['m-apple-1', 'm-sakura-2'],
   shop: ['m-department-1', 'm-department-2'],
+  parking: ['m-multistory-1', 'm-multistory-2'],
 };
 
 /** kind の建物（skin は、重ねてできた物のとき）を、このマスの建物に重ねてパワーアップできるか */
@@ -631,7 +632,7 @@ const FIRST_HAND: CardKind[] = ['road', 'roadCurve', 'rail', 'house', 'car', 'tr
 const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 // 問題のごほうびは、まちを作るものだけ。乗り物や、事件に使う建物は プレゼントや まちを広げたときにもらう
 const OTHER_WEIGHTS: Array<[CardKind, number]> = [
-  ['station', 2], ['house', 3], ['tree', 3], ['crossing', 2], ['shop', 3], ['restaurant', 3], ['parking', 2],
+  ['station', 2], ['house', 3], ['tree', 3], ['crossing', 2], ['shop', 3], ['restaurant', 3], ['parking', 3],
 ];
 /** ごほうびに出るカードか */
 export const isRewardKind = (kind: CardKind) => !!trackOf(kind) || kind === 'river' || OTHER_WEIGHTS.some(([k]) => k === kind);

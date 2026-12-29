@@ -6,7 +6,7 @@ import { FAMILY_NAME, VARIANTS, makeVariantTextures, type Family } from './varia
 import { say, sfx } from './sound';
 import { ANIMALS, makeAnimalTextures } from './animals';
 import { CROPS, drawSoil, makeFarmTextures } from './farm';
-import { BUILDINGS, PARKING_LOOKS, makeBuildingTextures } from './buildings';
+import { BUILDINGS, makeBuildingTextures } from './buildings';
 
 export class ZukanScene extends Phaser.Scene {
   constructor() {
@@ -121,25 +121,25 @@ export class ZukanScene extends Phaser.Scene {
     this.label(1170, 32, ['おうち・木 →', 'レストラン →', 'ちゅうしゃじょう →', 'おみせ →'][page - 1], 20, '#1d4ed8')
       .setInteractive({ useHandCursor: true })
       .on('pointerup', () => (location.search = `?zukan=merge${(page % 4) + 1}`));
-    const list: Array<{ key: string; name: string; checked?: boolean }> = page === 4 ? PARKING_LOOKS : BUILDINGS.filter((b) => (b.base === 'shop' ? 1 : b.base === 'restaurant' ? 3 : 2) === page);
-    const cols = second ? 5 : page >= 3 ? 3 : 4;
+    const list = BUILDINGS.filter((b) => ({ shop: 1, restaurant: 3, parking: 4, house: 2, tree: 2 })[b.base] === page);
+    const cols = second ? 5 : page === 4 ? 3 : 4;
     const w = second ? 244 : 306;
     const T = second ? 112 : 142;
     if (page === 3) {
       // かさねる前の レストラン
-      this.add.graphics().fillStyle(0x9ad86b).fillRoundedRect(20, 120, 130, 130, 8);
-      this.add.image(85, 185, 'restaurant-big').setDisplaySize(124, 124);
-      this.label(85, 275, 'かさねる まえ', 17, '#475569');
+      this.add.graphics().fillStyle(0x9ad86b).fillRoundedRect(20, 440, 130, 130, 8);
+      this.add.image(85, 505, 'restaurant-big').setDisplaySize(124, 124);
+      this.label(85, 595, 'かさねる まえ', 17, '#475569');
     }
     list.forEach((b, i) => {
       const row = Math.floor(i / cols);
       const n = Math.min(cols, list.length - row * cols);
-      const x = (page === 3 ? 700 : 640) + ((i % cols) - (n - 1) / 2) * (w + 8);
+      const x = 640 + ((i % cols) - (n - 1) / 2) * (w + 8);
       const y = 64 + row * 326;
       const g = this.add.graphics();
       g.fillStyle(0xffffff).fillRoundedRect(x - w / 2, y, w, 316, 18);
       g.lineStyle(4, b.checked ? 0x22c55e : 0xf59e0b).strokeRoundedRect(x - w / 2, y, w, 316, 18);
-      this.label(x - w / 2 + 22, y + 26, String(i + 1 + [0, 13, 7, 23][page - 1]), 22, '#64748b');
+      this.label(x - w / 2 + 22, y + 26, String(i + 1 + [0, 14, 7, 24][page - 1]), 22, '#64748b');
       const title = this.label(x + 14, y + 26, b.name, second ? 20 : 25);
       if (title.width > w - 80) title.setScale((w - 80) / title.width);
       const imgs = [1, 2].map((k) => {

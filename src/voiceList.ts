@@ -96,7 +96,7 @@ export function collectPhrases(): { ja: string[]; en: string[] } {
     for (const n of [b.name, `おおきな ${b.name}`]) {
       addJa(n);
       addJa(`${n}に なったよ！`);
-      if (b.base === 'shop' || b.base === 'restaurant') addJa(`${n}に ついたよ`);
+      if (b.base !== 'house' && b.base !== 'tree') addJa(`${n}に ついたよ`);
     }
     addJa(`${b.name}を ふたつ かさねると、おおきくなるよ`);
     addJa(`${name(b.base)}を ふたつ かさねて みてね`);
