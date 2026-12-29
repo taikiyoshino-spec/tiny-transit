@@ -54,15 +54,15 @@ interface Look {
   extra?: (d: Pen, g: G) => void;
 }
 
-/** 歩く2コマ（0・1）と、手をふる2コマ（w0・w1） */
-type Pose = 0 | 1 | 'w0' | 'w1';
+/** 歩く2コマ（0・1）、手をふる2コマ（w0・w1）、手をあげて歩く2コマ（h0・h1。横断歩道用） */
+type Pose = 0 | 1 | 'w0' | 'w1' | 'h0' | 'h1';
 
 function body(g: G, o: Look, pose: Pose): void {
   const d = pen(g);
   const { x, head, r, hip } = o;
   const neck = head + r - 3;
-  const wave = pose === 'w0' || pose === 'w1';
-  const s = wave ? 0.5 : pose ? 1 : -1;
+  const wave = typeof pose === 'string';
+  const s = pose === 'w0' || pose === 'w1' ? 0.5 : pose === 1 || pose === 'h1' ? 1 : -1;
   d.e(x, 95, 34, 5, 0x000000, 0.14);
   const w = r * 0.62;
   sticker(g, INK, (p) => {
@@ -87,8 +87,9 @@ function body(g: G, o: Look, pose: Pose): void {
   d.l([[x + r * 0.32, head + 8.3], [x + r * 0.46, head + 9.8], [x + r * 0.62, head + 8.3]], 1.3, 0x9a3412);
   if (wave) {
     // うしろの手を上げて、ふる
+    const up = pose === 'h0' || pose === 'h1';
     const hx = x - r - (pose === 'w0' ? 11 : 5);
-    const hy = head + (pose === 'w0' ? 0 : -5);
+    const hy = head + (up ? -10 : pose === 'w0' ? 0 : -5);
     sticker(g, INK, (p) => p.l([[x - w * 0.7, neck + 5], [x - r - 3, neck + 3], [hx, hy]], 5, o.top).c(hx, hy - 1, 4, SKIN));
   }
   // 前の手
@@ -181,7 +182,7 @@ const LOOKS: Record<string, (g: G, pose: Pose) => void> = {
       hair: (p) => cap(p, 31, 33, 16, 0x15803d, 0.3).e(45, 27.5, 17, 5, 0x166534),
     }, pose);
     const d = pen(g);
-    const s = pose === 1 ? 1.6 : pose === 0 ? -1.6 : 0;
+    const s = pose === 1 || pose === 'h1' ? 1.6 : pose === 0 || pose === 'h0' ? -1.6 : 0;
     d.e(76, 95, 34, 4, 0x000000, 0.14);
     d.l([[49, 64], [60, 73], [74, 74]], 1.6, 0xdc2626);
     sticker(g, INK, (p) => {
@@ -224,7 +225,7 @@ const ITEMS: Record<string, (g: G) => void> = {
 
 const S = 2;
 
-/** `${key}-0`・`-1`（歩く2コマ）、`-w0`・`-w1`（手をふる2コマ）と、持ち物。どれも 200×200 */
+/** `${key}-0`・`-1`（歩く2コマ）、`-w0`・`-w1`（手をふる2コマ）、`-h0`・`-h1`（手をあげて歩く2コマ）と、持ち物。どれも 200×200 */
 export function makePeopleTextures(scene: Phaser.Scene): void {
   const bake = (key: string, draw: (g: G) => void) => {
     if (scene.textures.exists(key)) return;
@@ -233,6 +234,6 @@ export function makePeopleTextures(scene: Phaser.Scene): void {
     g.generateTexture(key, 100 * S, 100 * S);
     g.destroy();
   };
-  for (const p of PEOPLE) for (const n of [0, 1, 'w0', 'w1'] as const) bake(`${p.key}-${n}`, (g) => LOOKS[p.key](g, n));
+  for (const p of PEOPLE) for (const n of [0, 1, 'w0', 'w1', 'h0', 'h1'] as const) bake(`${p.key}-${n}`, (g) => LOOKS[p.key](g, n));
   for (const c of CARRY) bake(c.key, ITEMS[c.key]);
 }

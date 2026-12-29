@@ -78,11 +78,12 @@ import {
   type Tile,
   type VehicleKind,
 } from './model';
-import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
+import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, drawZebra, iconKey, makeTextures } from './textures';
 import { say as rawSay, sayBoth, sfx as rawSfx } from './sound';
 import { BUILDINGS, buildingOf, isBig, lookName, makeBuildingTextures, type MergeBase } from './buildings';
 import { makePeopleTextures } from './people';
 import { Walkers } from './walkers';
+import { SIDE, zebraTiles, type Crossing } from './sidewalk';
 import { englishName, englishScores, setEnglishScores } from './english';
 
 /** 問題をやっている間は、まちの音（効果音・読み上げ）を鳴らさない。問題の声が聞き取りにくくなるため */
@@ -247,6 +248,10 @@ const SEATS: Partial<Record<VehicleKind, Array<[number, number]>>> = {
 // 遊びに出た はたらく車が、帰りはじめるまでの秒数
 const HOME_AFTER = 25;
 const HOME_SLOT = { dx: 34, dy: 40, scale: 0.36 };
+/** 道を走る乗り物の大きさ。たての道でも、歩道の人に重ならないように */
+const ROAD_SIZE = 0.8;
+/** おうちや駐車場に止まるときの大きさ（道を走る絵をもとにした倍率） */
+const PARKED_SCALE = HOME_SLOT.scale / ROAD_SIZE;
 const LOT_SLOTS: Record<'shop' | 'restaurant' | 'parking', Array<[number, number]>> = {
   shop: [[-23, 31], [23, 31]],
   restaurant: [[-23, 31], [23, 31]],
@@ -278,6 +283,18 @@ const cropOf = (key?: string) => CROPS.find((c) => c.key === key) ?? CROPS[0];
 const OVER_DEPTH = 60;
 // 駅・バス停で、その乗り物が止まる
 const STOP_FOR: Partial<Record<VehicleKind, Tile['building']>> = { train: 'station', bus: 'busstop' };
+
+/** 横断歩道のまんなかから、車が止まるところまで */
+const CAR_STOP = 62;
+const gap = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
+/** 点 p と、線 a-b の近さ */
+function gapToLine(p: { x: number; y: number }, l: { ax: number; ay: number; bx: number; by: number }): number {
+  const dx = l.bx - l.ax;
+  const dy = l.by - l.ay;
+  const len = dx * dx + dy * dy;
+  const k = len ? Phaser.Math.Clamp(((p.x - l.ax) * dx + (p.y - l.ay) * dy) / len, 0, 1) : 0;
+  return Math.hypot(p.x - l.ax - dx * k, p.y - l.ay - dy * k);
+}
 
 interface Press {
   kind: 'card' | 'map' | 'undo' | 'mission' | 'pageUp' | 'pageDown' | 'arrow' | 'growMeter' | 'book';
@@ -364,10 +381,12 @@ export class GameScene extends Phaser.Scene {
   private walkers = new Walkers(this, {
     tiles: () => this.tiles,
     center,
-    route: (sx, sy, tx, ty) => this.roadRoute(sx, sy, tx, ty),
     closed: (i) => (this.gates.get(i)?.down ?? 0) > 0.15,
     trouble: (i) => this.incidents.has(i),
+    carNear: (c) => this.carNear(c),
   });
+  // お出かけや出動で道を走っている車が、いま進んでいるところ（a から b へ）
+  private driving = new Map<Phaser.GameObjects.Image, { ax: number; ay: number; bx: number; by: number }>();
   private tripCount = 0;
   private shopSaidAt = 0;
   private parkedSprites = new Map<string, Phaser.GameObjects.Image>(); // 車庫に見える乗り物（"マス:種類"）
@@ -1259,7 +1278,7 @@ export class GameScene extends Phaser.Scene {
   // ───────────────────────── 乗り物
 
   private spawnVehicle(kind: VehicleKind, x: number, y: number, animate: boolean, up = false, skin?: string): void {
-    const sprite = this.add.image(0, 0, this.texOf(skin ?? kind)).setOrigin(0.5, 0.85);
+    const sprite = this.add.image(0, 0, this.texOf(skin ?? kind, kind !== 'train' && kind !== 'boat')).setOrigin(0.5, 0.85);
     const v: Vehicle = { kind, skin, sprite, x, y, ent: 0, ex: 1, t: 0.5, wait: animate ? 0.4 : 0, stopped: false };
     // はたらく車は、しばらく走ったら いちばん近い（道でつながった）建物へ帰る。消防署から出た車は sendOut で その建物にする
     if (isResponder(kind)) {
@@ -1274,16 +1293,17 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** なかまの車の絵を、地図の上で走る大きさ（ふつうの車くらい）にそろえた絵のキー */
-  private texOf(key: string): string {
-    const fit = `m-${key}`;
+  private texOf(key: string, road = false): string {
+    const fit = `${road ? 'r' : 'm'}-${key}`;
     if (this.textures.exists(fit)) return fit;
     if (!this.textures.exists(key)) return key;
     const src = this.textures.get(key).getSourceImage() as HTMLCanvasElement;
-    const k = Math.min(1, 112 / src.width, 72 / src.height);
+    const k = Math.min(1, 112 / src.width, 72 / src.height) * (road ? ROAD_SIZE : 1);
     if (k >= 1) return key;
     const w = Math.ceil(src.width * k);
     const h = Math.ceil(src.height * k);
     const canvas = this.textures.createCanvas(fit, w, h)!;
+    canvas.context.imageSmoothingQuality = 'high';
     canvas.context.drawImage(src, 0, 0, w, h);
     canvas.refresh();
     return fit;
@@ -1325,7 +1345,19 @@ export class GameScene extends Phaser.Scene {
     if (!(piece & bit(v.ent)) || !(piece & bit(v.ex))) this.pickPath(v, false);
 
     const before = v.t;
+    const was = layer === 'road' ? this.pathPoint(v) : null;
     v.t += SPEED[v.kind] * dt;
+    // 人が横断歩道をわたっていたら、手前で止まって待つ
+    if (was) {
+      const t = v.t;
+      v.t = Math.min(1, t);
+      const now = this.pathPoint(v);
+      v.t = t;
+      if (this.walkers.crossings().some((c) => c.up === !!v.up && gap(now, c) < CAR_STOP && gap(now, c) < gap(was, c))) {
+        v.t = before;
+        return;
+      }
+    }
 
     // 道の乗り物は、次のマスの踏切がしまっていたら手前で待つ
     const STOP = 0.72;
@@ -1533,7 +1565,7 @@ export class GameScene extends Phaser.Scene {
           g.fillRoundedRect(px + 14, py + 24, 30, 6, 3).fillRoundedRect(px + 56, py + 64, 30, 6, 3);
           // 川にかかる橋は、下をくぐる船より手前に描く
           if (t.road || t.rail) {
-            drawBridgePiece(wb, c.x, c.y, TILE, t.road || t.rail);
+            drawBridgePiece(wb, c.x, c.y, TILE, t.road || t.rail, !!t.road);
             if (t.road) drawRoadPiece(wb, c.x, c.y, TILE, t.road);
             if (t.rail) drawRailPiece(wb, c.x, c.y, TILE, t.rail);
           }
@@ -1570,6 +1602,19 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    // 横断歩道：分かれ道の出口と、建物の前の まっすぐな道
+    const zebra = zebraTiles(this.tiles);
+    this.tiles.forEach((t, i) => {
+      if (!t.road || t.off) return;
+      const x = i % COLS;
+      const y = Math.floor(i / COLS);
+      const c = center(x, y);
+      if (zebra.has(i)) drawZebra(g, c.x, c.y, TILE, !!(t.road & bit(0)));
+      const open = dirsOf(t.road);
+      if (open.length < 3) return;
+      for (const d of open) if (linked(this.tiles, x, y, 'road', d)) drawZebra(g, c.x + DIRS[d][0] * SIDE, c.y + DIRS[d][1] * SIDE, TILE, d < 2);
+    });
+
     // 立体交差の橋（上を通るほう）
     for (const b of this.overpasses) b.destroy();
     this.overpasses = [];
@@ -1582,7 +1627,7 @@ export class GameScene extends Phaser.Scene {
       top.fillStyle(0x000000, 0.18);
       if (mask & bit(0)) top.fillRect(c.x - TILE / 2, c.y - TILE * 0.36 + 10, TILE, TILE * 0.72);
       else top.fillRect(c.x - TILE * 0.36 + 8, c.y - TILE / 2, TILE * 0.72, TILE);
-      drawBridgePiece(top, c.x, c.y, TILE, mask);
+      drawBridgePiece(top, c.x, c.y, TILE, mask, t.deck.layer === 'road');
       if (t.deck.layer === 'road') drawRoadPiece(top, c.x, c.y, TILE, mask);
       else drawRailPiece(top, c.x, c.y, TILE, mask);
       this.overpasses.push(top);
@@ -1982,7 +2027,7 @@ export class GameScene extends Phaser.Scene {
     for (const v of this.vehicles) {
       const seats = SEATS[v.kind];
       if (!seats) continue;
-      const riders = v.riders ?? [];
+      const riders = (v.riders ?? []).slice(0, seats.length);
       let c = this.heads.get(v);
       if (!riders.length) {
         c?.destroy();
@@ -1998,7 +2043,8 @@ export class GameScene extends Phaser.Scene {
       }
       const flip = v.sprite.flipX;
       c.list.forEach((h, k) => (h as Phaser.GameObjects.Image).setX(flip ? -seats[k][0] : seats[k][0]));
-      c.setPosition(v.sprite.x, v.sprite.y).setDepth(v.sprite.depth + 0.1).setVisible(v.sprite.visible).setScale(v.sprite.scaleX, v.sprite.scaleY);
+      const k = v.kind === 'bus' ? ROAD_SIZE : 1;
+      c.setPosition(v.sprite.x, v.sprite.y).setDepth(v.sprite.depth + 0.1).setVisible(v.sprite.visible).setScale(v.sprite.scaleX * k, v.sprite.scaleY * k);
     }
   }
 
@@ -2415,9 +2461,9 @@ export class GameScene extends Phaser.Scene {
       this.redrawMap();
       const c = center(hx, hy);
       const car = this.add
-        .image(c.x + HOME_SLOT.dx, c.y + HOME_SLOT.dy + 8, 'car')
+        .image(c.x + HOME_SLOT.dx, c.y + HOME_SLOT.dy + 8, this.texOf('car', true))
         .setOrigin(0.5, 0.85)
-        .setScale(HOME_SLOT.scale)
+        .setScale(PARKED_SCALE)
         .setDepth(10 + c.y + 31);
       sfx.honk();
       this.tweens.add({ targets: car, scale: 1, duration: 300 });
@@ -2519,7 +2565,7 @@ export class GameScene extends Phaser.Scene {
         targets: car,
         x: dc.x + dx,
         y: dc.y + dy + 8,
-        scale: HOME_SLOT.scale,
+        scale: PARKED_SCALE,
         duration: 400,
         onComplete: () => car.setDepth(10 + dc.y + 31 + dy * 0.01),
       });
@@ -2675,7 +2721,7 @@ export class GameScene extends Phaser.Scene {
         targets: car,
         x: c.x + HOME_SLOT.dx,
         y: c.y + HOME_SLOT.dy + 8,
-        scale: HOME_SLOT.scale,
+        scale: PARKED_SCALE,
         duration: 400,
         onComplete: () => {
           if (passenger !== null) {
@@ -3073,18 +3119,44 @@ export class GameScene extends Phaser.Scene {
     else sfx.soft();
   }
 
+  /** 人がわたろうとしている所に、車が来ているか */
+  private carNear(c: Crossing): boolean {
+    for (const v of this.vehicles) {
+      if (layerOf(v.kind) !== 'road' || v.kind === 'boat' || !!v.up !== c.up) continue;
+      if (gap(this.pathPoint(v), c) < CAR_STOP + 22) return true;
+    }
+    for (const [car, s] of this.driving) {
+      if (!car.active) this.driving.delete(car);
+      else if (gapToLine(c, s) < CAR_STOP) return true;
+    }
+    return false;
+  }
+
   /** car をマスからマスへ順に走らせ、着いたら done */
   private driveAlong(car: Phaser.GameObjects.Image, path: Array<{ x: number; y: number }>, done: () => void): void {
-    if (!path.length) return done();
+    this.driving.delete(car);
+    if (!path.length) {
+      car.setDepth(1000 + car.y);
+      return done();
+    }
     const [next, ...rest] = path;
     const to = center(next.x, next.y);
+    // 進む先で人がわたっていたら、わたり終わるまで待つ
+    const road = { ax: car.x, ay: car.y - 22, bx: to.x, by: to.y };
+    if (this.walkers.crossings().some((c) => gapToLine(c, road) < CAR_STOP)) {
+      this.driving.set(car, { ...road, bx: road.ax, by: road.ay });
+      this.time.delayedCall(120, () => (car.active ? this.driveAlong(car, path, done) : this.driving.delete(car)));
+      return;
+    }
+    this.driving.set(car, road);
+    const onBridge = this.tiles[idx(next.x, next.y)].deck?.layer === 'road' ? OVER_DEPTH + 60 : 0;
     if (Math.abs(to.x - car.x) > 1) car.setFlipX(to.x < car.x);
     this.tweens.add({
       targets: car,
       x: to.x,
       y: to.y + 22,
       duration: 330,
-      onUpdate: () => car.setDepth(1000 + car.y),
+      onUpdate: () => car.setDepth(10 + car.y + onBridge),
       onComplete: () => this.driveAlong(car, rest, done),
     });
   }
@@ -3134,7 +3206,7 @@ export class GameScene extends Phaser.Scene {
     const last = route.length ? route[route.length - 1] : { x: sx, y: sy };
 
     const start = center(sx, sy);
-    const car = this.add.image(start.x, start.y + 22, this.texOf(skin)).setOrigin(0.5, 0.85).setScale(0.2).setDepth(1500);
+    const car = this.add.image(start.x, start.y + 22, this.texOf(skin, true)).setOrigin(0.5, 0.85).setScale(0.2).setDepth(1500);
     this.tweens.add({ targets: car, scale: 1, duration: 350, ease: 'Back.easeOut' });
     const siren = sirenOf(r);
     siren();

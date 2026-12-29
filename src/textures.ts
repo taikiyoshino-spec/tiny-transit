@@ -10,6 +10,8 @@ export const COLOR = {
   wave: 0x8fd0f2,
   road: 0x8a8f98,
   roadLine: 0xffffff,
+  sidewalk: 0xeadfca,
+  curb: 0xb9ad97,
   tie: 0x9a6b3f,
   rail: 0x5b6470,
   bridge: 0xd6b07a,
@@ -556,9 +558,28 @@ function arc(g: G, ox: number, oy: number, r: number, from: number, sweep: numbe
   g.strokePath();
 }
 
+/** 歩道の外はばは、マスの何倍か（車道は 0.5） */
+const WALK_W = 0.95;
+
 export function drawRoadPiece(g: G, cx: number, cy: number, s: number, mask: number): void {
   const half = s / 2;
   const w = s * 0.5;
+  // 両がわの歩道と、車道とのさかいの ふち石
+  for (const [ww, color] of [[s * WALK_W, COLOR.sidewalk], [w + s * 0.05, COLOR.curb]] as const) {
+    if (bitCount(mask) === 2 && !isStraightMask(mask)) {
+      const { ox, oy, a1, sweep, r } = curveGeom(cx, cy, s, mask);
+      g.lineStyle(ww, color);
+      arc(g, ox, oy, r, a1, sweep);
+      continue;
+    }
+    g.fillStyle(color);
+    if (bitCount(mask) >= 3) g.fillRect(cx - ww / 2, cy - ww / 2, ww, ww);
+    for (const [b, dx, dy] of DIR_VEC) {
+      if (!(mask & b)) continue;
+      if (dx) g.fillRect(dx > 0 ? cx : cx - half, cy - ww / 2, half, ww);
+      else g.fillRect(cx - ww / 2, dy > 0 ? cy : cy - half, ww, half);
+    }
+  }
   if (bitCount(mask) >= 3) {
     // 分かれ道（T字路・十字路）：まんなかの四角から、出口の辺へ道をのばす
     g.fillStyle(COLOR.road).fillRect(cx - w / 2, cy - w / 2, w, w);
@@ -655,14 +676,32 @@ export function drawRailPiece(g: G, cx: number, cy: number, s: number, mask: num
   arc(g, ox, oy, r + gauge, a1, sweep);
 }
 
-/** 川の上の橋（まっすぐだけ） */
-export function drawBridgePiece(g: G, cx: number, cy: number, s: number, mask: number): void {
+/** 横断歩道。(cx, cy) は車道のまんなか、horiz は車が横に走る道か */
+export function drawZebra(g: G, cx: number, cy: number, s: number, horiz: boolean): void {
+  const long = s * 0.2; // 車の進む向きの長さ
+  const w = s * 0.5;
+  g.fillStyle(COLOR.road);
+  if (horiz) g.fillRect(cx - long / 2 - 2, cy - w / 2, long + 4, w);
+  else g.fillRect(cx - w / 2, cy - long / 2 - 2, w, long + 4);
+  g.fillStyle(COLOR.roadLine);
+  const n = 5;
+  const bar = w / (n * 2 - 0.4);
+  for (let k = 0; k < n; k++) {
+    const o = -w / 2 + bar * (k * 2 + 0.3);
+    if (horiz) g.fillRect(cx - long / 2, cy + o, long, bar);
+    else g.fillRect(cx + o, cy - long / 2, bar, long);
+  }
+}
+
+/** 川の上の橋（まっすぐだけ）。道の橋は、歩道のぶん広い */
+export function drawBridgePiece(g: G, cx: number, cy: number, s: number, mask: number, road = true): void {
   const half = s / 2;
-  const w = s * 0.72;
+  const e = road ? s * 0.02 : 4;
+  const w = s * (road ? 0.96 : 0.72);
   const horiz = mask === STRAIGHT_H;
   g.fillStyle(COLOR.bridgeEdge);
-  if (horiz) g.fillRect(cx - half, cy - w / 2 - 4, s, w + 8);
-  else g.fillRect(cx - w / 2 - 4, cy - half, w + 8, s);
+  if (horiz) g.fillRect(cx - half, cy - w / 2 - e, s, w + e * 2);
+  else g.fillRect(cx - w / 2 - e, cy - half, w + e * 2, s);
   g.fillStyle(COLOR.bridge);
   if (horiz) g.fillRect(cx - half, cy - w / 2, s, w);
   else g.fillRect(cx - w / 2, cy - half, w, s);
