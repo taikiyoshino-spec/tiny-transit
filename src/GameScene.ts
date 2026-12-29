@@ -81,6 +81,8 @@ import {
 import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, iconKey, makeTextures } from './textures';
 import { say as rawSay, sayBoth, sfx as rawSfx } from './sound';
 import { BUILDINGS, buildingOf, isBig, lookName, makeBuildingTextures, type MergeBase } from './buildings';
+import { makePeopleTextures } from './people';
+import { Walkers } from './walkers';
 import { englishName, englishScores, setEnglishScores } from './english';
 
 /** 問題をやっている間は、まちの音（効果音・読み上げ）を鳴らさない。問題の声が聞き取りにくくなるため */
@@ -358,6 +360,14 @@ export class GameScene extends Phaser.Scene {
   private away = new Set<number>(); // 出かけている車の おうち
   private lotUse = new Map<number, Set<number>>(); // お店・駐車場の、ふさがっている場所
   private tripTimer = 6;
+  // 道を歩く人
+  private walkers = new Walkers(this, {
+    tiles: () => this.tiles,
+    center,
+    route: (sx, sy, tx, ty) => this.roadRoute(sx, sy, tx, ty),
+    closed: (i) => (this.gates.get(i)?.down ?? 0) > 0.15,
+    trouble: (i) => this.incidents.has(i),
+  });
   private tripCount = 0;
   private shopSaidAt = 0;
   private parkedSprites = new Map<string, Phaser.GameObjects.Image>(); // 車庫に見える乗り物（"マス:種類"）
@@ -441,6 +451,7 @@ export class GameScene extends Phaser.Scene {
     makeAnimalTextures(this);
     makeFarmTextures(this);
     makeBuildingTextures(this);
+    makePeopleTextures(this);
     this.setupCameras();
 
     const saved = loadSave();
@@ -534,6 +545,7 @@ export class GameScene extends Phaser.Scene {
     }
     this.tickRiders(dt);
     this.tickTrips(dt);
+    this.walkers.update(dt, !this.evening, !!this.moving);
     this.tickCrops(dt);
     this.syncHeads();
     this.tickIncident(dt);
@@ -768,6 +780,13 @@ export class GameScene extends Phaser.Scene {
       else if (isResponder(v.kind)) sirenOf(v.kind)();
       else sfx.honk();
       sayBoth(skinName(v.skin ?? v.kind), englishName(v.skin ?? v.kind));
+      return;
+    }
+    // 歩いている人をさわると、手をふって あいさつ
+    const w = this.walkers.at(px, py);
+    if (w) {
+      sfx.pop();
+      say(this.walkers.greet(w));
       return;
     }
     if (!tile) return;
@@ -1616,6 +1635,7 @@ export class GameScene extends Phaser.Scene {
         this.decor.push(star);
       }
     });
+    this.walkers.mapChanged();
     this.rebuildGates();
     this.placeWaiting();
     for (const s of this.parkedSprites.values()) s.destroy();
@@ -4167,6 +4187,8 @@ export class GameScene extends Phaser.Scene {
       if (!animate) targets.forEach((t) => t.setAlpha(0));
       else this.tweens.add({ targets, alpha: 0, delay: 1200, duration: 1600 });
     }
+
+    this.walkers.clear(animate);
 
     // 建物の窓に明かりがつく
     let k = 0;

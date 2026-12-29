@@ -15,14 +15,14 @@ export interface Person {
 }
 
 export const PEOPLE: Person[] = [
-  { key: 'p-boy', name: 'おとこのこ', checked: false, hand: [65, 77] },
-  { key: 'p-girl', name: 'おんなのこ', checked: false, hand: [65, 77] },
-  { key: 'p-dad', name: 'おとうさん', checked: false, hand: [68, 73] },
-  { key: 'p-mom', name: 'おかあさん', checked: false, hand: [67, 73] },
-  { key: 'p-grandpa', name: 'おじいさん', checked: false, hand: [32, 75] },
-  { key: 'p-grandma', name: 'おばあさん', checked: false, hand: [67, 75] },
-  { key: 'p-baby', name: 'ベビーカーの おやこ', checked: false, hand: [16, 74] },
-  { key: 'p-dog', name: 'いぬの さんぽ', checked: false, hand: [12, 74] },
+  { key: 'p-boy', name: 'おとこのこ', checked: true, hand: [65, 77] },
+  { key: 'p-girl', name: 'おんなのこ', checked: true, hand: [65, 77] },
+  { key: 'p-dad', name: 'おとうさん', checked: true, hand: [68, 73] },
+  { key: 'p-mom', name: 'おかあさん', checked: true, hand: [67, 73] },
+  { key: 'p-grandpa', name: 'おじいさん', checked: true, hand: [32, 75] },
+  { key: 'p-grandma', name: 'おばあさん', checked: true, hand: [67, 75] },
+  { key: 'p-baby', name: 'ベビーカーの おやこ', checked: true, hand: [16, 74] },
+  { key: 'p-dog', name: 'いぬの さんぽ', checked: true, hand: [12, 74] },
 ];
 
 /** お店から持って出てくる物。grip は手でにぎる所（絵の中の割合）、size は人にくらべた大きさ */
@@ -54,16 +54,20 @@ interface Look {
   extra?: (d: Pen, g: G) => void;
 }
 
-function body(g: G, o: Look, step: boolean): void {
+/** 歩く2コマ（0・1）と、手をふる2コマ（w0・w1） */
+type Pose = 0 | 1 | 'w0' | 'w1';
+
+function body(g: G, o: Look, pose: Pose): void {
   const d = pen(g);
   const { x, head, r, hip } = o;
   const neck = head + r - 3;
-  const s = step ? 1 : -1;
+  const wave = pose === 'w0' || pose === 'w1';
+  const s = wave ? 0.5 : pose ? 1 : -1;
   d.e(x, 95, 34, 5, 0x000000, 0.14);
   const w = r * 0.62;
   sticker(g, INK, (p) => {
     // うしろの手と、足2本
-    p.l([[x - 2, neck + 5], [x - s * 10, neck + 16]], 5, o.top).c(x - s * 10.5, neck + 17, 3, SKIN);
+    if (!wave) p.l([[x - 2, neck + 5], [x - s * 10, neck + 16]], 5, o.top).c(x - s * 10.5, neck + 17, 3, SKIN);
     p.l([[x - 2, hip], [x - s * 7, 91]], 6.5, o.legs).l([[x + 2, hip], [x + s * 7, 91]], 6.5, o.legs);
     p.e(x - s * 7 + 2, 93, 11, 5.5, o.shoes).e(x + s * 7 + 2, 93, 11, 5.5, o.shoes);
     o.back?.(p);
@@ -81,6 +85,12 @@ function body(g: G, o: Look, step: boolean): void {
   d.e(x + r * 0.18, head + 3, 2.8, 4, 0x1f2937).e(x + r * 0.72, head + 3, 2.8, 4, 0x1f2937);
   d.c(x - r * 0.12, head + 8.5, 2.6, 0xf9a8a8, 0.8).c(x + r * 0.84, head + 8, 2, 0xf9a8a8, 0.8);
   d.l([[x + r * 0.32, head + 8.3], [x + r * 0.46, head + 9.8], [x + r * 0.62, head + 8.3]], 1.3, 0x9a3412);
+  if (wave) {
+    // うしろの手を上げて、ふる
+    const hx = x - r - (pose === 'w0' ? 11 : 5);
+    const hy = head + (pose === 'w0' ? 0 : -5);
+    sticker(g, INK, (p) => p.l([[x - w * 0.7, neck + 5], [x - r - 3, neck + 3], [hx, hy]], 5, o.top).c(hx, hy - 1, 4, SKIN));
+  }
   // 前の手
   const [hx, hy] = o.reach ?? [x + s * 10, neck + 17];
   sticker(g, INK, (p) => p.l([[x + 1, neck + 5], [hx, hy]], 5, o.top).c(hx, hy, 3, SKIN));
@@ -98,34 +108,34 @@ const cap = (p: Pen, x: number, y: number, r: number, c: number, front = 0.25): 
   return p.p(pts, c);
 };
 
-const LOOKS: Record<string, (g: G, step: boolean) => void> = {
-  'p-boy': (g, step) =>
+const LOOKS: Record<string, (g: G, pose: Pose) => void> = {
+  'p-boy': (g, pose) =>
     body(g, {
       x: 50, head: 47, r: 18, hip: 80, top: 0xef4444, legs: 0x2563eb, shoes: 0xfacc15,
       hair: (p) => cap(p, 50, 45, 17.5, 0x2563eb).e(66, 38.5, 19, 5.5, 0x1d4ed8),
       extra: (d) => d.c(50, 28.5, 2.4, 0xfacc15).l([[43, 69], [57, 69]], 3, 0xffffff),
-    }, step),
-  'p-girl': (g, step) =>
+    }, pose),
+  'p-girl': (g, pose) =>
     body(g, {
       x: 50, head: 47, r: 18, hip: 79, top: 0xfacc15, skirt: 0xf472b6, legs: SKIN, shoes: 0xdb2777,
       back: (p) => p.p(oval(29, 53, 5.5, 10, 0.35), 0x5b3416).p(oval(70, 55, 4, 8, -0.3), 0x5b3416),
       hair: (p) => cap(p, 50, 47, 18, 0x5b3416),
       extra: (d) => d.c(32, 44, 3.4, 0xf43f5e).c(68, 47, 2.6, 0xf43f5e),
-    }, step),
-  'p-dad': (g, step) =>
+    }, pose),
+  'p-dad': (g, pose) =>
     body(g, {
       x: 50, head: 27, r: 17, hip: 72, top: 0x16a34a, legs: 0x475569, shoes: 0x78350f,
       hair: (p) => cap(p, 50, 26, 17, 0x292524, 0.35),
       extra: (d) => d.r(41, 53, 18, 3, 1, 0xbbf7d0).r(41, 60, 18, 3, 1, 0xbbf7d0),
-    }, step),
-  'p-mom': (g, step) =>
+    }, pose),
+  'p-mom': (g, pose) =>
     body(g, {
       x: 50, head: 29, r: 17, hip: 72, top: 0xfb7185, skirt: 0x7c3aed, legs: SKIN, shoes: 0x7c3aed,
       back: (p) => p.r(31, 24, 24, 31, 9, 0x7c2d12),
       hair: (p) => cap(p, 50, 28.5, 17.4, 0x7c2d12),
       extra: (d) => d.p([[43, 47], [57, 47], [50, 53]], 0xffffff),
-    }, step),
-  'p-grandpa': (g, step) =>
+    }, pose),
+  'p-grandpa': (g, pose) =>
     body(g, {
       x: 48, head: 35, r: 17, hip: 75, top: 0x92400e, legs: 0x64748b, shoes: 0x1f2937, reach: [67, 69],
       hair: (p) => p.p(oval(32.5, 38, 4.5, 7.5, 0), 0xf1f5f9),
@@ -137,8 +147,8 @@ const LOOKS: Record<string, (g: G, step: boolean) => void> = {
         d.l([[47, 38], [47, 35], [55, 35], [55, 41], [47, 41], [47, 38]], 1.1, 0x334155).l([[57, 38], [57, 35], [64, 35], [64, 41], [57, 41], [57, 38]], 1.1, 0x334155);
         d.l([[47, 31.5], [53, 31]], 2.2, 0xe2e8f0).l([[58, 31], [63, 31.5]], 2.2, 0xe2e8f0);
       },
-    }, step),
-  'p-grandma': (g, step) =>
+    }, pose),
+  'p-grandma': (g, pose) =>
     body(g, {
       x: 50, head: 37, r: 17, hip: 76, top: 0xa78bfa, skirt: 0x0f766e, legs: SKIN, shoes: 0x7f1d1d,
       back: (p) => p.c(38, 20, 8, 0xe5e7eb),
@@ -147,14 +157,14 @@ const LOOKS: Record<string, (g: G, step: boolean) => void> = {
         d.l([[49, 40], [49, 37], [57, 37], [57, 43], [49, 43], [49, 40]], 1.1, 0xb45309).l([[59, 40], [59, 37], [66, 37], [66, 43], [59, 43], [59, 40]], 1.1, 0xb45309);
         for (const x of [44, 50, 56]) d.c(x, 56, 1.8, 0xffffff);
       },
-    }, step),
-  'p-baby': (g, step) => {
+    }, pose),
+  'p-baby': (g, pose) => {
     body(g, {
       x: 31, head: 31, r: 16, hip: 73, top: 0x38bdf8, legs: 0x1e3a8a, shoes: 0xffffff, reach: [52, 63],
       back: (p) => p.p(oval(14, 33, 4.5, 9, 0.5), 0x3b2314),
       hair: (p) => cap(p, 31, 30.5, 16.4, 0x3b2314),
       extra: (d) => d.c(16.5, 27, 2.6, 0xfacc15),
-    }, step);
+    }, pose);
     // ベビーカー（ほろの中から 赤ちゃんの顔）
     const d = pen(g);
     d.e(75, 95, 38, 4, 0x000000, 0.14);
@@ -165,13 +175,13 @@ const LOOKS: Record<string, (g: G, step: boolean) => void> = {
     sticker(g, INK, (p) => p.p([[58, 70], [94, 70], [90, 82], [63, 82]], 0xfb923c).p([[58, 70], [57, 60], [62, 51], [71, 48], [73, 70]], 0xfdba74));
     d.l([[64.5, 51.5], [66, 70]], 1.2, 0xea580c).r(60, 74, 32, 2.6, 1, 0xffedd5);
   },
-  'p-dog': (g, step) => {
+  'p-dog': (g, pose) => {
     body(g, {
       x: 31, head: 34, r: 16, hip: 74, top: 0xf97316, legs: 0x0f766e, shoes: 0xffffff, reach: [49, 64],
       hair: (p) => cap(p, 31, 33, 16, 0x15803d, 0.3).e(45, 27.5, 17, 5, 0x166534),
-    }, step);
+    }, pose);
     const d = pen(g);
-    const s = step ? 1.6 : -1.6;
+    const s = pose === 1 ? 1.6 : pose === 0 ? -1.6 : 0;
     d.e(76, 95, 34, 4, 0x000000, 0.14);
     d.l([[49, 64], [60, 73], [74, 74]], 1.6, 0xdc2626);
     sticker(g, INK, (p) => {
@@ -214,7 +224,7 @@ const ITEMS: Record<string, (g: G) => void> = {
 
 const S = 2;
 
-/** `${key}-0`・`${key}-1`（歩く2コマ）と、持ち物。どれも 200×200 */
+/** `${key}-0`・`-1`（歩く2コマ）、`-w0`・`-w1`（手をふる2コマ）と、持ち物。どれも 200×200 */
 export function makePeopleTextures(scene: Phaser.Scene): void {
   const bake = (key: string, draw: (g: G) => void) => {
     if (scene.textures.exists(key)) return;
@@ -223,6 +233,6 @@ export function makePeopleTextures(scene: Phaser.Scene): void {
     g.generateTexture(key, 100 * S, 100 * S);
     g.destroy();
   };
-  for (const p of PEOPLE) for (const n of [0, 1]) bake(`${p.key}-${n}`, (g) => LOOKS[p.key](g, n === 1));
+  for (const p of PEOPLE) for (const n of [0, 1, 'w0', 'w1'] as const) bake(`${p.key}-${n}`, (g) => LOOKS[p.key](g, n));
   for (const c of CARRY) bake(c.key, ITEMS[c.key]);
 }

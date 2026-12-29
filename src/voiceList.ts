@@ -12,6 +12,7 @@ import { FAMILY_NAME, VARIANTS } from './variants';
 import { ANIMALS } from './animals';
 import { CROPS } from './farm';
 import { BUILDINGS } from './buildings';
+import { CARRY } from './people';
 import { englishPhrases, isEnglish } from './english';
 
 // トラクターは事件に出動しないので、ここには入れない（下の「畑」で足す）
@@ -101,6 +102,9 @@ export function collectPhrases(): { ja: string[]; en: string[] } {
     addJa(`${b.name}を ふたつ かさねると、おおきくなるよ`);
     addJa(`${name(b.base)}を ふたつ かさねて みてね`);
   }
+
+  // 歩いている人
+  for (const c of CARRY) if (c.key !== 'k-bag') addJa(`${c.name}を かったよ`);
 
   // 6. 問題：それぞれの段で たくさん作って、出てくる文を集める
   const english = englishPhrases();
