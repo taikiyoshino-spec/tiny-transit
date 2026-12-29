@@ -1,11 +1,12 @@
 // ずかんの確認画面（?zukan で開く）。はたらく車のなかまの絵を、番号・名前・目印と一緒に並べる。
 // 保護者が「この車だと分かるか」を1台ずつ確かめるための画面。絵をさわると名前を読む。
 import Phaser from 'phaser';
-import { makeTextures } from './textures';
+import { TILE, drawRoadPiece, makeTextures } from './textures';
 import { FAMILY_NAME, VARIANTS, makeVariantTextures, type Family } from './variants';
 import { say, sfx } from './sound';
 import { ANIMALS, makeAnimalTextures } from './animals';
 import { CROPS, drawSoil, makeFarmTextures } from './farm';
+import { CARRY, PEOPLE, makePeopleTextures } from './people';
 import { BUILDINGS, makeBuildingTextures } from './buildings';
 
 export class ZukanScene extends Phaser.Scene {
@@ -30,6 +31,13 @@ export class ZukanScene extends Phaser.Scene {
     if (param.startsWith('merge')) {
       makeBuildingTextures(this);
       this.merged(Number(param.slice(5)) || 1);
+      return;
+    }
+    // ?zukan=people は 道を歩く まちの人
+    if (param === 'people') {
+      makeBuildingTextures(this);
+      makePeopleTextures(this);
+      this.people();
       return;
     }
     const family = param as Family;
@@ -157,6 +165,80 @@ export class ZukanScene extends Phaser.Scene {
         say(b.name);
       });
     });
+  }
+
+  /** 道を歩く人の一覧。下は、ゲームと同じ大きさで町を歩いているところの見本 */
+  private people(): void {
+    this.add.rectangle(640, 360, 1280, 720, 0xf0f9ff);
+    this.label(640, 28, 'みちを あるく ひと', 30);
+    const w = 150;
+    const walkers: Array<[Phaser.GameObjects.Image, string]> = [];
+    const person = (x: number, y: number, key: string, size: number, left = false): Phaser.GameObjects.Image => {
+      const img = this.add.image(x, y, `${key}-0`).setOrigin(0.5, 0.95).setDisplaySize(size, size).setFlipX(left);
+      walkers.push([img, key]);
+      return img;
+    };
+    PEOPLE.forEach((p, i) => {
+      const x = 640 + (i - 3.5) * (w + 7);
+      const g = this.add.graphics();
+      g.fillStyle(0xffffff).fillRoundedRect(x - w / 2, 54, w, 196, 16);
+      g.lineStyle(4, p.checked ? 0x22c55e : 0xf59e0b).strokeRoundedRect(x - w / 2, 54, w, 196, 16);
+      this.label(x - w / 2 + 18, 74, String(i + 1), 20, '#64748b');
+      person(x, 212, p.key, 140);
+      const t = this.label(x, 232, p.name, 18);
+      if (t.width > w - 12) t.setScale((w - 12) / t.width);
+      this.add.zone(x - w / 2, 54, w, 196).setOrigin(0).setInteractive({ useHandCursor: true }).on('pointerup', () => {
+        sfx.pop();
+        say(p.name);
+      });
+    });
+    // お店から 持って出てくる物
+    this.label(110, 300, 'おみせから', 18, '#475569');
+    this.label(110, 324, 'もって でてくる もの', 18, '#475569');
+    CARRY.forEach((c, i) => {
+      const x = 290 + i * 165;
+      this.add.graphics().fillStyle(0xffffff).fillRoundedRect(x - 75, 262, 150, 88, 14);
+      this.add.image(x - 30, 306, c.key).setDisplaySize(88, 88);
+      const t = this.label(x + 34, 306, c.name, 16);
+      if (t.width > 74) t.setScale(74 / t.width);
+    });
+    // 町の見本（ゲームと同じ大きさ）
+    const x0 = 640 - TILE * 5;
+    const y0 = 372;
+    const g = this.add.graphics();
+    for (let y = 0; y < 3; y++) for (let x = 0; x < 10; x++) g.fillStyle((x + y) % 2 ? 0x8fd063 : 0x9ad86b).fillRect(x0 + x * TILE, y0 + y * TILE, TILE, TILE);
+    for (let x = 0; x < 10; x++) drawRoadPiece(g, x0 + (x + 0.5) * TILE, y0 + 1.5 * TILE, TILE, 0b0011);
+    const top = ['house', 'm-cake-1', 'm-apple-1', 'm-ramen-1', 'm-tall-2', 'm-flower-1', 'm-gyudon-2', 'm-castle-1', 'm-ice-1', 'm-sakura-2'];
+    top.forEach((k, i) => this.add.image(x0 + (i + 0.5) * TILE, y0 + 0.5 * TILE, k).setDisplaySize(TILE * 0.95, TILE * 0.95));
+    ['m-mushroom-1', 'm-orange-1', 'm-toy-2', 'm-convenience-1', 'm-sweets-1', 'tree', 'm-bakery-1', 'house', 'm-pizza-1', 'm-treehouse-1'].forEach((k, i) => this.add.image(x0 + (i + 0.5) * TILE, y0 + 2.5 * TILE, k).setDisplaySize(TILE * 0.95, TILE * 0.95));
+    this.add.image(x0 + 4.6 * TILE, y0 + 1.5 * TILE + 14, 'car').setOrigin(0.5, 0.85);
+    const near = y0 + 1.5 * TILE + 30; // 手前のはし
+    const far = y0 + 1.5 * TILE - 12; // 奥のはし
+    const size = 62;
+    const walk = (tx: number, y: number, key: string, left: boolean, carry?: string) => {
+      const x = x0 + tx * TILE;
+      person(x, y, key, size, left);
+      if (!carry) return;
+      const [hx, hy] = PEOPLE.find((p) => p.key === key)!.hand;
+      const { grip: [gx, gy] = [0.5, 0.4], size: k = 0.62 } = CARRY.find((c) => c.key === carry)!;
+      this.add.image(x + ((left ? 50 - hx : hx - 50) / 100) * size, y + ((hy - 95) / 100) * size, carry).setOrigin(gx, gy).setDisplaySize(size * k, size * k);
+    };
+    walk(0.5, far, 'p-boy', false);
+    walk(1.55, far, 'p-girl', true, 'k-cake');
+    walk(2.7, far, 'p-dog', false);
+    walk(5.6, far, 'p-grandma', true, 'k-flower');
+    walk(7.2, far, 'p-dad', false);
+    walk(8.6, far, 'p-girl', false, 'k-ice');
+    walk(0.9, near, 'p-baby', false);
+    walk(2.4, near, 'p-boy', false, 'k-toy');
+    walk(3.6, near, 'p-mom', false, 'k-bag');
+    walk(6.4, near, 'p-dad', true, 'k-bread');
+    walk(7.8, near, 'p-grandpa', true);
+    let n = 0;
+    this.time.addEvent({ delay: 260, loop: true, callback: () => {
+      n = 1 - n;
+      for (const [img, key] of walkers) img.setTexture(`${key}-${n}`);
+    } });
   }
 
   /** 畑の1マス（土と野菜） */
