@@ -26,10 +26,10 @@ export class ZukanScene extends Phaser.Scene {
       this.farm(param === 'farm2');
       return;
     }
-    // ?zukan=merge は重ねてできるお店、?zukan=merge2 は おうちと木
-    if (param === 'merge' || param === 'merge2') {
+    // ?zukan=merge は重ねてできるお店、?zukan=merge2 は おうちと木、?zukan=merge3 は レストラン
+    if (param.startsWith('merge')) {
       makeBuildingTextures(this);
-      this.merged(param === 'merge2');
+      this.merged(Number(param.slice(5)) || 1);
       return;
     }
     const family = param as Family;
@@ -114,25 +114,32 @@ export class ZukanScene extends Phaser.Scene {
   }
 
   /** 重ねてできる建物と木の一覧 */
-  private merged(second: boolean): void {
+  private merged(page: number): void {
+    const second = page === 2;
     this.add.rectangle(640, 360, 1280, 720, 0xf0f9ff);
-    this.label(640, 32, second ? 'おうちと 木を かさねたら…' : 'おみせを かさねたら…', 32);
-    this.label(1170, 32, second ? '← おみせ' : 'おうち・木 →', 20, '#1d4ed8')
+    this.label(640, 32, ['おみせを かさねたら…', 'おうちと 木を かさねたら…', 'レストランを かさねたら…'][page - 1], 32);
+    this.label(1170, 32, ['おうち・木 →', 'レストラン →', 'おみせ →'][page - 1], 20, '#1d4ed8')
       .setInteractive({ useHandCursor: true })
-      .on('pointerup', () => (location.search = second ? '?zukan=merge' : '?zukan=merge2'));
-    const list = BUILDINGS.filter((b) => (b.base === 'shop') !== second);
-    const cols = second ? 5 : 4;
+      .on('pointerup', () => (location.search = `?zukan=merge${(page % 3) + 1}`));
+    const list = BUILDINGS.filter((b) => (b.base === 'shop' ? 1 : b.base === 'restaurant' ? 3 : 2) === page);
+    const cols = second ? 5 : page === 3 ? 3 : 4;
     const w = second ? 244 : 306;
     const T = second ? 112 : 142;
+    if (page === 3) {
+      // かさねる前の レストラン
+      this.add.graphics().fillStyle(0x9ad86b).fillRoundedRect(20, 120, 130, 130, 8);
+      this.add.image(85, 185, 'restaurant').setDisplaySize(124, 124);
+      this.label(85, 275, 'かさねる まえ', 17, '#475569');
+    }
     list.forEach((b, i) => {
       const row = Math.floor(i / cols);
       const n = Math.min(cols, list.length - row * cols);
-      const x = 640 + ((i % cols) - (n - 1) / 2) * (w + 8);
+      const x = (page === 3 ? 700 : 640) + ((i % cols) - (n - 1) / 2) * (w + 8);
       const y = 64 + row * 326;
       const g = this.add.graphics();
       g.fillStyle(0xffffff).fillRoundedRect(x - w / 2, y, w, 316, 18);
       g.lineStyle(4, b.checked ? 0x22c55e : 0xf59e0b).strokeRoundedRect(x - w / 2, y, w, 316, 18);
-      this.label(x - w / 2 + 22, y + 26, String(i + 1 + (second ? 7 : 0)), 22, '#64748b');
+      this.label(x - w / 2 + 22, y + 26, String(i + 1 + [0, 13, 7][page - 1]), 22, '#64748b');
       this.label(x + 8, y + 26, b.name, second ? 20 : 25);
       const imgs = [1, 2].map((k) => {
         const cx = x + (k === 1 ? -1 : 1) * (T / 2 + 3);
