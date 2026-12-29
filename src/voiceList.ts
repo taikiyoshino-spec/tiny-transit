@@ -13,6 +13,7 @@ import { ANIMALS } from './animals';
 import { CROPS } from './farm';
 import { BUILDINGS } from './buildings';
 import { CARRY } from './people';
+import { FEEDS } from './keeper';
 import { englishPhrases, isEnglish } from './english';
 
 // トラクターは事件に出動しないので、ここには入れない（下の「畑」で足す）
@@ -91,6 +92,13 @@ export function collectPhrases(): { ja: string[]; en: string[] } {
   addJa(`${name('tractor')} いってらっしゃい`);
   addJa(`${name('tractor')}が ${name('barn')}に はいったよ`);
   addJa(`さきに ${name('barn')}を おいてね`);
+
+  // 動物園の えさやり
+  for (const f of FEEDS) addJa(`${f.name}！`);
+  addJa('どうろの となりに きを うえると、きのみが とれるよ');
+  addJa(`${name('zootruck')} いってらっしゃい`);
+  addJa(`${name('zootruck')}が ${name('feedstore')}に はいったよ`);
+  addJa(`さきに ${name('feedstore')}を おいてね`);
 
   // 重ねてできる物（がったい）と、ずかん
   for (const b of BUILDINGS) {

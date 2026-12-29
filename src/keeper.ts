@@ -11,17 +11,17 @@ const WOOD = 0x5b2a0a;
 
 /** 木の実（と、肉・魚）。from は、とれる木 */
 export const FEEDS: Array<{ key: string; name: string; from: string; checked: boolean }> = [
-  { key: 'f-acorn', name: 'どんぐり', from: 'ふつうの き', checked: false },
-  { key: 'f-apple', name: 'りんご', from: 'りんごの き', checked: false },
-  { key: 'f-orange', name: 'みかん', from: 'みかんの き', checked: false },
-  { key: 'f-peach', name: 'もも', from: 'ももの き', checked: false },
-  { key: 'f-cherry', name: 'さくらんぼ', from: 'さくらの き', checked: false },
-  { key: 'f-meat', name: 'おにく', from: 'そうこに いつもある', checked: false },
-  { key: 'f-fish', name: 'さかな', from: 'そうこに いつもある', checked: false },
+  { key: 'f-acorn', name: 'どんぐり', from: 'ふつうの き', checked: true },
+  { key: 'f-apple', name: 'りんご', from: 'りんごの き', checked: true },
+  { key: 'f-orange', name: 'みかん', from: 'みかんの き', checked: true },
+  { key: 'f-peach', name: 'もも', from: 'ももの き', checked: true },
+  { key: 'f-cherry', name: 'さくらんぼ', from: 'さくらの き', checked: true },
+  { key: 'f-meat', name: 'おにく', from: 'おみせ（なければ そうこに いつもある）', checked: true },
+  { key: 'f-fish', name: 'おさかな', from: 'おみせ（なければ そうこに いつもある）', checked: true },
 ];
 export const KEEPERS = [
-  { key: 'z-keeper1', name: 'しいくいんさん 1', checked: false },
-  { key: 'z-keeper2', name: 'しいくいんさん 2', checked: false },
+  { key: 'z-keeper1', name: 'しいくいんさん 1', checked: true },
+  { key: 'z-keeper2', name: 'しいくいんさん 2', checked: true },
 ];
 
 type Draw = (g: G, x: number, y: number, k: number) => void;
@@ -156,9 +156,8 @@ function truck(g: G, full: boolean): void {
 }
 
 function hungry(g: G): void {
-  // ふきだしの中に、木の実とおなかの音
+  // ふきだし。中の食べ物は、動物に合わせて上に重ねる
   sticker(g, 0x475569, (p) => p.r(12, 10, 76, 60, 24, 0xffffff).p([[36, 66], [54, 66], [40, 86]], 0xffffff));
-  FEED['f-apple'](g, 50, 40, 0.62);
 }
 
 function heart(p: Pen, x: number, y: number, k: number, c: number): void {
@@ -183,5 +182,17 @@ export function makeKeeperTextures(scene: Phaser.Scene): void {
   bake('z-truck-0', 84, (g) => truck(g, false));
   bake('z-truck-1', 84, (g) => truck(g, true));
   bake('z-hungry', 100, hungry);
+  // 地図とカードでは、ほかの建物・車と同じ名前と大きさで使う
+  const small = (key: string, from: string, w: number, h: number) => {
+    if (scene.textures.exists(key)) return;
+    const t = scene.textures.createCanvas(key, w, h)!;
+    t.context.imageSmoothingQuality = 'high';
+    t.context.drawImage(scene.textures.get(from).getSourceImage() as HTMLCanvasElement, 0, 0, w, h);
+    t.refresh();
+  };
+  small('feedstore', 'z-store-0', 100, 100);
+  small('feedstore-full', 'z-store-1', 100, 100);
+  small('zootruck', 'z-truck-0', 200, 168);
+  small('zootruck-full', 'z-truck-1', 200, 168);
   bake('z-heart', 100, (g) => sticker(g, 0x9f1239, (p) => heart(p, 50, 45, 1.6, 0xfb7185)));
 }

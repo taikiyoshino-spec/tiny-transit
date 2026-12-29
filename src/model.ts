@@ -32,6 +32,7 @@ export type Building =
   | 'zoo' // 動物園の入口
   | 'animal' // 動物園の動物のマス（1マスに1匹。となりどうしで柵がつながる）
   | 'barn' // なや（トラクターが帰る）
+  | 'feedstore' // えさの そうこ（動物園のトラックが帰る）
   | 'crop' // 畑のマス（1マスに1種類。となりどうしで土がつながる）
   | null;
 export type Layer = 'road' | 'rail';
@@ -89,7 +90,7 @@ export interface Tile {
   cropDay?: string; // 植えた日（とったら、とった日）。ここからの日数で育つ
 }
 
-export type VehicleKind = 'car' | 'bus' | 'train' | 'fire' | 'ambulance' | 'police' | 'boat' | 'tractor';
+export type VehicleKind = 'car' | 'bus' | 'train' | 'fire' | 'ambulance' | 'police' | 'boat' | 'tractor' | 'zootruck';
 export type TrackKind = 'road' | 'roadCurve' | 'roadTee' | 'roadCross' | 'rail' | 'railCurve' | 'railTee' | 'roadBridge' | 'railBridge';
 export type CardKind =
   | TrackKind
@@ -109,6 +110,7 @@ export type CardKind =
   | 'zoo'
   | 'animal'
   | 'barn'
+  | 'feedstore'
   | 'crop'
   | VehicleKind;
 export type Category = 'track' | 'building' | 'vehicle';
@@ -147,6 +149,8 @@ export interface SaveData {
   stampDay?: string; // 最後にスタンプをもらった日（1日1個まで）
   book?: string[]; // がったい ずかん：重ねて作ったことのある物（look と同じキー）
   owned?: string[]; // プレゼントでもらった なかまの車（絵のキー）
+  feeds?: Record<string, number>; // えさの そうこの中身（feeding.ts）。ないのは、まだ そうこをもらっていないとき
+  cargo?: string[]; // 動物園のトラックに積んでいる物
 }
 
 export const CARD_INFO: Record<CardKind, { name: string; uses: number; category: Category }> = {
@@ -175,6 +179,8 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   zoo: { name: 'どうぶつえん', uses: 1, category: 'building' },
   animal: { name: 'どうぶつ', uses: 1, category: 'building' },
   barn: { name: 'なや', uses: 1, category: 'building' },
+  feedstore: { name: 'えさの そうこ', uses: 1, category: 'building' },
+  zootruck: { name: 'どうぶつえんの トラック', uses: 1, category: 'vehicle' },
   crop: { name: 'やさい', uses: 2, category: 'building' },
   tractor: { name: 'トラクター', uses: 1, category: 'vehicle' },
   car: { name: 'くるま', uses: 1, category: 'vehicle' },
@@ -436,6 +442,7 @@ export function canPlace(kind: CardKind, tile: Tile, vehicleCount: number, mask?
     case 'zoo':
     case 'animal':
     case 'barn':
+    case 'feedstore':
     case 'crop':
       return tile.ground === 'grass' && !tile.road && !tile.rail && tile.building === null;
     case 'river':
@@ -487,13 +494,14 @@ export function rotateTile(tile: Tile): boolean {
 export type Incident = 'fire' | 'police' | 'ambulance';
 // 自分の建物に帰る乗り物（事件で出動する車と、トラクター）と、その乗り物が入る建物
 // 救急車は消防署で待機する。トラクターは なやに帰るが、事件には出動しない
-export type Responder = Incident | 'tractor';
-export const RESPONDERS: Responder[] = ['fire', 'police', 'ambulance', 'tractor'];
-export const STATION_OF: Record<Responder, 'firestation' | 'policestation' | 'barn'> = {
+export type Responder = Incident | 'tractor' | 'zootruck';
+export const RESPONDERS: Responder[] = ['fire', 'police', 'ambulance', 'tractor', 'zootruck'];
+export const STATION_OF: Record<Responder, 'firestation' | 'policestation' | 'barn' | 'feedstore'> = {
   fire: 'firestation',
   police: 'policestation',
   ambulance: 'firestation',
   tractor: 'barn',
+  zootruck: 'feedstore',
 };
 export const isResponder = (kind: CardKind): kind is Responder => (RESPONDERS as CardKind[]).includes(kind);
 /** その建物に入る乗り物の一覧。消防署・警察署でなければ空 */
@@ -577,7 +585,7 @@ export function canMerge(kind: CardKind, tile: Tile, skin?: string): boolean {
   // おみせ・おうちなどは、同じ物どうし（ふつうの物どうしか、同じ種類の まだ大きくない物どうし）だけ
   if (isMergeBase(kind)) return !tile.off && tile.building === kind && (tile.look ?? null) === (skin ?? null) && !(skin && isBig(skin));
   // 動物園・畑の物は重ねない（動物や野菜は、となりに並べて広げる）
-  if (kind === 'zoo' || kind === 'animal' || kind === 'barn' || kind === 'crop') return false;
+  if (kind === 'zoo' || kind === 'animal' || kind === 'barn' || kind === 'feedstore' || kind === 'crop') return false;
   return !tile.off && tile.building !== null && tile.building === kind && levelOf(tile) < MAX_BUILDING_LEVEL;
 }
 

@@ -82,6 +82,8 @@ import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece,
 import { say as rawSay, sayBoth, sfx as rawSfx } from './sound';
 import { BUILDINGS, buildingOf, isBig, lookName, makeBuildingTextures, type MergeBase } from './buildings';
 import { makePeopleTextures } from './people';
+import { makeKeeperTextures } from './keeper';
+import { Feeding } from './feeding';
 import { SCALE as WALKER_SCALE, Walkers, type Walker } from './walkers';
 import { SIDE, zebraTiles, type Crossing } from './sidewalk';
 import { emptyLog, logAnswer, type QuizLog } from './quizLog';
@@ -144,15 +146,17 @@ const ARROW_POS: Record<Dir, { x: number; y: number }> = {
 type StarterItem = CardKind | { kind: CardKind; skin: string };
 const FAMILY_STARTERS: Array<{ family: Family; items: StarterItem[]; words: string }> = [
   { family: 'police', items: ['police', 'policestation'], words: 'けいさつしょと パトカー！ まちに おいてね' },
-  { family: 'zoo', items: [{ kind: 'animal', skin: 'a-elephant' }, 'zoo'], words: 'どうぶつえんと ぞう！ まちに おいてね' },
+  { family: 'zoo', items: ['zootruck', 'feedstore', { kind: 'animal', skin: 'a-elephant' }, 'zoo'], words: 'どうぶつえんと ぞうと、えさの そうこと トラック！ まちに おいてね' },
   { family: 'farm', items: [{ kind: 'crop', skin: 'c-tomato' }, 'tractor', 'barn'], words: 'なやと トラクターと とまと！ まちに おいてね' },
   { family: 'ambulance', items: ['ambulance', 'hospital'], words: 'びょういんと きゅうきゅうしゃ！ まちに おいてね' },
   { family: 'bus', items: ['bus', 'busstop'], words: 'バスていと バス！ まちに おいてね' },
 ];
 
-const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fire: 1.5, ambulance: 1.5, police: 1.5, boat: 0.55, tractor: 0.7 };
+const SPEED: Record<VehicleKind, number> = { car: 1.2, bus: 0.9, train: 1.4, fire: 1.5, ambulance: 1.5, police: 1.5, boat: 0.55, tractor: 0.7, zootruck: 1.1 };
 // 事件（火事・どろぼう）が起きるまでの秒数（おうちがあるときだけ数える）
 const FIRST_INCIDENT = 20;
+// 動物園のトラックが、木の実集めと買い物をあきらめて帰りはじめるまでの秒数（ふつうは、集め終わると すぐ帰る）
+const TRUCK_TIME = 60;
 const nextIncident = () => 40 + Math.random() * 30;
 
 // 1日に遊ぶ問題の回数。これだけクリアすると夕方になる。
@@ -194,13 +198,14 @@ const INCIDENT: Record<Incident, { start: string; go: string; done: string }> = 
     done: 'どろぼうを つかまえたよ！ ありがとう',
   },
 };
-const sirenOf = (r: Responder) => (r === 'police' ? sfx.police : r === 'ambulance' ? sfx.ambulance : r === 'tractor' ? sfx.tractor : sfx.siren);
+const sirenOf = (r: Responder) => (r === 'police' ? sfx.police : r === 'ambulance' ? sfx.ambulance : r === 'tractor' ? sfx.tractor : r === 'zootruck' ? sfx.honk : sfx.siren);
 // 車庫のどこに、どの大きさで見せるか（建物のまんなかからのずれ）
 const GARAGE_SLOT: Record<Responder, { dx: number; dy: number; w: number; h: number; scale: number }> = {
   fire: { dx: -21, dy: 22, w: 38, h: 40, scale: 0.38 },
   ambulance: { dx: 21, dy: 22, w: 38, h: 40, scale: 0.38 },
   police: { dx: 11, dy: 21, w: 44, h: 38, scale: 0.44 },
   tractor: { dx: -6, dy: 24, w: 40, h: 40, scale: 0.44 },
+  zootruck: { dx: -12, dy: 26, w: 40, h: 40, scale: 0.46 },
 };
 const nameOf = (k: CardKind) => CARD_INFO[k].name;
 /** 車庫の車（絵のキー）を、カードや乗り物の skin にするとき。ふつうの車（ポンプ車など）は skin なし */
@@ -230,6 +235,7 @@ interface Vehicle {
   home?: number; // 出てきた建物のマス（-1 は決まっていない）。しばらく走ったら、ここへ帰る
   homeAfter?: number; // 帰りはじめるまでの秒数（0 になったら、道をたどって建物へ向かう）
   riders?: Rider[]; // 乗っているお客さん（バス・電車）
+  seen?: Set<number>; // 動物園のトラックが、このおでかけで もう寄った木やお店
 }
 
 /** 乗っているお客さん。dest のマスの駅・バス停で降りる */
@@ -411,6 +417,22 @@ export class GameScene extends Phaser.Scene {
     },
     aboard: (w) => this.vehicles.some((v) => v.riders?.some((r) => r.walker === w)),
   });
+  // 動物園の えさやり
+  private feeding = new Feeding(this, {
+    tiles: () => this.tiles,
+    center,
+    reach: (store, i) => !!this.roadRoute(store % COLS, Math.floor(store / COLS), i % COLS, Math.floor(i / COLS)),
+    sprite: (i) => this.buildingSprites.get(i),
+    hop: (i) => {
+      const s = this.buildingSprites.get(i);
+      if (s) this.hop(s);
+    },
+    parkedAt: (i) => this.parkedSprites.has(`${i}:zootruck`),
+    say: (t) => say(t),
+    sfx,
+    save: () => this.save(),
+    changed: () => this.syncFeedLooks(),
+  });
   // お出かけや出動で道を走っている車が、いま進んでいるところ（a から b へ）
   private driving = new Map<Phaser.GameObjects.Image, { ax: number; ay: number; bx: number; by: number }>();
   private tripCount = 0;
@@ -421,6 +443,7 @@ export class GameScene extends Phaser.Scene {
   private cards: Phaser.GameObjects.Container[] = [];
 
   private selected: number | null = null;
+  private feedNews = false; // そうことトラックが届いたことを、まだ言っていない
   private press: Press | null = null;
   private dragging = false;
   private ghost: Phaser.GameObjects.Image | null = null;
@@ -497,6 +520,7 @@ export class GameScene extends Phaser.Scene {
     makeFarmTextures(this);
     makeBuildingTextures(this);
     makePeopleTextures(this);
+    makeKeeperTextures(this);
     this.setupCameras();
 
     const saved = loadSave();
@@ -518,6 +542,14 @@ export class GameScene extends Phaser.Scene {
       else for (const c of this.hand) delete c.gift;
       this.families = saved.families ?? {};
       this.owned = saved.owned ?? [];
+      this.feeding.stock = saved.feeds ?? null;
+      this.feeding.cargo = saved.cargo ?? [];
+      // そうこができる前に動物園をもらっていた町には、そうことトラックを届ける
+      if (this.families.zoo && !this.feeding.stock) {
+        this.feeding.open();
+        for (const k of ['zootruck', 'feedstore'] as const) this.hand = addToStock(this.hand, k, { gift: true });
+        this.feedNews = true;
+      }
       // まちにある物は、ずかんにも入っていることにする（大きい物があれば、小さいほうも）
       this.book = saved.book ?? [];
       for (const l of [...this.tiles.map((t) => t.look), ...this.hand.map((c) => c.skin)]) if (l && buildingOf(l)) this.addToBook(l);
@@ -593,6 +625,7 @@ export class GameScene extends Phaser.Scene {
     this.tickTrips(dt);
     this.walkers.update(dt, !this.evening, !!this.moving);
     this.tickCrops(dt);
+    this.feeding.update(dt, !this.busy() && !this.incidents.size && !this.tapTask);
     this.syncHeads();
     this.tickIncident(dt);
   }
@@ -600,6 +633,10 @@ export class GameScene extends Phaser.Scene {
   // ───────────────────────── 入力
 
   private onDown(p: Phaser.Input.Pointer): void {
+    if (this.feedNews && !this.sleeping) {
+      this.feedNews = false;
+      this.time.delayedCall(700, () => say('えさの そうこと、どうぶつえんの トラックが とどいたよ。まちに おいてね'));
+    }
     if (this.picker) {
       this.press = null;
       this.onPickerDown(p);
@@ -817,6 +854,12 @@ export class GameScene extends Phaser.Scene {
       this.strokeSaved = false;
       if (this.placeAt(this.selected, tile.x, tile.y)) return;
     }
+    // おなかのすいた動物の ふきだしは、となりのマスに はみ出しているので先に見る
+    if (this.inView(px, py)) {
+      const w = this.toWorld(px, py);
+      const hungry = this.feeding.bubbleAt(w.x, w.y);
+      if (hungry !== null && this.feeding.tap(hungry)) return;
+    }
     // 乗り物をさわると、音と名前
     const v = this.vehicleAt(px, py);
     if (v) {
@@ -839,6 +882,8 @@ export class GameScene extends Phaser.Scene {
     const t = this.tiles[tile.i];
     const sprite = this.buildingSprites.get(tile.i);
     if (sprite && t.building === 'animal') {
+      // おなかがすいていたら、飼育員さんが えさをあげに行く
+      if (this.feeding.tap(tile.i)) return;
       // 動物をさわると、ぴょんと はねて名前
       this.hop(sprite);
       sfx.pop();
@@ -1260,6 +1305,8 @@ export class GameScene extends Phaser.Scene {
       book: this.book,
       stamps: this.stamps,
       stampDay: this.stampDay || undefined,
+      feeds: this.feeding.stock ?? undefined,
+      cargo: this.feeding.cargo.length ? this.feeding.cargo : undefined,
     };
   }
 
@@ -1318,6 +1365,10 @@ export class GameScene extends Phaser.Scene {
     this.vehicles.push(v);
     this.positionVehicle(v);
     if (animate) this.popIn(sprite);
+    if (kind === 'zootruck') {
+      v.homeAfter = TRUCK_TIME;
+      this.syncFeedLooks();
+    }
   }
 
   /** なかまの車の絵を、地図の上で走る大きさ（ふつうの車くらい）にそろえた絵のキー */
@@ -1399,6 +1450,15 @@ export class GameScene extends Phaser.Scene {
 
     // トラクターは、となりの畑に実がなっていたら とる
     if (v.kind === 'tractor' && !v.up && before < 0.5 && v.t >= 0.5) this.tractorHarvest(v);
+    // 動物園のトラックは、となりの木から木の実をとり、お店で肉や魚を買う
+    if (v.kind === 'zootruck' && !v.up && before < 0.5 && v.t >= 0.5) {
+      v.wait = this.feeding.pass(v.x, v.y, (v.seen ??= new Set()), v.sprite);
+      // 寄るところが もうなければ、そうこへ帰る
+      if (this.feeding.cargo.length && !this.feeding.goals(v.seen).some((i) => this.roadRoute(v.x, v.y, i % COLS, Math.floor(i / COLS)))) {
+        v.homeAfter = 0;
+        v.noPark = 0;
+      }
+    }
 
     // 消防車・パトカーは、空いている自分の建物のとなりのマスのまんなかまで来たら、中に入る。
     // 帰る時間になった車は、同じ種類の車が中にいても入る（車庫がいっぱいでなければ）
@@ -1434,7 +1494,7 @@ export class GameScene extends Phaser.Scene {
         v.up = entryLevel(this.tiles[idx(v.x, v.y)], layer, v.ent) === true;
         const exits = dirsOf(pieceOf(this.tiles[idx(v.x, v.y)], layer, v.up)).filter((d) => d !== v.ent);
         v.ex = exits.length ? Phaser.Utils.Array.GetRandom(exits) : v.ent;
-        const home = this.homeDir(v, exits);
+        const home = this.feedDir(v, exits) ?? this.homeDir(v, exits);
         if (home !== null) v.ex = home;
       } else {
         // 行き止まりでは折り返す
@@ -1465,6 +1525,32 @@ export class GameScene extends Phaser.Scene {
       if (d !== undefined) return d;
     }
     return null;
+  }
+
+  /** 動物園のトラックが、いちばん近い木（や、肉と魚を買うお店）へ向かうための向き。もう帰るときや、行ける所がなければ null */
+  private feedDir(v: Vehicle, exits: number[]): number | null {
+    if (v.kind !== 'zootruck' || !v.homeAfter) return null;
+    let best: { d: number; n: number } | null = null;
+    for (const g of this.feeding.goals(v.seen ?? new Set())) {
+      const route = this.roadRoute(v.x, v.y, g % COLS, Math.floor(g / COLS));
+      if (!route) continue;
+      // もう となりにいる（このマスのまんなかで寄る）
+      if (!route.length) return null;
+      const d = exits.find((e) => v.x + DIRS[e][0] === route[0].x && v.y + DIRS[e][1] === route[0].y);
+      if (d !== undefined && (!best || route.length < best.n)) best = { d, n: route.length };
+    }
+    return best?.d ?? null;
+  }
+
+  /** そうこの棚と、トラックの荷台の見た目を、中身に合わせる */
+  private syncFeedLooks(): void {
+    const full = this.feeding.cargo.length > 0;
+    this.tiles.forEach((t, i) => {
+      if (t.building !== 'feedstore') return;
+      this.buildingSprites.get(i)?.setTexture(this.feeding.filled ? 'feedstore-full' : 'feedstore');
+      this.parkedSprites.get(`${i}:zootruck`)?.setTexture(this.texOf(full ? 'zootruck-full' : 'zootruck'));
+    });
+    for (const v of this.vehicles) if (v.kind === 'zootruck') v.sprite.setTexture(this.texOf(full ? 'zootruck-full' : 'zootruck', true));
   }
 
   /** (x, y) の上下左右で、川がつづいている向き */
@@ -1727,8 +1813,8 @@ export class GameScene extends Phaser.Scene {
         // 扉が開いて、中に車が見える（いちばん新しく入った車）。2台より多いときは台数も見せる
         const slot = GARAGE_SLOT[r];
         const depth = 10 + c.y + 31;
-        // なやは、いつも入口がひらいている
-        if (r !== 'tractor') this.garageDoors.push(this.add.rectangle(c.x + slot.dx, c.y + slot.dy, slot.w, slot.h, 0x374151).setDepth(depth));
+        // なやと えさの そうこは、いつも入口がひらいている
+        if (r !== 'tractor' && r !== 'zootruck') this.garageDoors.push(this.add.rectangle(c.x + slot.dx, c.y + slot.dy, slot.w, slot.h, 0x374151).setDepth(depth));
         const img = this.add
           .image(c.x + slot.dx, c.y + slot.dy + 4, this.texOf(mine[mine.length - 1]))
           .setScale(slot.scale)
@@ -1747,6 +1833,7 @@ export class GameScene extends Phaser.Scene {
         }
       }
     });
+    this.syncFeedLooks();
     this.updateArrows();
     // もどす などでおうちがなくなったら、その事件もおしまい
     for (const [i, inc] of this.incidents) {
@@ -3116,9 +3203,14 @@ export class GameScene extends Phaser.Scene {
     out.noPark = 12;
     // まちを しばらく走ったら、自分で建物へ帰ってくる
     out.home = idx(x, y);
-    out.homeAfter = HOME_AFTER;
+    // 動物園のトラックは、寄る所があれば、集め終わるまで帰らない
+    const visits = this.feeding.goals(new Set()).some((i) => this.roadRoute(x, y, i % COLS, Math.floor(i / COLS)));
+    out.homeAfter = kind === 'zootruck' && visits ? TRUCK_TIME : HOME_AFTER;
     if (isResponder(kind)) sirenOf(kind)();
-    say(`${skinName(skin)} いってらっしゃい`);
+    const bye = `${skinName(skin)} いってらっしゃい`;
+    // 木の実をとれる木が道のとなりにないときは、どうすればよいか教える
+    const trees = this.tiles.some((t, i) => t.building === 'tree' && this.roadRoute(x, y, i % COLS, Math.floor(i / COLS)));
+    say(kind === 'zootruck' && !trees ? `${bye}。どうろの となりに きを うえると、きのみが とれるよ` : bye);
     this.refreshCards();
     this.save();
   }
@@ -4135,6 +4227,7 @@ export class GameScene extends Phaser.Scene {
       },
       take: () => {
         this.families[starter.family] = this.dayDate;
+        if (starter.family === 'zoo') this.feeding.open();
         // いっしょにもらった動物（ぞう）や野菜（とまと）は、きょうのプレゼントには もう出さない
         for (const it of starter.items) if (typeof it !== 'string') this.owned.push(it.skin);
       },
@@ -4288,6 +4381,7 @@ export class GameScene extends Phaser.Scene {
   private startNight(animate: boolean): void {
     if (this.sleeping) return;
     this.closePicker();
+    this.feeding.clear();
     this.sleeping = true;
     // 夕焼けの空は、下で暗くなるのに合わせて消す
     const sky = animate ? this.duskSky : null;
