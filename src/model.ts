@@ -1,5 +1,6 @@
 // 地図・カード・山札のデータとルール。描画には依存しない。
 import type { MissionType, Progresses } from './missions';
+import type { QuizLog } from './quizLog';
 import { VARIANTS, type Family } from './variants';
 import { ANIMALS } from './animals';
 import { CROPS } from './farm';
@@ -137,6 +138,7 @@ export interface SaveData {
   progress?: Progresses; // ミッションの種類ごとの難しさ
   graduated?: MissionType[]; // まちを広げる問題で、いちばん上の段をクリアした種類（もう広げる問題には出ない）
   quiz?: number; // 問題の段の版。2 で、かげと英語の段を作りなおした
+  quizLog?: QuizLog; // 答えた記録（おうちの人が見る「もんだいの ようす」用）
   english?: Record<string, number>; // 英語の言葉ごとの、正解した数（english.ts）
   view?: { x: number; y: number }; // 見えている場所の左上のマス
   day?: { date: string; done: number; asleep?: boolean }; // きょう（朝4時で切りかわる）クリアした問題の回数と、まちが眠ったか

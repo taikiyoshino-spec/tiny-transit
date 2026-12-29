@@ -6,6 +6,7 @@ import { BookScene } from './BookScene';
 import { ZukanScene } from './ZukanScene';
 import { unlockAudio } from './sound';
 import { receiveSave, setupTransfer } from './transfer';
+import { setupStatus } from './status';
 
 // 長押しメニュー・ダブルタップ拡大・ピンチ拡大を止める
 document.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -15,6 +16,7 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 // リンクで記録が届いていたら、ゲームを作る前に取りこむ
 await receiveSave();
 setupTransfer();
+setupStatus();
 
 const game = new Phaser.Game({
   type: Phaser.AUTO,

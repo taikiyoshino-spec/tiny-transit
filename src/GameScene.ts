@@ -84,6 +84,7 @@ import { BUILDINGS, buildingOf, isBig, lookName, makeBuildingTextures, type Merg
 import { makePeopleTextures } from './people';
 import { Walkers } from './walkers';
 import { SIDE, zebraTiles, type Crossing } from './sidewalk';
+import { emptyLog, logAnswer, type QuizLog } from './quizLog';
 import { englishName, englishScores, setEnglishScores } from './english';
 
 /** 問題をやっている間は、まちの音（効果音・読み上げ）を鳴らさない。問題の声が聞き取りにくくなるため */
@@ -352,6 +353,7 @@ export class GameScene extends Phaser.Scene {
   private pageDownBtn!: Phaser.GameObjects.Container;
   private progress: Progresses = defaultProgress();
   private lastMission: MissionType | null = null;
+  private quizLog: QuizLog = emptyLog(); // 答えた記録（おうちの人が見る画面用）
   private graduated: MissionType[] = []; // 広げる問題を卒業した種類
   private missionBtn!: Phaser.GameObjects.Container;
   private vehicles: Vehicle[] = [];
@@ -479,6 +481,7 @@ export class GameScene extends Phaser.Scene {
       this.hand = normalizeStock(saved.hand);
       this.progress = { ...defaultProgress(), ...saved.progress };
       this.graduated = saved.graduated ?? [];
+      this.quizLog = { ...emptyLog(), ...saved.quizLog };
       setEnglishScores(saved.english ?? {});
       // かげと英語の段を作りなおす前の記録は、かげは新しい2段目、英語は1段目から。卒業も取り消す
       if ((saved.quiz ?? 1) < 2) {
@@ -1223,6 +1226,7 @@ export class GameScene extends Phaser.Scene {
       deckIndex: 0,
       progress: this.progress,
       graduated: this.graduated,
+      quizLog: this.quizLog,
       quiz: 2,
       english: englishScores(),
       view: { ...this.view },
@@ -4413,6 +4417,7 @@ export class GameScene extends Phaser.Scene {
         : undefined,
       rewards: grow ? [] : rewardChoices(this.tiles, this.missingForIncident()),
       onAnswer: (type, firstTry, level) => {
+        logAnswer(this.quizLog, type, level, firstTry, this.dayDate);
         this.progress[type] = recordAnswer(this.progress[type], firstTry, levelCap(type, this.progress));
         // 広げる問題で、いちばん上の段をクリアしたら卒業（もう広げる問題には出ない）
         if (grow && level >= MAX_LEVELS[type] && !this.graduated.includes(type)) this.graduated.push(type);
