@@ -242,19 +242,19 @@ export class MissionScene extends Phaser.Scene {
     const p = q.prompt;
     if (p.kind === 'pair' || p.kind === 'size') return; // 選択肢だけを大きく並べる
     if (p.kind === 'pattern') {
-      // 並びと、最後の「？」の枠
+      // 並びと、「？」の枠（5段目は並びの途中、ほかは最後）
       const n = p.items.length + 1;
       const step = Math.min(150, 1060 / n);
       const x0 = 640 - ((n - 1) * step) / 2;
       const frame = this.add.graphics();
       frame.fillStyle(0xffffff).fillRoundedRect(x0 - step / 2 - 10, 120, n * step + 20, 180, 26);
       frame.lineStyle(6, 0x34d399).strokeRoundedRect(x0 - step / 2 - 10, 120, n * step + 20, 180, 26);
-      const qx = x0 + (n - 1) * step;
+      const qx = x0 + p.gap * step;
       frame.fillStyle(0xfef9c3).fillRoundedRect(qx - step / 2 + 8, 135, step - 16, 150, 18);
       frame.lineStyle(5, 0xfacc15).strokeRoundedRect(qx - step / 2 + 8, 135, step - 16, 150, 18);
       this.layer.add(frame);
       p.items.forEach((item, i) => {
-        const c = this.add.container(x0 + i * step, 205);
+        const c = this.add.container(x0 + (i < p.gap ? i : i + 1) * step, 205);
         this.drawChoice(c, item, (step / 230) * 0.95);
         this.layer.add(c);
       });

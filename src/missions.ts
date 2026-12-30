@@ -52,7 +52,7 @@ export function growPlan(unlocked: MissionType[], graduated: MissionType[]): Mis
   return Array.from({ length: GROW_QUESTIONS }, (_, i) => chosen[i % chosen.length]);
 }
 export const MAX_LEVEL = 4;
-// 色（5段目は英語で色と乗り物を聞く）・かげ・英語は5段目まである
+// 色（5段目は英語で色と乗り物を聞く）・かげ・英語・じゅんばん（5段目は途中を当てる）は5段目まである
 export const MAX_LEVELS: Record<MissionType, number> = {
   color: 5,
   count: 4,
@@ -64,7 +64,7 @@ export const MAX_LEVELS: Record<MissionType, number> = {
   pair: 4,
   match: 4,
   size: 4,
-  pattern: 4,
+  pattern: 5,
   order: 4,
   half: 4,
   sound: 4,
@@ -148,7 +148,7 @@ export type Prompt =
   | { kind: 'diff'; items: Choice[] } // まちがいさがし：上がお手本。下の選択肢は1つだけちがう
   | { kind: 'pair' } // ペアさがし：選択肢の中から、同じ絵を2つ選ぶ
   | { kind: 'match'; key: string } // なかまさがし：この絵のなかま（乗り物と建物）を選ぶ
-  | { kind: 'pattern'; items: Choice[] } // じゅんばん：並びの最後の「？」に入るものを選ぶ
+  | { kind: 'pattern'; items: Choice[]; gap: number } // じゅんばん：並びの gap 番目（0から）の「？」に入るものを選ぶ。items は「？」を除いた並び
   | { kind: 'size' } // おおきさくらべ：選択肢だけを見る
   | { kind: 'order'; keys: string[]; back: boolean } // なんばんめ：左がうしろ、右がまえ。back なら「うしろ」の札も出す
   | { kind: 'half'; item: Choice } // はんぶんパズル：左半分が見えている
@@ -590,9 +590,11 @@ const PATTERN_THINGS = ['car', 'bus', 'train', 'fire', 'ambulance', 'police', 't
 /**
  * 「あか・あお・あか・あお・？」のような並びの続きを選ぶ。
  * 1段目：AB のくりかえしを2択。2段目：色ちがいの車で AB、3択。3段目：ABC のくりかえし、3択。
- * 4段目：AAB や ABB のくりかえしを、色と形（車・バス）の両方で見る4択
+ * 4段目：AAB や ABB のくりかえしを、色と形（車・バス）の両方で見る4択。
+ * 5段目：並びの途中の「？」を当てる4択。ABC か、4段目と同じ AAB・ABB
  */
 function patternQuestion(level: number): Question {
+  const middle = level === 5;
   let units: Choice[];
   let rule: number[];
   let others: Choice[];
@@ -606,10 +608,11 @@ function patternQuestion(level: number): Question {
     units = [a, b].map((col): Choice => ({ kind: 'vehicle', vehicle, color: COLORS[col].value }));
     rule = [0, 1];
     others = [{ kind: 'vehicle', vehicle, color: COLORS[c].value }];
-  } else if (level === 3) {
-    units = pickDistinct(PATTERN_THINGS, 3).map((key): Choice => ({ kind: 'thing', key }));
+  } else if (level === 3 || (middle && Math.random() < 0.5)) {
+    const things = pickDistinct(PATTERN_THINGS, 4).map((key): Choice => ({ kind: 'thing', key }));
+    units = things.slice(0, 3);
     rule = [0, 1, 2];
-    others = [];
+    others = middle ? [things[3]] : [];
   } else {
     const [a, b] = pickDistinct(BASIC, 2);
     const va = pick(['car', 'bus'] as const);
@@ -629,15 +632,17 @@ function patternQuestion(level: number): Question {
     ];
   }
   // 見せる長さ：くりかえしが2回より少し多いくらい
-  const shown = level === 1 ? 4 : level === 4 ? 6 : 5;
+  const shown = level === 1 ? 4 : level >= 4 ? 6 : 5;
   const seq = Array.from({ length: shown + 1 }, (_, i) => units[rule[i % rule.length]]);
-  const right = seq[shown];
+  // 途中を当てるときは、前にもうしろにも2つ以上の絵が見える所を「？」にする
+  const gap = middle ? pick([2, 3, 4]) : shown;
+  const right = seq[gap];
   const wrong = [...units.filter((u) => !sameChoice(u, right)), ...others];
   const { list, answer } = arrange(right, wrong);
   return {
     type: 'pattern',
-    prompt: { kind: 'pattern', items: seq.slice(0, shown) },
-    say: 'つぎに くるのは どれかな？',
+    prompt: { kind: 'pattern', items: seq.filter((_, i) => i !== gap), gap },
+    say: middle ? 'あいだに はいるのは どれかな？' : 'つぎに くるのは どれかな？',
     choices: list,
     answer,
   };
