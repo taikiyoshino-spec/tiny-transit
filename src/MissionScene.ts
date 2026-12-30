@@ -13,6 +13,7 @@ import type { SoundName } from './missions';
 import { coloredVehicle, iconKey } from './textures';
 import { say, sayParts, sfx } from './sound';
 import { learnWords } from './english';
+import { RoadRun } from './roadRun';
 
 export interface MissionStart {
   /** 1問ずつの種類（ふだんは同じ種類が3つ、まちを広げるときは6問） */
@@ -54,6 +55,11 @@ export class MissionScene extends Phaser.Scene {
   private stars: Phaser.GameObjects.Image[] = [];
   private counted = new Map<Phaser.GameObjects.Image, number>();
   private pairFirst: number | null = null; // ペアさがしで、先に選んだ絵
+  private seqDone = 0; // 順番にさわる問題で、いくつまで さわったか
+  private covers: Phaser.GameObjects.Container[] = []; // おぼえてめくる：絵の上にかぶせる うらの面
+  private hold = false; // 絵を見せているあいだなど、選択肢をさわれないとき
+  private soundTimer?: Phaser.Time.TimerEvent;
+  private road: RoadRun | null = null; // めいろ
 
   constructor() {
     super('mission');
@@ -94,7 +100,14 @@ export class MissionScene extends Phaser.Scene {
     }
 
     this.layer = this.add.container(0, 0);
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      if (!this.busy) this.road?.down(p);
+    });
     this.nextQuestion();
+  }
+
+  update(_time: number, delta: number): void {
+    if (!this.busy) this.road?.update(delta);
   }
 
   // ───────────────────────── 問題
@@ -104,6 +117,11 @@ export class MissionScene extends Phaser.Scene {
     this.choiceViews = [];
     this.counted.clear();
     this.pairFirst = null;
+    this.seqDone = 0;
+    this.covers = [];
+    this.hold = false;
+    this.road = null;
+    this.soundTimer?.remove();
     this.attempts = 0;
     this.busy = false;
     const type = this.start.plan[this.qIndex];
@@ -112,6 +130,7 @@ export class MissionScene extends Phaser.Scene {
     this.buildPrompt(this.question);
     this.buildChoices(this.question);
     this.time.delayedCall(300, () => this.ask());
+    if (this.question.flip) this.hideAfterLook(6000, 'おなじ えは どれと どれかな？');
   }
 
   private keyWords: Phaser.GameObjects.Text[] = []; // 英語の問題で、大きく出している色と乗り物の名前
@@ -130,12 +149,13 @@ export class MissionScene extends Phaser.Scene {
     } else if (q.en) sayParts([{ text: q.say }, { text: q.en, en: true }]);
     else if (q.prompt.kind === 'sound') {
       // おとあて：読み終わってから音を鳴らす
-      const sound = q.prompt.sound;
+      const sounds = q.prompt.sounds;
       const asked = q;
       sayParts([{ text: q.say }], () => {
-        if (this.question === asked && this.scene.isActive()) this.playSound(sound);
+        if (this.question === asked && this.scene.isActive()) this.playSounds(sounds);
       });
-    } else say(q.say);
+    } else if (q.flip && this.covers.some((c) => c.visible)) say('おなじ えは どれと どれかな？');
+    else say(q.say);
   }
 
   /**
@@ -234,13 +254,28 @@ export class MissionScene extends Phaser.Scene {
     return { text: this.question.enAnswer ?? '', en: true, stress: !this.question.enPlain, onStart: () => this.pulseKey() };
   }
 
-  private playSound(name: SoundName): void {
-    sfx[name]();
+  /** 音を順に鳴らす。1つめが鳴り終わってから、少しあけて2つめ */
+  private playSounds(names: SoundName[]): void {
+    this.soundTimer?.remove();
+    sfx[names[0]]();
+    if (names.length > 1) this.soundTimer = this.time.delayedCall(2700, () => this.playSounds(names.slice(1)));
   }
 
   private buildPrompt(q: Question): void {
     const p = q.prompt;
-    if (p.kind === 'pair' || p.kind === 'size') return; // 選択肢だけを大きく並べる
+    if (p.kind === 'pair' || p.kind === 'size' || p.kind === 'odd') return; // 選択肢だけを大きく並べる
+    if (p.kind === 'road') {
+      this.road = new RoadRun(this, this.layer, p.maze, p.vehicle, p.friend, 16 + this.level * 4, {
+        // 正しい道を光らせたら、「1回でできた」には数えない
+        onHint: () => this.attempts++,
+        onGoal: (house) => this.succeed([house]),
+      });
+      return;
+    }
+    if (p.kind === 'quarter') {
+      this.quarterPrompt(p.key, p.gap);
+      return;
+    }
     if (p.kind === 'pattern') {
       // 並びと、「？」の枠（5段目は並びの途中、ほかは最後）
       const n = p.items.length + 1;
@@ -314,10 +349,10 @@ export class MissionScene extends Phaser.Scene {
       const big = this.add.image(580, 205, 'speaker').setScale(1.6).setInteractive({ useHandCursor: true });
       big.on('pointerup', () => {
         this.bounce(big);
-        this.playSound(p.sound);
+        this.playSounds(p.sounds);
       });
       const label = this.add
-        .text(705, 205, 'おと', { fontFamily: 'sans-serif', fontSize: '48px', color: '#d97706', fontStyle: 'bold' })
+        .text(p.sounds.length > 1 ? 720 : 705, 205, p.sounds.length > 1 ? 'ふたつ' : 'おと', { fontFamily: 'sans-serif', fontSize: p.sounds.length > 1 ? '34px' : '48px', color: '#d97706', fontStyle: 'bold' })
         .setOrigin(0.5);
       this.layer.add([bubble, big, label]);
       return;
@@ -382,6 +417,10 @@ export class MissionScene extends Phaser.Scene {
 
     if (p.kind === 'count' && p.arriving > 0) {
       this.arrivingPrompt(p.key, p.n, p.arriving);
+      return;
+    }
+    if (p.kind === 'count' && p.leaving > 0) {
+      this.leavingPrompt(p.key, p.n, p.leaving);
       return;
     }
     if (p.kind === 'count') {
@@ -482,14 +521,16 @@ export class MissionScene extends Phaser.Scene {
   }
 
   /**
-   * めいろ（せんたどり）：上の乗り物から、下の選択肢の枠まで線を引く。
+   * せんたどり：上の乗り物から、下の選択肢の枠まで線を引く。
    * 線は途中で左右にふれて、ほかの線と交わる。
    */
   private mazePrompt(q: Question, p: Extract<Question['prompt'], { kind: 'maze' }>): void {
     const layout = this.choiceLayout(q.choices.length, 1);
-    const top = 182;
+    // 5本のときは左はしが スピーカーに近いので、少し下げる
+    const cy = p.keys.length > 4 ? 172 : 140;
+    const top = cy + 42;
     const bottom = layout[0].y - layout[0].h / 2 - 2;
-    const lineColors = [0xef4444, 0x3b82f6, 0x22c55e, 0xf59e0b];
+    const lineColors = [0xef4444, 0x3b82f6, 0x22c55e, 0xf59e0b]; // 色ちがいの線は3本まで
     const left = layout[0].x - layout[0].w / 2;
     const right = layout[layout.length - 1].x + layout[0].w / 2;
     const g = this.add.graphics();
@@ -515,8 +556,8 @@ export class MissionScene extends Phaser.Scene {
     });
     this.layer.add(g);
     p.keys.forEach((key, i) => {
-      const bg = this.add.circle(layout[i].x, 140, 52, 0xffffff).setStrokeStyle(5, 0x93c5fd);
-      this.layer.add([bg, this.add.image(layout[i].x, 140, key).setScale(0.95)]);
+      const bg = this.add.circle(layout[i].x, cy, 52, 0xffffff).setStrokeStyle(5, 0x93c5fd);
+      this.layer.add([bg, this.add.image(layout[i].x, cy, key).setScale(0.95)]);
     });
   }
 
@@ -574,6 +615,87 @@ export class MissionScene extends Phaser.Scene {
     }
   }
 
+  /** ひき算の問題：1列に並んだ車のうち、右の何台かが走って帰る。帰った所には点線の枠が残る */
+  private leavingPrompt(key: string, n: number, leaving: number): void {
+    const before = n + leaving;
+    const spacing = Math.min(130, 1000 / before);
+    const x0 = 640 - (spacing * (before - 1)) / 2;
+    const y = 195;
+    const digit = (x: number, text: string, color: string) =>
+      this.add
+        .text(x, 310, text, { fontFamily: 'sans-serif', fontSize: '60px', color, fontStyle: 'bold', stroke: '#ffffff', strokeThickness: 8 })
+        .setOrigin(0.5);
+    // 「5 − 2」。帰った分の数字は、車が帰ってから出す
+    const minus = this.add.graphics();
+    minus.fillStyle(0xdc2626).fillRoundedRect(622, 304, 36, 12, 5);
+    const late = digit(710, String(leaving), '#d97706');
+    this.layer.add([digit(570, String(before), '#2563eb'), minus.setAlpha(0), late.setAlpha(0)]);
+    for (let i = 0; i < before; i++) {
+      const x = x0 + i * spacing;
+      const img = this.add.image(x, y, key).setScale(1.2);
+      if (i < n) {
+        // 指でさわると、のこりを数えられる
+        img.setInteractive().on('pointerup', () => this.countTap(img));
+        this.layer.add(img);
+        continue;
+      }
+      const slot = this.add.graphics().setAlpha(0);
+      slot.lineStyle(4, 0x94a3b8);
+      const w = spacing - 14;
+      for (let k = 0; k < 8; k++) {
+        const dx = -w / 2 + (k * w) / 8 + 3;
+        slot.lineBetween(x + dx, y - 48, x + dx + w / 16, y - 48).lineBetween(x + dx, y + 48, x + dx + w / 16, y + 48);
+      }
+      for (let k = 0; k < 6; k++) {
+        const dy = -45 + k * 16;
+        slot.lineBetween(x - w / 2, y + dy, x - w / 2, y + dy + 9).lineBetween(x + w / 2, y + dy, x + w / 2, y + dy + 9);
+      }
+      this.layer.add([slot, img]);
+      // 右の車から1台ずつ
+      const delay = 2800 + (before - 1 - i) * 650;
+      this.tweens.add({ targets: img, x: 1400, duration: 1100, delay, ease: 'Cubic.easeIn' });
+      this.tweens.add({ targets: slot, alpha: 1, duration: 300, delay: delay + 500 });
+      this.time.delayedCall(delay, () => sfx.honk());
+    }
+    this.tweens.add({ targets: [minus, late], alpha: 1, duration: 300, delay: 2800 + leaving * 650 + 600 });
+  }
+
+  /** 4つに分けた絵。gap 番目だけ「？」にする */
+  private quarterPrompt(key: string, gap: number): void {
+    const src = this.textures.get(key).getSourceImage();
+    const s = 200 / src.height;
+    const w = (src.width * s) / 2;
+    const h = 100;
+    const cy = 208;
+    const frame = this.add.graphics();
+    frame.fillStyle(0xffffff).fillRoundedRect(640 - w - 26, cy - h - 18, w * 2 + 52, h * 2 + 36, 26);
+    frame.lineStyle(6, 0xf472b6).strokeRoundedRect(640 - w - 26, cy - h - 18, w * 2 + 52, h * 2 + 36, 26);
+    this.layer.add(frame);
+    for (let q = 0; q < 4; q++) {
+      const x = 640 + (q % 2 ? 1 : -1) * (w / 2 + 3);
+      const y = cy + (q > 1 ? 1 : -1) * (h / 2 + 3);
+      if (q === gap) {
+        const hole = this.add.graphics();
+        hole.fillStyle(0xfce7f3).fillRect(x - w / 2, y - h / 2, w, h);
+        hole.lineStyle(4, 0xf472b6).strokeRect(x - w / 2, y - h / 2, w, h);
+        const mark = this.add
+          .text(x, y, '？', { fontFamily: 'sans-serif', fontSize: '64px', color: '#db2777', fontStyle: 'bold' })
+          .setOrigin(0.5);
+        this.layer.add([hole, mark]);
+      } else this.layer.add(this.quarterImage(key, q, x, y, s));
+    }
+  }
+
+  /** 絵を4つに分けた q 番目を、まんなかが x, y に来るように描く */
+  private quarterImage(key: string, q: number, x: number, y: number, s: number): Phaser.GameObjects.Image {
+    const img = this.add.image(0, 0, key).setScale(s);
+    const w = img.width / 2;
+    const h = img.height / 2;
+    const right = q % 2;
+    const low = q > 1 ? 1 : 0;
+    return img.setCrop(right * w, low * h, w, h).setPosition(x + (right ? -1 : 1) * (w / 2) * s, y + (low ? -1 : 1) * (h / 2) * s);
+  }
+
   private countTap(img: Phaser.GameObjects.Image): void {
     this.bounce(img);
     let n = this.counted.get(img);
@@ -621,13 +743,30 @@ export class MissionScene extends Phaser.Scene {
       this.drawChoice(c, choice, k);
       c.setSize(w, h).setInteractive({ useHandCursor: true });
       c.on('pointerup', () => this.onChoice(i));
+      if (q.flip) {
+        // うらの面（はじめは見えない）
+        const back = this.add.graphics();
+        back.fillStyle(0x60a5fa).fillRoundedRect(-w / 2, -h / 2, w, h, 22);
+        back.lineStyle(6, 0x2563eb).strokeRoundedRect(-w / 2, -h / 2, w, h, 22);
+        back.lineStyle(5, 0xbfdbfe).strokeRoundedRect(-w / 2 + 16, -h / 2 + 16, w - 32, h - 32, 14);
+        const cover = this.add.container(0, 0, [back, this.add.image(0, 0, 'star').setScale(0.7)]).setVisible(false);
+        c.add(cover);
+        this.covers.push(cover);
+      }
       this.layer.add(c);
       this.choiceViews.push(c);
     });
   }
 
   private drawChoice(c: Phaser.GameObjects.Container, choice: Choice, k = 1): void {
-    if (choice.kind === 'vehicle' || choice.kind === 'thing') {
+    if (choice.kind === 'thing' && choice.quarter !== undefined) {
+      const src = this.textures.get(choice.key).getSourceImage();
+      const s = Math.min(370 / src.width, 330 / src.height) * k;
+      const [w, h] = [(src.width * s) / 2, (src.height * s) / 2];
+      const edge = this.add.graphics();
+      edge.lineStyle(4, 0xf9a8d4).strokeRect(-w / 2, -h / 2, w, h);
+      c.add([this.quarterImage(choice.key, choice.quarter, 0, 0, s), edge]);
+    } else if (choice.kind === 'vehicle' || choice.kind === 'thing') {
       const key = choice.kind === 'vehicle' ? coloredVehicle(this, choice.vehicle, choice.color) : choice.key;
       const base = choice.kind === 'thing' && BUILDINGS.includes(choice.key) ? 1.5 : 1.8;
       const img = this.add.image(0, 10 * k, key);
@@ -711,7 +850,11 @@ export class MissionScene extends Phaser.Scene {
   }
 
   private onChoice(i: number): void {
-    if (this.busy) return;
+    if (this.busy || this.hold) return;
+    if (this.question.seq) {
+      this.onSeqChoice(i, this.question.seq);
+      return;
+    }
     if (this.question.pair) {
       this.onPairChoice(i);
       return;
@@ -741,6 +884,72 @@ export class MissionScene extends Phaser.Scene {
   }
 
   /**
+   * 順番にさわる問題（おおきさくらべ・おとあての5段目）：合っていれば番号がつく。
+   * 2回まちがえると、つぎにさわる物が光る
+   */
+  private onSeqChoice(i: number, seq: number[]): void {
+    if (seq.indexOf(i) >= 0 && seq.indexOf(i) < this.seqDone) return; // もう さわった物
+    const view = this.choiceViews[i];
+    const showNext = () => {
+      const next = this.choiceViews[seq[this.seqDone]];
+      this.tweens.killTweensOf(next);
+      next.setScale(1).setAngle(0);
+      this.tweens.add({ targets: next, scale: 1.08, duration: 380, yoyo: true, repeat: -1 });
+    };
+    if (i !== seq[this.seqDone]) {
+      this.attempts++;
+      this.wiggle(view);
+      sfx.soft();
+      if (this.attempts === 1) say('おしいね。もういちど');
+      else {
+        say('つぎは これだよ');
+        showNext();
+      }
+      return;
+    }
+    this.seqDone++;
+    const badge = this.add.container(-view.width / 2 + 22, -view.height / 2 + 22, [
+      this.add.circle(0, 0, 28, 0xf97316).setStrokeStyle(5, 0xffffff),
+      this.add
+        .text(0, 0, String(this.seqDone), { fontFamily: 'sans-serif', fontSize: '36px', color: '#ffffff', fontStyle: 'bold' })
+        .setOrigin(0.5),
+    ]);
+    view.add(badge);
+    if (this.seqDone === seq.length) {
+      this.succeed(seq.map((k) => this.choiceViews[k]));
+      return;
+    }
+    sfx.select();
+    this.bounceView(view);
+    say(String(this.seqDone));
+    if (this.attempts >= 2) showNext();
+  }
+
+  /** おぼえてめくる：wait ミリ秒 絵を見せたら、うらがえして words を言う */
+  private hideAfterLook(wait: number, words: string): void {
+    this.hold = true;
+    const asked = this.question;
+    this.time.delayedCall(wait, () => {
+      if (this.question !== asked || this.busy) return;
+      this.covers.forEach((_, i) => i !== this.pairFirst && this.cover(i, true));
+      sfx.rotate();
+      say(words);
+      this.hold = false;
+    });
+  }
+
+  /** うらの面を かぶせる・はずす（幅がのび縮みして、めくれたように見せる） */
+  private cover(i: number, on: boolean): void {
+    const c = this.covers[i];
+    if (!c || c.visible === on) return;
+    this.tweens.killTweensOf(c);
+    if (on) {
+      c.setVisible(true).setScale(0, 1);
+      this.tweens.add({ targets: c, scaleX: 1, duration: 200 });
+    } else this.tweens.add({ targets: c, scaleX: 0, duration: 200, onComplete: () => c.setVisible(false) });
+  }
+
+  /**
    * ペアさがし：同じ絵の1まいめを選ぶと黄色い枠がつき、2まいめを選ぶと正解。
    * ペアでない絵を選んだら「おしいね」。2回まちがえると、ペアの2まいが光る
    */
@@ -748,6 +957,7 @@ export class MissionScene extends Phaser.Scene {
     const [a, b] = this.question.pair!;
     const view = this.choiceViews[i];
     if (this.pairFirst === i) return;
+    this.cover(i, false);
     if ((i === a || i === b) && this.pairFirst === null) {
       this.pairFirst = i;
       sfx.select();
@@ -767,10 +977,16 @@ export class MissionScene extends Phaser.Scene {
     this.attempts++;
     this.wiggle(view);
     sfx.soft();
-    if (this.attempts === 1) {
+    if (this.attempts === 1 && this.question.flip) {
+      // もう一度ぜんぶ見せてから、うらがえす
+      say('おしいね。もういちど みせるよ');
+      this.covers.forEach((_, k) => this.cover(k, false));
+      this.hideAfterLook(4500, 'おなじ えは どれと どれかな？');
+    } else if (this.attempts === 1) {
       say('おしいね。もういちど');
     } else {
       say('これと これだよ');
+      this.covers.forEach((_, k) => this.cover(k, false));
       for (const k of [a, b]) this.tweens.add({ targets: this.choiceViews[k], scale: 1.08, duration: 380, yoyo: true, repeat: -1 });
     }
   }
@@ -784,6 +1000,7 @@ export class MissionScene extends Phaser.Scene {
   /** 正解したとき：ほめて、星を1つためて、次の問題へ */
   private succeed(views: Phaser.GameObjects.Container[]): void {
     this.busy = true;
+    this.soundTimer?.remove();
     learnWords(this.question, this.attempts === 0);
     this.start.onAnswer(this.question.type, this.attempts === 0, this.level);
     for (const view of views) {
@@ -814,6 +1031,7 @@ export class MissionScene extends Phaser.Scene {
   private clearMission(): void {
     this.layer.removeAll(true);
     this.choiceViews = [];
+    this.road = null;
     const big = this.add.image(640, 230, 'star').setScale(0.2);
     this.layer.add(big);
     this.tweens.add({ targets: big, scale: 2.2, angle: 360, duration: 700, ease: 'Back.easeOut' });
