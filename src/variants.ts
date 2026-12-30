@@ -15,6 +15,7 @@ export interface Variant {
   look: string; // 見分けるための目印（保護者の確認用）
   checked: boolean; // 保護者が「分かる」と確認したか
   flies?: boolean; // 空を飛ぶ乗り物。空港ができるまでは、プレゼントに出さない
+  sails?: boolean; // 川を走る船。ふなつきばを置くまでは、プレゼントに出さない
 }
 
 export const FAMILY_NAME: Record<Family, string> = {
@@ -81,7 +82,7 @@ export const VARIANTS: Variant[] = [
     look: '赤い車体が2つ つながっている。タイヤではなくキャタピラで走る',
     checked: true,
   },
-  { key: 'v-fireboat', name: 'しょうぼうてい', label: '消防艇', family: 'fire', look: '赤い船体の船。上の放水銃から水を出している', checked: true },
+  { key: 'v-fireboat', name: 'しょうぼうてい', label: '消防艇', family: 'fire', look: '赤い船体の船。上の放水銃から水を出している', checked: true, sails: true },
 
   // ── パトカーのなかま
   { key: 'police', name: 'パトカー', label: 'パトカー', family: 'police', look: 'いまのパトカー。上が白、下が黒、屋根に赤いランプ', checked: true },
@@ -92,7 +93,7 @@ export const VARIANTS: Variant[] = [
   { key: 'v-k9', name: 'けいさつけん ゆそうしゃ', label: '警察犬輸送車', family: 'police', look: '白黒のワゴン。後ろの窓から警察犬の顔、横に足あとのしるし、屋根に赤いランプ', checked: true },
   { key: 'v-riotbus', name: 'おおがた ゆそうしゃ', label: '大型輸送車', family: 'police', look: '警察官をたくさん運ぶ紺色の大きなバス、白い帯、窓に金あみ', checked: true },
   { key: 'v-policetow', name: 'けいさつの レッカーしゃ', label: '警察のレッカー車', family: 'police', look: '白黒のトラック。後ろのクレーンのフックで車をつって運ぶ。屋根に赤いランプ', checked: true },
-  { key: 'v-keibitei', name: 'けいびてい', label: '警備艇', family: 'police', look: '白い船に紺の帯。操舵室の上に赤いランプ。川を走る警察の船', checked: true },
+  { key: 'v-keibitei', name: 'けいびてい', label: '警備艇', family: 'police', look: '白い船に紺の帯。操舵室の上に赤いランプ。川を走る警察の船', checked: true, sails: true },
   { key: 'v-policeheli', name: 'けいさつヘリコプター', label: '警察ヘリコプター', family: 'police', look: '白いヘリコプターに青い帯、おなかにサーチライト', checked: true, flies: true },
 
   // ── バスのなかま（会社の色やマークはまねず、オリジナルの色にする）

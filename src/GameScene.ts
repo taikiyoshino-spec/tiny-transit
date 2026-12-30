@@ -4386,7 +4386,8 @@ export class GameScene extends Phaser.Scene {
   /**
    * きょうのプレゼント（3つめの問題をクリアしたときにもらう）。
    * いちばん最初は消防車と消防署。そのあとは、手に入れた なかま（消防車・パトカーなど）の まだ もらっていない車から、
-   * ランダムに1日1台。保護者が絵を確認した（checked）車だけを出す（空を飛ぶ flies は、空港ができるまで出さない）。出せる車がなければ null（ふつうのカードを選ぶ）
+   * ランダムに1日1台。保護者が絵を確認した（checked）車だけを出す（空を飛ぶ flies は、空港ができるまで出さない。船 sails は、ふなつきばを置くまで出さない）。
+   * ふなつきばを置いて はじめてのプレゼントは「ふね」。出せる車がなければ null（ふつうのカードを選ぶ）
    */
   private todaysPresent(): { present: Present; take: () => void } | null {
     if (!this.families.fire) {
@@ -4403,8 +4404,17 @@ export class GameScene extends Phaser.Scene {
         },
       };
     }
+    const port = this.tiles.some((t) => t.building === 'pier');
+    if (port && !this.owned.includes('boat')) {
+      return {
+        present: { items: [{ kind: 'boat', tex: 'boat', name: nameOf('boat') }], words: 'ふなつきばに ふねが きたよ！ かわに おいてね' },
+        take: () => {
+          this.owned.push('boat');
+        },
+      };
+    }
     const fams = Object.keys(this.families) as Family[];
-    const left = VARIANTS.filter((v) => fams.includes(v.family) && v.checked && !v.flies && v.key !== v.family && !this.owned.includes(v.key));
+    const left = VARIANTS.filter((v) => fams.includes(v.family) && v.checked && !v.flies && (port || !v.sails) && v.key !== v.family && !this.owned.includes(v.key));
     // 動物園をもらっていれば、まだいない動物も候補（動物園も1つの なかまとして数える）
     const animals = this.families.zoo ? ANIMALS.filter((a) => a.checked && !this.owned.includes(a.key)) : [];
     const groups: Family[] = [...new Set(left.map((v) => v.family))];
@@ -4432,7 +4442,7 @@ export class GameScene extends Phaser.Scene {
     return {
       present: {
         items: [{ kind: kindOfSkin(next.key), skin: next.key, tex: next.key, name: next.name }],
-        words: `${next.name}！ ${FAMILY_NAME[next.family]}だよ。まちに おいてね`,
+        words: `${next.name}！ ${FAMILY_NAME[next.family]}だよ。${next.sails ? 'かわに' : 'まちに'} おいてね`,
       },
       take: () => {
         this.owned.push(next.key);
