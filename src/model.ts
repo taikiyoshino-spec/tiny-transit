@@ -568,7 +568,6 @@ export function rollMerge(base: MergeBase, tiles: Tile[], hand: HandCard[]): str
 /** 重ねられないときに、わけを言うことば（同じ なかまの建物でないときは null） */
 export function mergeHint(kind: CardKind, tile: Tile, skin?: string): string | null {
   if (tile.off || !isMergeBase(kind) || tile.building !== kind || canMerge(kind, tile, skin)) return null;
-  if (skin && skin === tile.look) return 'もう いちばん おおきいよ';
   return 'おなじ ものを かさねてね';
 }
 
@@ -580,10 +579,25 @@ const OLD_LOOKS: Partial<Record<MergeBase, [string, string]>> = {
   parking: ['m-multistory-1', 'm-multistory-2'],
 };
 
+/**
+ * もう大きい物があるのに、同じ種類がもう1つあって重ねられないとき、片方を もとの物に分ける。
+ * 分けてできる数（大きい物は4つ、小さい物は2つ）。分けるときでなければ 0
+ */
+export function splitCount(kind: CardKind, tile: Tile, skin?: string): number {
+  if (tile.off || !isMergeBase(kind) || tile.building !== kind || !skin || !tile.look) return 0;
+  if (buildingOf(skin) !== buildingOf(tile.look) || !(isBig(skin) || isBig(tile.look))) return 0;
+  return isBig(skin) && isBig(tile.look) ? 4 : 2;
+}
+
+/** 同じ種類がもう大きくなっているとき、もう1つを n こ（2か4）に分けたことを言うことば */
+export const splitWords = (base: MergeBase, n: number): string =>
+  `おなじ ものが あったから、${CARD_INFO[base].name}が ${n === 4 ? (base === 'tree' ? 'よんほん' : 'よっつ') : base === 'tree' ? 'にほん' : 'ふたつ'} もどってきたよ！`;
+
 /** kind の建物（skin は、重ねてできた物のとき）を、このマスの建物に重ねてパワーアップできるか */
 export function canMerge(kind: CardKind, tile: Tile, skin?: string): boolean {
   // おみせ・おうちなどは、同じ物どうし（ふつうの物どうしか、同じ種類の まだ大きくない物どうし）だけ
-  if (isMergeBase(kind)) return !tile.off && tile.building === kind && (tile.look ?? null) === (skin ?? null) && !(skin && isBig(skin));
+  if (splitCount(kind, tile, skin)) return true;
+  if (isMergeBase(kind)) return !tile.off && tile.building === kind && (tile.look ?? null) === (skin ?? null);
   // 動物園・畑の物は重ねない（動物や野菜は、となりに並べて広げる）
   if (kind === 'zoo' || kind === 'animal' || kind === 'barn' || kind === 'feedstore' || kind === 'crop') return false;
   return !tile.off && tile.building !== null && tile.building === kind && levelOf(tile) < MAX_BUILDING_LEVEL;

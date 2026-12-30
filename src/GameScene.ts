@@ -29,6 +29,8 @@ import {
   isMergeBase,
   mergeHint,
   rollMerge,
+  splitCount,
+  splitWords,
   levelOf,
   MAX_BUILDING_LEVEL,
   MAX_VEHICLES,
@@ -950,12 +952,15 @@ export class GameScene extends Phaser.Scene {
     }
 
     const track = trackOf(card.kind);
+    const split = splitCount(card.kind, tile, card.skin);
     if (isResponder(card.kind) && canPark(tile, card.kind)) {
       this.park(x, y, card.skin ?? card.kind);
     } else if (card.kind === 'car' && canParkHome(tile)) {
       this.parkHome(x, y);
     } else if (canMerge(card.kind, tile, card.skin)) {
-      if (isMergeBase(card.kind)) this.transform(x, y);
+      // 分けるときは、このカードを使ったあとで（下の splitInto）
+      if (split) sfx.pop();
+      else if (isMergeBase(card.kind)) this.transform(x, y);
       else this.powerUp(x, y, 1);
     } else if (isVehicle(card.kind)) {
       this.spawnVehicle(card.kind, x, y, true, false, card.skin);
@@ -1002,6 +1007,7 @@ export class GameScene extends Phaser.Scene {
       this.renderCard(slot, false);
       if (this.selected === slot) this.select(slot, false);
     }
+    if (split) this.splitInto(x, y, card.kind as MergeBase, card.skin!, split);
     this.refreshCards();
     this.save();
     return true;
@@ -2231,10 +2237,42 @@ export class GameScene extends Phaser.Scene {
       if (t.homeCar) this.hand = returnToStock(this.hand, 'car');
       else t.homeCar = true;
     }
-    if (isMergeBase(m.building!)) {
+    const split = splitCount(m.building!, t, m.look);
+    if (split) this.splitInto(x, y, m.building as MergeBase, m.look!, split);
+    else if (isMergeBase(m.building!)) {
       this.transform(x, y);
       this.renderAllCards();
     } else this.powerUp(x, y, m.level ?? 1);
+  }
+
+  /** もう大きい物があるところに同じ種類を重ねた。大きいほうを残して、もう1つは n こ の もとのカードに分ける */
+  private splitInto(x: number, y: number, base: MergeBase, look: string, n: number): void {
+    const t = this.tiles[idx(x, y)];
+    if (isBig(look)) t.look = look;
+    for (let k = 0; k < n; k++) this.hand = returnToStock(this.hand, base);
+    this.page = 0;
+    this.select(null, false);
+    this.redrawMap();
+    this.renderAllCards();
+    this.sparkle(x, y);
+    // もとの物が ぽんぽんと とび出して、カードへ飛んでいく
+    const from = this.toScreen(center(x, y));
+    for (let k = 0; k < n; k++) {
+      const img = this.inLayer('top', () => this.add.image(from.x, from.y - 10, base).setDepth(1950).setScale(0.2));
+      this.tweens.chain({
+        targets: img,
+        tweens: [
+          { x: from.x + (k - (n - 1) / 2) * 84, y: from.y - 95, scale: 0.85, duration: 380, delay: k * 90, ease: 'Back.easeOut' },
+          { x: CARD_X, y: cardY(0), scale: 0.4, alpha: 0.3, duration: 480, delay: 850, ease: 'Cubic.easeIn' },
+        ],
+        onComplete: () => {
+          img.destroy();
+          if (k === n - 1) this.renderCard(0, true);
+        },
+      });
+    }
+    sfx.correct();
+    say(splitWords(base, n), true);
   }
 
   /** (x, y) の おみせ・おうちなどに、同じ物を重ねた。1回目は お楽しみの種類に、2回目は大きくなる */

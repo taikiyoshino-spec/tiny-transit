@@ -5,7 +5,7 @@
 // GameScene の、名前の入ることば（〇〇 しゅつどう！ など）は、ここに同じ形で書いてある。
 // ことばを変えたら、ここも合わせて直す。
 
-import { CARD_INFO, skinName, type CardKind } from './model';
+import { CARD_INFO, skinName, splitWords, type CardKind } from './model';
 import { MAX_LEVELS, PRAISE, makeQuestion, type MissionType } from './missions';
 import { splitSentences } from './sound';
 import { FAMILY_NAME, VARIANTS } from './variants';
@@ -110,6 +110,8 @@ export function collectPhrases(): { ja: string[]; en: string[] } {
     addJa(`${b.name}を ふたつ かさねると、おおきくなるよ`);
     addJa(`${name(b.base)}を ふたつ かさねて みてね`);
   }
+
+  for (const base of new Set(BUILDINGS.map((b) => b.base))) for (const n of [2, 4]) addJa(splitWords(base, n));
 
   // 歩いている人
   for (const c of CARRY) if (c.key !== 'k-bag') addJa(`${c.name}を かったよ`);
