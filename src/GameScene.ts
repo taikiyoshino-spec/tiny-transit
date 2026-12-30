@@ -83,7 +83,7 @@ import {
   type Tile,
   type VehicleKind,
 } from './model';
-import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, drawZebra, iconKey, makeTextures } from './textures';
+import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, drawZebra, carryKey, iconKey, makeTextures } from './textures';
 import { say as rawSay, sayBoth, sfx as rawSfx } from './sound';
 import { BUILDINGS, buildingOf, isBig, lookName, makeBuildingTextures, type MergeBase } from './buildings';
 import { makePeopleTextures } from './people';
@@ -771,7 +771,7 @@ export class GameScene extends Phaser.Scene {
       if (!this.hasValidTile(card)) return;
       this.dragging = true;
       this.select(slot);
-      this.ghost = this.inLayer('top', () => this.add.image(p.x, p.y, iconKey(card.skin ?? card.kind)).setDepth(2000).setAlpha(0.85).setScale(0.9));
+      this.ghost = this.inLayer('top', () => this.add.image(p.x, p.y, carryKey(card.skin ?? card.kind)).setDepth(2000).setAlpha(0.85).setScale(0.9));
       // 動物や野菜の絵は大きく描いてあるので、1マスくらいに そろえる
       this.ghost.setScale(Math.min(0.9, 110 / this.ghost.width));
       if (trackOf(card.kind)) this.ghost.angle = card.rot * 90;

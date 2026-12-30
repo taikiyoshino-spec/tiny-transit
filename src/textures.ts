@@ -458,6 +458,13 @@ export function makeTextures(scene: Phaser.Scene): void {
 
   // 船着場：川の側に木の桟橋、反対側に小屋と2台分の駐車場。川の向きごとに描く
   for (const side of ['e', 'w', 's', 'n'] as const) bake(scene, `pier-${side}`, TILE, TILE, (g) => drawPier(g, side));
+  // カード用：桟橋の向こうに川も描いて、川のとなりに置く物だと分かるようにする
+  bake(scene, 'icon-pier', TILE + 50, TILE, (g) => {
+    drawPier(g, 'e');
+    g.fillStyle(COLOR.water).fillRect(TILE, 0, 50, TILE);
+    g.fillStyle(COLOR.wave);
+    for (const [x, y] of [[8, 16], [20, 40], [6, 64], [22, 88]]) g.fillRoundedRect(TILE + x, y, 22, 5, 2.5);
+  });
 
   // ── カード用の道・線路の絵（地図と同じ描き方）
   const icon = (key: string, draw: (g: G) => void) =>
@@ -753,9 +760,12 @@ export const PIER_LAYOUT = {
 /** お客さんの服の色 */
 export const RIDER_COLORS = [0xef4444, 0x3b82f6, 0x22c55e, 0xf59e0b, 0xa855f7];
 
+/** 指で運んでいるときの絵。船着場は、置くマスの分だけ（川は入れない） */
+export const carryKey = (kind: string) => (kind === 'pier' ? 'pier-e' : iconKey(kind));
+
 export function iconKey(kind: string): string {
   if (kind === 'station') return 'station-h'; // 駅のカードは横向きの絵
-  if (kind === 'pier') return 'pier-e';
+  if (kind === 'pier') return 'icon-pier';
   if (kind === 'river') return 'icon-river';
   return ['road', 'roadCurve', 'roadTee', 'roadCross', 'rail', 'railCurve', 'railTee', 'roadBridge', 'railBridge'].includes(kind)
     ? `icon-${kind}`
