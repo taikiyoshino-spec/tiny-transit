@@ -2,6 +2,7 @@
 import Phaser from 'phaser';
 import { CARD_INFO, type CardKind, type Reward } from './model';
 import {
+  MAX_LEVELS,
   PRAISE,
   makeQuestion,
   type Choice,
@@ -127,10 +128,26 @@ export class MissionScene extends Phaser.Scene {
     const type = this.start.plan[this.qIndex];
     this.level = this.start.levelOf(type);
     this.question = makeQuestion(type, this.level);
+    this.showLevel(MAX_LEVELS[type]);
     this.buildPrompt(this.question);
     this.buildChoices(this.question);
     this.time.delayedCall(300, () => this.ask());
     if (this.question.flip) this.hideAfterLook(6000, 'おなじ えは どれと どれかな？');
+  }
+
+  /** いまの問題のレベル：スピーカーの右に「レベル 3」と、だんだん高くなる棒を出す */
+  private showLevel(max: number): void {
+    const g = this.add.graphics();
+    g.fillStyle(0xffffff).fillRoundedRect(158, 28, 236, 48, 24);
+    g.lineStyle(4, 0x93c5fd).strokeRoundedRect(158, 28, 236, 48, 24);
+    for (let i = 0; i < max; i++) {
+      const h = 10 + i * 5;
+      g.fillStyle(i < this.level ? 0xf59e0b : 0xe2e8f0).fillRoundedRect(296 + i * 16, 67 - h, 11, h, 3);
+    }
+    const text = this.add
+      .text(176, 52, `レベル ${this.level}`, { fontFamily: 'sans-serif', fontSize: '26px', color: '#334155', fontStyle: 'bold' })
+      .setOrigin(0, 0.5);
+    this.layer.add([g, text]);
   }
 
   private keyWords: Phaser.GameObjects.Text[] = []; // 英語の問題で、大きく出している色と乗り物の名前
