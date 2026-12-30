@@ -669,7 +669,7 @@ const FIRST_HAND: CardKind[] = ['road', 'roadCurve', 'rail', 'house', 'tree', 'c
 const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 // 問題のごほうびは、まちを作るものだけ。乗り物や、事件に使う建物は プレゼントや まちを広げたときにもらう
 const OTHER_WEIGHTS: Array<[CardKind, number]> = [
-  ['station', 2], ['house', 3], ['tree', 3], ['crossing', 2], ['shop', 3], ['restaurant', 3], ['parking', 3], ['pier', 1],
+  ['station', 2], ['house', 3], ['tree', 3], ['crossing', 2], ['shop', 3], ['restaurant', 3], ['parking', 3],
 ];
 /** ごほうびに出るカードか */
 export const isRewardKind = (kind: CardKind) => !!trackOf(kind) || OTHER_WEIGHTS.some(([k]) => k === kind);
@@ -713,7 +713,7 @@ const groupOf = (kind: CardKind): 'road' | 'rail' | 'place' =>
   ROAD_POOL.some(([k]) => k === kind) ? 'road' : RAIL_POOL.some(([k]) => k === kind) ? 'rail' : 'place';
 
 /**
- * ミッションのごほうびに並べる6つ：道が2つ、線路が2つ、建物など（えき・おうち・き・おみせ・レストラン・ちゅうしゃじょう・ふなつきば）が2つ。
+ * ミッションのごほうびに並べる6つ：道が2つ、線路が2つ、建物など（えき・おうち・き・おみせ・レストラン・ちゅうしゃじょう）が2つ。
  * この順（道・道・線路・線路・建物・建物）で返す。線路がまだないときは、1つめを まっすぐの線路にする。
  * need（事件を片づけるのに足りないカード）があれば、同じ なかまの1つと入れかえて必ず並べる。
  */
@@ -722,8 +722,6 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
   const hasRail = tiles.some((t) => t.rail);
   const skip = new Set<CardKind>();
   const boost = new Set<CardKind>();
-  // 船は ふなつきばを置いてから出るので、まだないうちは ふなつきばを出やすくする
-  if (!tiles.some((t) => t.building === 'pier')) boost.add('pier');
   // 踏切は、道と線路がどちらもできてから
   if (!tiles.some((t) => t.rail) || !tiles.some((t) => t.road)) skip.add('crossing');
   if (!tiles.some((t) => t.road)) {

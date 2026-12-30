@@ -5,7 +5,7 @@ import Phaser from 'phaser';
 
 type G = Phaser.GameObjects.Graphics;
 
-export type Family = 'ambulance' | 'fire' | 'police' | 'bus' | 'highway' | 'zoo' | 'farm'; // zoo は動物園（動物は animals.ts）、farm は畑（野菜は farm.ts）
+export type Family = 'ambulance' | 'fire' | 'police' | 'bus' | 'highway' | 'zoo' | 'farm' | 'port'; // zoo は動物園（動物は animals.ts）、farm は畑（野菜は farm.ts）、port は ふなつきば（消防艇・警備艇は、それぞれ fire・police の なかま）
 
 export interface Variant {
   key: string; // 絵のキー
@@ -26,6 +26,7 @@ export const FAMILY_NAME: Record<Family, string> = {
   highway: 'こうそくどうろの なかま',
   zoo: 'どうぶつえんの なかま',
   farm: 'はたけの なかま',
+  port: 'ふねの なかま',
 };
 
 export const VARIANTS: Variant[] = [

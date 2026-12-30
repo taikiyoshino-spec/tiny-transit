@@ -158,6 +158,7 @@ const FAMILY_STARTERS: Array<{ family: Family; items: StarterItem[]; words: stri
   { family: 'zoo', items: ['zootruck', 'feedstore', { kind: 'animal', skin: 'a-elephant' }, 'zoo'], words: 'どうぶつえんと ぞうと、えさの そうこと トラック！ まちに おいてね' },
   { family: 'farm', items: [{ kind: 'crop', skin: 'c-tomato' }, 'tractor', 'barn'], words: 'なやと トラクターと とまと！ まちに おいてね' },
   { family: 'ambulance', items: ['ambulance', 'hospital'], words: 'びょういんと きゅうきゅうしゃ！ まちに おいてね' },
+  { family: 'port', items: ['boat', 'pier'], words: 'ふなつきばと ふね！ ふなつきばは、かわの となりに おいてね' },
   { family: 'bus', items: ['bus', 'busstop'], words: 'バスていと バス！ まちに おいてね' },
 ];
 
@@ -4387,7 +4388,7 @@ export class GameScene extends Phaser.Scene {
    * きょうのプレゼント（3つめの問題をクリアしたときにもらう）。
    * いちばん最初は消防車と消防署。そのあとは、手に入れた なかま（消防車・パトカーなど）の まだ もらっていない車から、
    * ランダムに1日1台。保護者が絵を確認した（checked）車だけを出す（空を飛ぶ flies は、空港ができるまで出さない。船 sails は、ふなつきばを置くまで出さない）。
-   * ふなつきばを置いて はじめてのプレゼントは「ふね」。出せる車がなければ null（ふつうのカードを選ぶ）
+   * 出せる車がなければ null（ふつうのカードを選ぶ）
    */
   private todaysPresent(): { present: Present; take: () => void } | null {
     if (!this.families.fire) {
@@ -4405,14 +4406,6 @@ export class GameScene extends Phaser.Scene {
       };
     }
     const port = this.tiles.some((t) => t.building === 'pier');
-    if (port && !this.owned.includes('boat')) {
-      return {
-        present: { items: [{ kind: 'boat', tex: 'boat', name: nameOf('boat') }], words: 'ふなつきばに ふねが きたよ！ かわに おいてね' },
-        take: () => {
-          this.owned.push('boat');
-        },
-      };
-    }
     const fams = Object.keys(this.families) as Family[];
     const left = VARIANTS.filter((v) => fams.includes(v.family) && v.checked && !v.flies && (port || !v.sails) && v.key !== v.family && !this.owned.includes(v.key));
     // 動物園をもらっていれば、まだいない動物も候補（動物園も1つの なかまとして数える）
@@ -4462,7 +4455,7 @@ export class GameScene extends Phaser.Scene {
         items: [...starter.items]
           .reverse()
           .map((it) =>
-            typeof it === 'string' ? { kind: it, tex: it, name: nameOf(it) } : { kind: it.kind, skin: it.skin, tex: it.skin, name: skinName(it.skin) },
+            typeof it === 'string' ? { kind: it, tex: iconKey(it), name: nameOf(it) } : { kind: it.kind, skin: it.skin, tex: it.skin, name: skinName(it.skin) },
           ),
         words: starter.words,
       },
