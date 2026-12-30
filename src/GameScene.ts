@@ -87,6 +87,7 @@ import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece,
 import { say as rawSay, sayBoth, sfx as rawSfx } from './sound';
 import { BUILDINGS, buildingOf, isBig, lookName, makeBuildingTextures, type MergeBase } from './buildings';
 import { makePeopleTextures } from './people';
+import { hideWake, showWake } from './parentGate';
 import { STATION_NAMES, STATION_RISE, makeStationTextures } from './stations';
 import { makeKeeperTextures } from './keeper';
 import { Feeding } from './feeding';
@@ -172,8 +173,6 @@ const MISSIONS_PER_DAY = 3;
 const EVENING_CALL_MS = 180000;
 // 夕方の地図にかける、夕焼け色のこさ
 const DUSK_ALPHA = 0.26;
-// 保護者が月を長押しすると、もう一度遊べる（ミリ秒）
-const WAKE_HOLD_MS = 3000;
 // もどすボタンの下（左の「ひろげる」ボタンと重ならない高さ）
 const SUN = { x: 60, y: 218 };
 // 左の「ひろげる」ボタンと、星のボタンのあいだ。あと何個スタンプをためると まちを広げられるか
@@ -496,7 +495,6 @@ export class GameScene extends Phaser.Scene {
   private nightObjs: Phaser.GameObjects.GameObject[] = [];
   private sunGfx!: Phaser.GameObjects.Graphics;
   private sleepSaidAt = -99999;
-  private wakeHold: Phaser.Time.TimerEvent | null = null;
   private growHintSaid = false;
   private stamps = 0; // まちを広げるためのスタンプ（広げると GROW_STAMPS 個減る）
   private growGfx!: Phaser.GameObjects.Graphics;
@@ -667,7 +665,7 @@ export class GameScene extends Phaser.Scene {
     }
     if (this.sleeping) {
       this.press = null;
-      this.onSleepingDown(p);
+      this.onSleepingDown();
       return;
     }
     if (this.tapTask && !this.moving && this.selected === null && this.onTaskTap(p.x, p.y)) {
@@ -4324,7 +4322,7 @@ export class GameScene extends Phaser.Scene {
   private countMission(grew = false): void {
     this.missionsDone++;
     this.drawSunMeter();
-    // 3問めで1こ。月の長押しで もう一度朝にしたときも、また3問めでもらえる
+    // 3問めで1こ。保護者が もう一度朝にしたときも、また3問めでもらえる
     const stamped = this.missionsDone === MISSIONS_PER_DAY && this.addStamp();
     this.save();
     const words: string[] = [];
@@ -4578,6 +4576,7 @@ export class GameScene extends Phaser.Scene {
     this.closePicker();
     this.feeding.clear();
     this.sleeping = true;
+    showWake(() => this.wakeUp());
     // 夕焼けの空は、下で暗くなるのに合わせて消す
     const sky = animate ? this.duskSky : null;
     if (sky) this.duskSky = null;
@@ -4635,7 +4634,7 @@ export class GameScene extends Phaser.Scene {
 
     this.sleepAnimals(animate, keep);
 
-    // 星と、月の札（月を長押しすると朝になる。保護者用）
+    // 星と、月の札
     this.inLayer('ui', () => {
       for (let n = 0; n < 40; n++) {
         const star = keep(
@@ -4717,28 +4716,17 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  /** 眠ったまちをさわったとき。月（まんなかの札の左）を長押しすると朝になる */
-  private onSleepingDown(p: Phaser.Input.Pointer): void {
-    const onMoon = Phaser.Math.Distance.Between(p.x, p.y, 640 - 120, 360) <= 70;
-    if (onMoon) {
-      this.wakeHold?.remove();
-      this.wakeHold = this.time.delayedCall(WAKE_HOLD_MS, () => {
-        this.wakeHold = null;
-        if (p.isDown) this.wakeUp();
-      });
-      this.input.once('pointerup', () => {
-        this.wakeHold?.remove();
-        this.wakeHold = null;
-      });
-    }
+  /** 眠ったまちをさわったとき。何をしても朝にはならない（朝にするのは保護者用の問題だけ。parentGate.ts） */
+  private onSleepingDown(): void {
     if (this.time.now - this.sleepSaidAt > 4000) {
       this.sleepSaidAt = this.time.now;
       rawSay('みんな ねてるよ。また あしたね');
     }
   }
 
-  /** 朝になる（保護者が月を長押ししたときと、開いたまま次の日になったとき） */
+  /** 朝になる（保護者が保護者用の問題に答えたときと、開いたまま次の日になったとき） */
   private wakeUp(): void {
+    hideWake();
     for (const o of this.nightObjs) o.destroy();
     this.nightObjs = [];
     for (const v of this.vehicles) {

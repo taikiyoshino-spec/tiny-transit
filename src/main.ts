@@ -7,6 +7,7 @@ import { ZukanScene } from './ZukanScene';
 import { unlockAudio } from './sound';
 import { receiveSave, setupTransfer } from './transfer';
 import { setupStatus } from './status';
+import { setupParentGate } from './parentGate';
 
 // 長押しメニュー・ダブルタップ拡大・ピンチ拡大を止める
 document.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -17,6 +18,7 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 await receiveSave();
 setupTransfer();
 setupStatus();
+setupParentGate();
 
 const game = new Phaser.Game({
   type: Phaser.AUTO,

@@ -118,6 +118,87 @@ html.evening body {
   padding: 8px 16px;
 }
 
+/* 保護者用：眠ったまちを朝にする。子どもの目にとまらないよう、右下に小さく出す */
+#wake {
+  display: none;
+  position: fixed;
+  right: 4px;
+  bottom: 4px;
+  z-index: 5;
+  padding: 12px 14px;
+  border: 0;
+  background: none;
+  color: rgba(30, 41, 59, 0.7);
+  font: 12px sans-serif;
+}
+
+#wake.on {
+  display: block;
+}
+
+#start:not(.hidden) ~ #wake {
+  display: none;
+}
+
+#wake-box {
+  display: none;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 9;
+  gap: 24px;
+  padding: 20px 24px;
+  border-radius: 14px;
+  background: #f8fafc;
+  color: #1e293b;
+  font: 15px/1.5 sans-serif;
+  white-space: nowrap;
+}
+
+#wake-box.open {
+  display: flex;
+}
+
+.wk-left {
+  width: 250px;
+}
+
+.wk-left p {
+  margin: 4px 0;
+  color: #475569;
+}
+
+.wk-sum {
+  margin-top: 12px;
+  font-size: 34px;
+}
+
+.wk-left .wk-note {
+  min-height: 1.5em;
+  color: #9a3412;
+}
+
+.wk-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 64px);
+  gap: 8px;
+}
+
+#wake-box button {
+  min-height: 52px;
+  padding: 0 18px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #1e293b;
+  font: 18px sans-serif;
+}
+
+#wake-box .wk-pad button {
+  padding: 0;
+}
+
 /* 保護者用「もんだいの ようす」 */
 #status-box {
   display: none;
