@@ -31,6 +31,8 @@ import {
   rollMerge,
   splitCount,
   canFlood,
+  needsRoad,
+  nearRoad,
   splitWords,
   levelOf,
   MAX_BUILDING_LEVEL,
@@ -957,7 +959,7 @@ export class GameScene extends Phaser.Scene {
     if (track && t.ground === 'water' && track.shape !== 'straight') {
       say(track.layer === 'road' ? 'かわには まっすぐの どうろを おいてね' : 'かわには まっすぐの せんろを おいてね');
     }
-    if (card?.kind === 'animal') say(hintFor('animal', this.tiles, 0)!);
+    if (card && (card.kind === 'animal' || needsRoad(card.kind))) say(hintFor(card.kind, this.tiles, 0)!);
   }
 
   // ───────────────────────── 置く・回す・もどす
@@ -1147,6 +1149,7 @@ export class GameScene extends Phaser.Scene {
     if (m.vehicle?.kind === 'car' && canParkHome(tile)) return true;
     if (m.vehicle) return canPlace(m.vehicle.kind, tile, 0);
     if (m.gate) return canPlace('crossing', tile, 0);
+    if (m.building && needsRoad(m.building) && !nearRoad(this.tiles, idx(x, y))) return false;
     if (m.zoo) return canPlace(m.building!, tile, 0) && this.keepsZoo(m, idx(x, y)) && (m.building === 'zoo' || joinsZoo(this.tiles, idx(x, y)));
     if (m.building === 'pier') return canPlaceInTown('pier', this.tiles, tile, 0) || canMerge('pier', tile);
     if (m.building) return canPlace(m.building, tile, 0) || canMerge(m.building, tile, m.look);
@@ -1238,6 +1241,8 @@ export class GameScene extends Phaser.Scene {
       if (why) say(why);
       // 動物園がつながらない置き方のときは、わけを言う
       if (m.zoo && toCards) say('どうぶつえんが ばらばらに なっちゃうよ');
+      else if (m.building && needsRoad(m.building) && tile && !ok && canPlace(m.building, this.tiles[tile.i], 0) && tile.i !== idx(m.from.x, m.from.y) && !nearRoad(this.tiles, tile.i))
+        say('どうろの となりに おいてね');
       else if (m.zoo && tile && !ok && canPlace(m.building!, this.tiles[tile.i], 0) && tile.i !== idx(m.from.x, m.from.y))
         say(m.building === 'zoo' || splits ? 'どうぶつえんが ばらばらに なっちゃうよ' : 'どうぶつえんの となりに つなげてね');
     }

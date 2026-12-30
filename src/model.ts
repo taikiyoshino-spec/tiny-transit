@@ -257,6 +257,11 @@ export function nearWater(tiles: Tile[], i: number): boolean {
   });
 }
 
+/** 道路のとなりにだけ建てる物（動物園の入口と、えさの そうこ） */
+export const needsRoad = (kind: CardKind): boolean => kind === 'zoo' || kind === 'feedstore';
+/** i のマスの上下左右に道があるか */
+export const nearRoad = (tiles: Tile[], i: number): boolean => neighborsOf(tiles, i).some((n) => !!tiles[n].road);
+
 /** となりのマスの番号（世界の外と、まだ使えないマスは除く） */
 function neighborsOf(tiles: Tile[], i: number): number[] {
   const x = i % COLS;
@@ -626,6 +631,7 @@ export function canPlaceInTown(kind: CardKind, tiles: Tile[], tile: Tile, vehicl
   if (canMerge(kind, tile, skin)) return true;
   // 船着場は川のとなりに建てる
   if (kind === 'pier') return canPlace(kind, tile, vehicleCount) && nearWater(tiles, tiles.indexOf(tile));
+  if (needsRoad(kind)) return canPlace(kind, tile, vehicleCount) && nearRoad(tiles, tiles.indexOf(tile));
   // 動物は、動物園の入口からつなげて置く
   if (kind === 'animal') return canPlace(kind, tile, vehicleCount) && joinsZoo(tiles, tiles.indexOf(tile));
   if (isResponder(kind)) {
@@ -641,6 +647,7 @@ export function hintFor(kind: CardKind, tiles: Tile[], vehicleCount: number): st
   if (isVehicle(kind) && vehicleCount >= MAX_VEHICLES) return 'のりものが いっぱいだよ';
   if (isResponder(kind) && !hasStation(tiles, kind)) return `さきに ${CARD_INFO[STATION_OF[kind]].name}を おいてね`;
   if (kind === 'animal') return tiles.some((t) => t.building === 'zoo') ? 'どうぶつえんの となりに つなげてね' : 'さきに どうぶつえんの いりぐちを おいてね';
+  if (needsRoad(kind)) return tiles.some((t) => t.road) ? 'どうろの となりに おいてね' : 'さきに どうろを おいてね';
   if (kind === 'crossing') return 'どうろと せんろが まじわる ところに おいてね';
   if (kind === 'station' || kind === 'train') {
     if (!tiles.some((t) => t.rail)) return 'さきに せんろを おいてね';
