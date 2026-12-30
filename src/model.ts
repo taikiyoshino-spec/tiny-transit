@@ -84,7 +84,6 @@ export interface Tile {
   over?: Layer; // 古い保存データの名残（上を通るほうの種類）。読みこむときに deck に直す
   garage?: string[]; // 消防署・警察署の中に入っている乗り物の絵のキー（なかまの車も入る。消防署には救急車も入る）
   parked?: boolean; // 古い保存データの名残。読みこむときに garage に直す
-  dug?: boolean; // 川のカードで足した川（カードに戻せる）
   animal?: string; // 動物のマスにいる動物（絵のキー）
   crop?: string; // 畑のマスの野菜（絵のキー）
   cropDay?: string; // 植えた日（とったら、とった日）。ここからの日数で育つ
@@ -237,6 +236,12 @@ export function isVehicle(kind: CardKind): kind is VehicleKind {
 
 export function layerOf(kind: VehicleKind): Layer {
   return kind === 'train' ? 'rail' : 'road';
+}
+
+/** 「かわ」ボタンで、草のマスを川に変えられるか。まっすぐの道・線路は、そのまま橋になる */
+export function canFlood(tile: Tile): boolean {
+  if (tile.off || tile.ground !== 'grass' || tile.building || tile.deck || tile.gate) return false;
+  return (!tile.road || isStraight(tile.road)) && (!tile.rail || isStraight(tile.rail));
 }
 
 /** i のマスの上下左右に川があるか */
@@ -619,8 +624,8 @@ export const canParkHome = (tile: Tile) => tile.building === 'house' && !tile.ho
 export function canPlaceInTown(kind: CardKind, tiles: Tile[], tile: Tile, vehicleCount: number, mask?: number, skin?: string): boolean {
   if (kind === 'car' && canParkHome(tile)) return true;
   if (canMerge(kind, tile, skin)) return true;
-  // 川は今ある川につなげてのばす。船着場は川のとなりに建てる
-  if (kind === 'river' || kind === 'pier') return canPlace(kind, tile, vehicleCount) && nearWater(tiles, tiles.indexOf(tile));
+  // 船着場は川のとなりに建てる
+  if (kind === 'pier') return canPlace(kind, tile, vehicleCount) && nearWater(tiles, tiles.indexOf(tile));
   // 動物は、動物園の入口からつなげて置く
   if (kind === 'animal') return canPlace(kind, tile, vehicleCount) && joinsZoo(tiles, tiles.indexOf(tile));
   if (isResponder(kind)) {
@@ -642,7 +647,9 @@ export function hintFor(kind: CardKind, tiles: Tile[], vehicleCount: number): st
   }
   if (kind === 'station') return 'まっすぐの せんろに おいてね';
   if (kind === 'busstop') return tiles.some((t) => t.road) ? 'まっすぐの どうろに おいてね' : 'さきに どうろを おいてね';
-  if (kind === 'river') return 'いまある かわの となりに おいてね';
+  if (kind === 'pier' || kind === 'boat') {
+    if (!tiles.some((t) => !t.off && t.ground === 'water')) return 'うえの かわの ボタンで、かわを つくってね';
+  }
   if (kind === 'pier') return 'かわの となりの くさに おいてね';
   if (kind === 'boat') return 'かわに おいてね';
   if (kind === 'car' && tiles.some(canParkHome)) return null;
@@ -659,7 +666,7 @@ const OTHER_WEIGHTS: Array<[CardKind, number]> = [
   ['station', 2], ['house', 3], ['tree', 3], ['crossing', 2], ['shop', 3], ['restaurant', 3], ['parking', 3],
 ];
 /** ごほうびに出るカードか */
-export const isRewardKind = (kind: CardKind) => !!trackOf(kind) || kind === 'river' || OTHER_WEIGHTS.some(([k]) => k === kind);
+export const isRewardKind = (kind: CardKind) => !!trackOf(kind) || OTHER_WEIGHTS.some(([k]) => k === kind);
 
 export function makeCard(kind: CardKind): HandCard {
   return { kind, uses: CARD_INFO[kind].uses, rot: 0 };
@@ -695,12 +702,12 @@ export const REWARD_COUNT = 6;
 // ごほうびの なかま分け。並べるときは、道2つ・線路2つ・建物など2つにする
 const ROAD_POOL: Array<[CardKind, number]> = [['road', 3], ['roadCurve', 3], ['roadTee', 2], ['roadCross', 2]];
 const RAIL_POOL: Array<[CardKind, number]> = [['rail', 3], ['railCurve', 3], ['railTee', 2], ['crossing', 2]];
-const PLACE_POOL: Array<[CardKind, number]> = [...OTHER_WEIGHTS.filter(([k]) => k !== 'crossing'), ['river', 1]];
+const PLACE_POOL: Array<[CardKind, number]> = OTHER_WEIGHTS.filter(([k]) => k !== 'crossing');
 const groupOf = (kind: CardKind): 'road' | 'rail' | 'place' =>
   ROAD_POOL.some(([k]) => k === kind) ? 'road' : RAIL_POOL.some(([k]) => k === kind) ? 'rail' : 'place';
 
 /**
- * ミッションのごほうびに並べる6つ：道が2つ、線路が2つ、建物など（えき・おうち・き・おみせ・レストラン・ちゅうしゃじょう・かわ）が2つ。
+ * ミッションのごほうびに並べる6つ：道が2つ、線路が2つ、建物など（えき・おうち・き・おみせ・レストラン・ちゅうしゃじょう）が2つ。
  * この順（道・道・線路・線路・建物・建物）で返す。線路がまだないときは、1つめを まっすぐの線路にする。
  * need（事件を片づけるのに足りないカード）があれば、同じ なかまの1つと入れかえて必ず並べる。
  */
@@ -755,6 +762,7 @@ export function normalizeStock(hand: Array<HandCard | null>): HandCard[] {
   const out: HandCard[] = [];
   for (const card of hand) {
     if (!card || card.uses <= 0) continue;
+    if (card.kind === 'river') continue; // 川は「かわ」ボタンで いつでも作れるようになったので、前の版の川のカードは外す
     // 前の版の橋のカードは、まっすぐのカードに変える（川に置けば橋になる）
     const c = { ...card, kind: plainKind(card.kind) };
     const same = out.find((o) => sameCard(o, c));

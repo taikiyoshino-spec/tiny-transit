@@ -30,6 +30,7 @@ import {
   mergeHint,
   rollMerge,
   splitCount,
+  canFlood,
   splitWords,
   levelOf,
   MAX_BUILDING_LEVEL,
@@ -180,6 +181,9 @@ const ASK = { sleep: { x: 640, y: 372, w: 460, h: 270 }, back: { x: 356, y: 550,
 const STAMP_CARD = { x0: 150, step: 126, y: 345, r: 50, goalX: 1080, goalR: 84, btn: { x: 640, y: 572, w: 300, h: 88 } };
 // 「がったい ずかん」のボタン（地図の左上のふち）
 const BOOK = { x: 215, y: 22, w: 176, h: 40 };
+// 草と川を いつでも変えられるボタン（ずかんの右）。使わないまま しばらくたつと、しぜんに終わる
+const RIVER_BTN = { x: 405, y: 22, w: 176, h: 40 };
+const RIVER_IDLE_MS = 20000;
 /** きょうの日付。朝4時で次の日になる */
 const today = () => {
   const d = new Date(Date.now() - 4 * 3600 * 1000);
@@ -307,7 +311,7 @@ function gapToLine(p: { x: number; y: number }, l: { ax: number; ay: number; bx:
 }
 
 interface Press {
-  kind: 'card' | 'map' | 'undo' | 'mission' | 'pageUp' | 'pageDown' | 'arrow' | 'growMeter' | 'book';
+  kind: 'card' | 'map' | 'undo' | 'mission' | 'pageUp' | 'pageDown' | 'arrow' | 'growMeter' | 'book' | 'river';
   slot: number;
   dir?: Dir;
   x: number;
@@ -319,7 +323,6 @@ interface Moving {
   from: { x: number; y: number };
   before: string; // 持ち上げる前の状態（もどす用）
   vehicle?: Vehicle;
-  river?: boolean; // カードで足した川のマス
   building?: Exclude<Tile['building'], null>;
   garage?: string[]; // 動かしている消防署・警察署に入っていた乗り物
   homeCar?: boolean; // 動かしている おうちの車
@@ -374,6 +377,10 @@ export class GameScene extends Phaser.Scene {
   private glowGfx!: Phaser.GameObjects.Graphics;
   private returnGfx!: Phaser.GameObjects.Graphics; // 動かしている間、カード置き場を「もどせるよ」と光らせる
   private bookBtn!: Phaser.GameObjects.Container;
+  private riverBtn!: Phaser.GameObjects.Container;
+  private riverMode = false; // 「かわ」ボタンを押していて、地図をさわると草と川が変わる
+  private riverOffAt = 0;
+  private riverStroke: { to: 'water' | 'grass'; last: number; x: number; y: number } | null = null; // なぞっているあいだは、はじめのマスと同じほうへ変える
   private revealView: Phaser.GameObjects.Container | null = null; // 重ねて何になったかを見せている絵
   private undoBtn!: Phaser.GameObjects.Container;
   private buildingSprites = new Map<number, Phaser.GameObjects.Image>();
@@ -581,6 +588,7 @@ export class GameScene extends Phaser.Scene {
       this.createMissionButton();
       this.createPageButtons();
       this.createBookButton();
+      this.createRiverButton();
     });
     const r = regionOf(this.tiles);
     this.view = saved?.view ? { ...saved.view } : { x: r.x0, y: r.y0 };
@@ -607,6 +615,7 @@ export class GameScene extends Phaser.Scene {
     // 眠ったまちでは、乗り物も事件も止まる
     if (this.sleeping) return;
     this.tickEvening();
+    if (this.riverMode && !this.riverStroke && this.time.now > this.riverOffAt) this.setRiverMode(false);
     this.updateGates(dt);
     // さわるのを待っているとき：しばらくさわらなければ声で教える。おうちや病院がなくなったら先へ進む
     if (this.tapTask) {
@@ -682,6 +691,8 @@ export class GameScene extends Phaser.Scene {
       this.press = { kind: 'growMeter', slot: -1, x: p.x, y: p.y };
     } else if (this.hitBook(p.x, p.y)) {
       this.press = { kind: 'book', slot: -1, x: p.x, y: p.y };
+    } else if (this.hitRiverButton(p.x, p.y)) {
+      this.press = { kind: 'river', slot: -1, x: p.x, y: p.y };
     } else if (this.hitPageButton(p.x, p.y, PAGE_UP)) {
       this.press = { kind: 'pageUp', slot: -1, x: p.x, y: p.y };
     } else if (this.hitPageButton(p.x, p.y, PAGE_DOWN)) {
@@ -689,8 +700,12 @@ export class GameScene extends Phaser.Scene {
     } else {
       this.press = { kind: 'map', slot: -1, x: p.x, y: p.y };
       const tile = this.tileAt(p.x, p.y);
+      if (this.riverMode) {
+        if (tile) this.startRiverStroke(tile.i, p.x, p.y);
+        return;
+      }
       const card = this.selected !== null ? this.slotCard(this.selected) : null;
-      const paints = !!card && (!!trackOf(card.kind) || card.kind === 'river');
+      const paints = !!card && !!trackOf(card.kind);
       const canPaintHere =
         paints && !!tile && canPlaceInTown(card!.kind, this.tiles, this.tiles[tile.i], this.vehicles.length, cardMask(card!), card!.skin);
       // 置いてある物の上を押したときは、引っぱると動かせる（タップなら今までどおり回す・鳴らす）
@@ -698,7 +713,7 @@ export class GameScene extends Phaser.Scene {
         this.moveCandidate = true;
         return;
       }
-      // 道・線路・川のカードを選んでいるときは、地図をなぞると続けて置ける
+      // 道・線路のカードを選んでいるときは、地図をなぞると続けて置ける
       if (card && tile && paints) {
         this.painting = true;
         this.strokeSaved = false;
@@ -711,6 +726,11 @@ export class GameScene extends Phaser.Scene {
 
   private onMove(p: Phaser.Input.Pointer): void {
     if (!this.press || !p.isDown) return;
+
+    if (this.riverStroke) {
+      this.moveRiverStroke(p.x, p.y);
+      return;
+    }
 
     if (this.painting) {
       // 指が速く動いても間のマスを飛ばさないよう、前の位置から細かくたどる
@@ -774,6 +794,10 @@ export class GameScene extends Phaser.Scene {
     this.moveCandidate = false;
     if (!press) return;
 
+    if (this.riverStroke) {
+      this.riverStroke = null;
+      return;
+    }
     if (this.moving) {
       this.finishMove(p.x, p.y);
       return;
@@ -814,9 +838,11 @@ export class GameScene extends Phaser.Scene {
       if (this.hitGrowMeter(p.x, p.y)) this.onGrowMeter();
     } else if (press.kind === 'book') {
       if (this.hitBook(p.x, p.y)) this.openBook();
+    } else if (press.kind === 'river') {
+      if (this.hitRiverButton(p.x, p.y)) this.onRiverButton();
     } else if (press.kind === 'arrow') {
       if (press.dir && this.arrowAt(p.x, p.y) === press.dir) this.onArrow(press.dir);
-    } else {
+    } else if (!this.riverMode) {
       this.onMapTap(p.x, p.y);
     }
   }
@@ -970,9 +996,6 @@ export class GameScene extends Phaser.Scene {
       if (track) {
         tile[track.layer] = cardMask(card);
         if (tile.ground === 'water') say('はしに なったよ');
-      } else if (card.kind === 'river') {
-        tile.ground = 'water';
-        tile.dug = true;
       } else if (card.kind === 'crossing') tile.gate = true;
       else tile.building = card.kind as Tile['building'];
       if (isMergeBase(card.kind)) tile.look = card.skin;
@@ -1036,14 +1059,7 @@ export class GameScene extends Phaser.Scene {
     if (!tile) return false;
     const t = this.tiles[tile.i];
     if (this.incidents.has(tile.i)) return false;
-    return !!(t.building || t.gate || t.road || t.rail || this.liftableRiver(tile.i));
-  }
-
-  /** カードで足した川で、橋も船もないマスなら、持ち上げてカードに戻せる */
-  private liftableRiver(i: number): boolean {
-    const t = this.tiles[i];
-    if (!t.dug || t.ground !== 'water' || t.road || t.rail) return false;
-    return !this.vehicles.some((v) => v.kind === 'boat' && idx(v.x, v.y) === i);
+    return !!(t.building || t.gate || t.road || t.rail);
   }
 
   private startMove(px: number, py: number): void {
@@ -1063,10 +1079,6 @@ export class GameScene extends Phaser.Scene {
       if (t.gate) {
         this.moving = { from, before, gate: true, ghost: this.inLayer('top', () => this.add.image(c.x, c.y, 'crossing')) };
         t.gate = false;
-      } else if (this.liftableRiver(tile.i)) {
-        this.moving = { from, before, river: true, ghost: this.inLayer('top', () => this.add.image(c.x, c.y, 'icon-river')) };
-        t.ground = 'grass';
-        t.dug = undefined;
       } else if (t.building) {
         const key = this.buildingSprites.get(tile.i)?.texture.key ?? t.building;
         this.moving = {
@@ -1135,7 +1147,6 @@ export class GameScene extends Phaser.Scene {
     if (m.vehicle?.kind === 'car' && canParkHome(tile)) return true;
     if (m.vehicle) return canPlace(m.vehicle.kind, tile, 0);
     if (m.gate) return canPlace('crossing', tile, 0);
-    if (m.river) return canPlaceInTown('river', this.tiles, tile, 0);
     if (m.zoo) return canPlace(m.building!, tile, 0) && this.keepsZoo(m, idx(x, y)) && (m.building === 'zoo' || joinsZoo(this.tiles, idx(x, y)));
     if (m.building === 'pier') return canPlaceInTown('pier', this.tiles, tile, 0) || canMerge('pier', tile);
     if (m.building) return canPlace(m.building, tile, 0) || canMerge(m.building, tile, m.look);
@@ -1203,10 +1214,6 @@ export class GameScene extends Phaser.Scene {
       destTile.cropDay = m.cropDay;
     }
     if (m.gate) destTile.gate = true;
-    if (m.river) {
-      destTile.ground = 'water';
-      destTile.dug = true;
-    }
     if (m.track) {
       // 立体交差の橋は、道・線路をまたぐところなら上の段に、ほかの場所なら ふつうの道・線路になる
       if (m.track.deck && destTile.ground !== 'water' && canPlace(m.track.kind, destTile, 0, m.track.mask)) destTile.deck = { layer: m.track.layer, mask: m.track.mask };
@@ -1249,7 +1256,6 @@ export class GameScene extends Phaser.Scene {
     };
     if (m.vehicle) takeVehicle(m.vehicle);
     if (m.gate) back.push({ kind: 'crossing', rot: 0 });
-    if (m.river) back.push({ kind: 'river', rot: 0 });
     if (m.building) {
       back.push({ kind: m.building, rot: 0, skin: m.animal ?? m.crop ?? m.look });
       // パワーアップした建物は、重ねた数だけカードに戻る（おみせ・おうちなどは、できた物のまま1枚のカードになる）
@@ -1332,6 +1338,7 @@ export class GameScene extends Phaser.Scene {
       sfx.soft();
       return;
     }
+    const river = this.riverMode;
     const data = JSON.parse(raw) as SaveData;
     const count = (tiles: Tile[], hand: Array<HandCard | null>, look: string) =>
       tiles.filter((t) => t.look === look).length + hand.reduce((s, c) => s + (c?.skin === look ? c.uses : 0), 0);
@@ -1352,6 +1359,7 @@ export class GameScene extends Phaser.Scene {
     this.refreshCards();
     this.undoBtn.setAlpha(this.history.length ? 1 : 0.4);
     this.bounce(this.undoBtn);
+    if (river) this.setRiverMode(true);
     sfx.undo();
     this.save();
   }
@@ -1588,10 +1596,16 @@ export class GameScene extends Phaser.Scene {
       v.wait -= dt;
       return;
     }
-    // 川が足されたり、カードに戻されたりしたら、走り直す
+    // 川が足されたり、草に変わったりしたら、走り直す
     const here = this.waterMask(v.x, v.y);
     if (this.tiles[idx(v.x, v.y)].ground !== 'water') return;
-    if (here && !(here & bit(v.ex)) && !(here & bit(v.ent))) this.pickPath(v, false);
+    // 1マスだけの池では、岸にはみ出さないように まんなかで浮かんでいる
+    if (!here) {
+      v.t = 0.5;
+      this.positionVehicle(v);
+      return;
+    }
+    if (!(here & bit(v.ex)) && !(here & bit(v.ent))) this.pickPath(v, false);
     const before = v.t;
     v.t += SPEED.boat * dt;
     if (!v.stopped && before < 0.5 && v.t >= 0.5) {
@@ -1926,6 +1940,7 @@ export class GameScene extends Phaser.Scene {
 
   private selectBody(slot: number | null, withSound: boolean): void {
     const prev = this.selected;
+    this.setRiverMode(false);
     this.selected = slot;
     this.cards.forEach((c, i) => {
       const on = i === slot;
@@ -1993,6 +2008,16 @@ export class GameScene extends Phaser.Scene {
       const r = this.returnGfx;
       r.fillStyle(0xfff59d, 0.3).fillRoundedRect(RETURN_X + 6, 70, 1280 - RETURN_X - 12, 590, 20);
       r.lineStyle(6, 0xfacc15).strokeRoundedRect(RETURN_X + 6, 70, 1280 - RETURN_X - 12, 590, 20);
+    }
+    if (this.riverMode) {
+      // 川に変えられる草は水色のふち、草に戻せる川は緑のふち
+      this.tiles.forEach((t, i) => {
+        if (t.off || !(t.ground === 'water' || canFlood(t))) return;
+        const px = MAP_X + (i % COLS) * TILE;
+        const py = MAP_Y + Math.floor(i / COLS) * TILE;
+        g.lineStyle(4, t.ground === 'water' ? 0xbbf7d0 : 0x38bdf8).strokeRoundedRect(px + 8, py + 8, TILE - 16, TILE - 16, 14);
+      });
+      return;
     }
     let ok: (t: Tile, i: number) => boolean;
     if (moving) {
@@ -2377,6 +2402,126 @@ export class GameScene extends Phaser.Scene {
     g.fillStyle(0xfcd34d).fillRect(-66, -8, 13, 3).fillRect(-66, -1, 13, 3).fillRect(-45, -8, 13, 3).fillRect(-45, -1, 13, 3);
     const word = this.add.text(28, 0, 'ずかん', { fontFamily: 'sans-serif', fontSize: '26px', color: '#92400e', fontStyle: 'bold' }).setOrigin(0.5);
     this.bookBtn = this.add.container(BOOK.x, BOOK.y, [g, word]).setDepth(1000);
+  }
+
+  // ───────────────────────── かわ（草と川を変える）
+
+  private createRiverButton(): void {
+    this.riverBtn = this.add.container(RIVER_BTN.x, RIVER_BTN.y).setDepth(1000);
+    this.drawRiverButton();
+  }
+
+  private drawRiverButton(): void {
+    const { w, h } = RIVER_BTN;
+    const on = this.riverMode;
+    this.riverBtn.removeAll(true);
+    const g = this.add.graphics();
+    g.fillStyle(0x000000, 0.12).fillRoundedRect(-w / 2 + 2, -h / 2 + 3, w, h, 20);
+    g.fillStyle(on ? 0x0ea5e9 : 0xffffff).fillRoundedRect(-w / 2, -h / 2, w, h, 20);
+    g.lineStyle(4, on ? 0xfacc15 : 0x0ea5e9).strokeRoundedRect(-w / 2, -h / 2, w, h, 20);
+    // 草と川が となりあった絵
+    g.fillStyle(COLOR.grass).fillRoundedRect(-70, -14, 28, 28, 5);
+    g.fillStyle(COLOR.water).fillRoundedRect(-40, -14, 28, 28, 5);
+    g.fillStyle(COLOR.wave).fillRoundedRect(-36, -6, 14, 4, 2).fillRoundedRect(-30, 4, 14, 4, 2);
+    if (on) g.lineStyle(2, 0xffffff).strokeRoundedRect(-70, -14, 28, 28, 5).strokeRoundedRect(-40, -14, 28, 28, 5);
+    const word = this.add.text(36, 0, 'かわ', { fontFamily: 'sans-serif', fontSize: '26px', color: on ? '#ffffff' : '#075985', fontStyle: 'bold' }).setOrigin(0.5);
+    this.riverBtn.add([g, word]);
+  }
+
+  private hitRiverButton(px: number, py: number): boolean {
+    return Math.abs(px - RIVER_BTN.x) <= RIVER_BTN.w / 2 + 8 && Math.abs(py - RIVER_BTN.y) <= RIVER_BTN.h / 2 + 2;
+  }
+
+  private onRiverButton(): void {
+    if (this.busy()) return;
+    if (this.riverMode) {
+      this.setRiverMode(false);
+      sfx.soft();
+      return;
+    }
+    this.select(null, false);
+    this.setRiverMode(true);
+    this.bounce(this.riverBtn);
+    sfx.select();
+    say('かわと くさを かえられるよ。ちずを さわってね');
+  }
+
+  private setRiverMode(on: boolean): void {
+    this.riverOffAt = this.time.now + RIVER_IDLE_MS;
+    if (this.riverMode === on) return;
+    this.riverMode = on;
+    this.riverStroke = null;
+    this.inLayer('ui', () => this.drawRiverButton());
+    this.drawGlow();
+  }
+
+  /** なぞりはじめ。はじめのマスが草なら川に、川なら草に、なぞったマスを変えていく */
+  private startRiverStroke(i: number, px: number, py: number): void {
+    this.riverOffAt = this.time.now + RIVER_IDLE_MS;
+    const t = this.tiles[i];
+    if (t.ground !== 'water' && !canFlood(t)) {
+      sfx.soft();
+      if (t.building) say('たてものを うごかすと、かわに できるよ');
+      else say('かわには まっすぐの どうろか せんろしか おけないよ');
+      return;
+    }
+    this.riverStroke = { to: t.ground === 'water' ? 'grass' : 'water', last: -1, x: px, y: py };
+    this.pushHistory();
+    this.changeGround(i, true);
+  }
+
+  private moveRiverStroke(px: number, py: number): void {
+    const s = this.riverStroke!;
+    // 指が速く動いても間のマスを飛ばさないよう、前の位置から細かくたどる
+    const steps = Math.max(1, Math.ceil(Phaser.Math.Distance.Between(s.x, s.y, px, py) / 20));
+    for (let k = 1; k <= steps; k++) {
+      const tile = this.tileAt(Phaser.Math.Linear(s.x, px, k / steps), Phaser.Math.Linear(s.y, py, k / steps));
+      if (tile && tile.i !== s.last) this.changeGround(tile.i, false);
+    }
+    s.x = px;
+    s.y = py;
+  }
+
+  private changeGround(i: number, first: boolean): void {
+    const s = this.riverStroke!;
+    s.last = i;
+    const t = this.tiles[i];
+    if (t.ground === s.to || !(s.to === 'grass' ? t.ground === 'water' && !t.off : canFlood(t))) return;
+    t.ground = s.to;
+    this.riverOffAt = this.time.now + RIVER_IDLE_MS;
+    const x = i % COLS;
+    const y = Math.floor(i / COLS);
+    const landed = s.to === 'grass' ? this.floatBoats(x, y) : false;
+    this.redrawMap();
+    this.sparkle(x, y);
+    sfx.pop();
+    if (landed) say('ふねは カードに もどったよ', true);
+    else if (first) say(s.to === 'grass' ? 'くさに なったよ' : t.road || t.rail ? 'はしに なったよ' : 'かわに なったよ');
+    this.refreshCards();
+    this.save();
+  }
+
+  /** 草になったマスにいた船を、となりの川へ動かす。川がなければカードに戻す（戻したら true） */
+  private floatBoats(x: number, y: number): boolean {
+    let landed = false;
+    for (const v of this.vehicles.filter((b) => b.kind === 'boat' && b.x === x && b.y === y)) {
+      const d = dirsOf(this.waterMask(x, y))[0];
+      if (d === undefined) {
+        this.removeVehicle(v);
+        this.hand = returnToStock(this.hand, 'boat', 0, v.skin);
+        landed = true;
+        continue;
+      }
+      v.x += DIRS[d][0];
+      v.y += DIRS[d][1];
+      this.pickPath(v, false);
+      v.t = 0.5;
+      v.wait = 0.4;
+      v.stopped = false;
+      this.positionVehicle(v);
+    }
+    if (landed) this.renderAllCards();
+    return landed;
   }
 
   private hitBook(px: number, py: number): boolean {
