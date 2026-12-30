@@ -87,6 +87,7 @@ import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece,
 import { say as rawSay, sayBoth, sfx as rawSfx } from './sound';
 import { BUILDINGS, buildingOf, isBig, lookName, makeBuildingTextures, type MergeBase } from './buildings';
 import { makePeopleTextures } from './people';
+import { STATION_NAMES, STATION_RISE, makeStationTextures } from './stations';
 import { makeKeeperTextures } from './keeper';
 import { Feeding } from './feeding';
 import { SCALE as WALKER_SCALE, Walkers, type Walker } from './walkers';
@@ -498,7 +499,6 @@ export class GameScene extends Phaser.Scene {
   private wakeHold: Phaser.Time.TimerEvent | null = null;
   private growHintSaid = false;
   private stamps = 0; // まちを広げるためのスタンプ（広げると GROW_STAMPS 個減る）
-  private stampDay = ''; // 最後にスタンプをもらった日
   private growGfx!: Phaser.GameObjects.Graphics;
   private growText!: Phaser.GameObjects.Text;
   // なかま（消防車のなかま など）と、プレゼントでもらった車
@@ -530,6 +530,7 @@ export class GameScene extends Phaser.Scene {
     makeAnimalTextures(this);
     makeFarmTextures(this);
     makeBuildingTextures(this);
+    makeStationTextures(this);
     makePeopleTextures(this);
     makeKeeperTextures(this);
     this.setupCameras();
@@ -566,7 +567,6 @@ export class GameScene extends Phaser.Scene {
       for (const l of [...this.tiles.map((t) => t.look), ...this.hand.map((c) => c.skin)]) if (l && buildingOf(l)) this.addToBook(l);
       // スタンプで広がるようになる前の記録は、すぐ1回広げられるようにしておく
       this.stamps = saved.stamps ?? GROW_STAMPS;
-      this.stampDay = saved.stampDay ?? '';
     } else {
       this.tiles = createMap();
       this.hand = firstHand();
@@ -941,7 +941,7 @@ export class GameScene extends Phaser.Scene {
       else sfx.pop();
       const inc = this.incidents.get(tile.i);
       if (inc) say(this.advice(inc.type));
-      else say(t.look ? lookName(t.look) : CARD_INFO[t.building].name);
+      else say(t.look ? lookName(t.look) : ((t.building === 'station' && STATION_NAMES[levelOf(t)]) || CARD_INFO[t.building].name));
       return;
     }
     // 踏切をさわると、カンカンと名前
@@ -1321,7 +1321,6 @@ export class GameScene extends Phaser.Scene {
       owned: this.owned,
       book: this.book,
       stamps: this.stamps,
-      stampDay: this.stampDay || undefined,
       feeds: this.feeding.stock ?? undefined,
       cargo: this.feeding.cargo.length ? this.feeding.cargo : undefined,
     };
@@ -1812,10 +1811,13 @@ export class GameScene extends Phaser.Scene {
       const fancy = `${key}-${lv}`;
       const own = lv > 1 && this.textures.exists(fancy);
       const depth = flat ? 5 : 10 + c.y + 30;
-      const s = this.add.image(c.x, c.y, own ? fancy : key).setDepth(depth);
+      // 大きくなった駅は、駅舎が上へのびる。屋根は別の絵で、電車の手前に重ねる
+      const rise = own && t.building === 'station' ? ((STATION_RISE / 2) * TILE) / 100 : 0;
+      const s = this.add.image(c.x, c.y - rise, own ? fancy : key).setDepth(depth);
       this.buildingSprites.set(i, s);
+      if (rise) this.decor.push(this.add.image(c.x, c.y - rise, `${fancy}-top`).setDepth(10 + c.y + 32));
       if (lv >= 2 && !own) this.decor.push(this.add.image(c.x - 36, c.y - 36, 'decor-flag').setDepth(depth + 0.5));
-      if (lv >= 3) {
+      if (lv >= 3 && !own) {
         const star = this.add.image(c.x + 36, c.y - 36, 'decor-star').setDepth(depth + 0.6);
         this.tweens.add({ targets: star, scale: 1.2, angle: 15, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
         this.decor.push(star);
@@ -2075,7 +2077,7 @@ export class GameScene extends Phaser.Scene {
     }
     return isStraight(t.rail) && t.rail & bit(0)
       ? [-26, 0, 26].map((dx) => ({ x: c.x + dx, y: c.y + 46 }))
-      : [-26, 0, 26].map((dy) => ({ x: c.x + 36, y: c.y + dy + 10 }));
+      : (levelOf(t) > 1 ? [14, 32, 50] : [-16, 10, 36]).map((dy) => ({ x: c.x + 36, y: c.y + dy })); // 大きい駅では、屋根に顔がかくれないよう下によせる
   }
 
   private isStop(i: number): boolean {
@@ -2248,9 +2250,12 @@ export class GameScene extends Phaser.Scene {
     }
     this.sparkle(x, y);
     this.time.delayedCall(250, () => this.sparkle(x, y));
-    sfx.correct();
+    const grown = t.building === 'station' ? STATION_NAMES[next] : undefined;
+    if (grown && next >= MAX_BUILDING_LEVEL) sfx.fanfare();
+    else sfx.correct();
     const name = CARD_INFO[t.building].name;
-    say(next >= MAX_BUILDING_LEVEL ? `${name}が さいこうの パワーアップ！` : `${name}が パワーアップしたよ！`, true);
+    if (grown) say(`${grown}に なったよ！`, true);
+    else say(next >= MAX_BUILDING_LEVEL ? `${name}が さいこうの パワーアップ！` : `${name}が パワーアップしたよ！`, true);
     this.renderAllCards();
     this.refreshCards();
     this.save();
@@ -4111,10 +4116,9 @@ export class GameScene extends Phaser.Scene {
     return { x: GROW_METER.x + (top ? i - 1.5 : i - 5) * 21, y: GROW_METER.y + (top ? -3 : 15) };
   }
 
-  /** きょうの問題をぜんぶクリアしたら、スタンプを1個。1日1個まで。もらえたら true */
+  /** きょうの問題をぜんぶクリアしたら、スタンプを1個。もらえたら true */
   private addStamp(): boolean {
-    if (this.stampDay === this.dayDate || !hasRoomToGrow(this.tiles)) return false;
-    this.stampDay = this.dayDate;
+    if (!hasRoomToGrow(this.tiles)) return false;
     this.stamps++;
     this.drawGrowMeter();
     // 広げられるようになったことは、countMission でまとめて言う
@@ -4320,7 +4324,8 @@ export class GameScene extends Phaser.Scene {
   private countMission(grew = false): void {
     this.missionsDone++;
     this.drawSunMeter();
-    const stamped = this.missionsDone >= MISSIONS_PER_DAY && this.addStamp();
+    // 3問めで1こ。月の長押しで もう一度朝にしたときも、また3問めでもらえる
+    const stamped = this.missionsDone === MISSIONS_PER_DAY && this.addStamp();
     this.save();
     const words: string[] = [];
     if (this.missionsDone === MISSIONS_PER_DAY - 1) {

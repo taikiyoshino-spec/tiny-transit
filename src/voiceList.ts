@@ -13,6 +13,7 @@ import { ANIMALS } from './animals';
 import { CROPS } from './farm';
 import { BUILDINGS } from './buildings';
 import { CARRY } from './people';
+import { STATION_NAMES } from './stations';
 import { FEEDS } from './keeper';
 import { englishPhrases, isEnglish } from './english';
 
@@ -111,6 +112,10 @@ export function collectPhrases(): { ja: string[]; en: string[] } {
     addJa(`${name(b.base)}を ふたつ かさねて みてね`);
   }
 
+  for (const n of Object.values(STATION_NAMES)) {
+    addJa(n);
+    addJa(`${n}に なったよ！`);
+  }
   for (const base of new Set(BUILDINGS.map((b) => b.base))) for (const n of [2, 4]) addJa(splitWords(base, n));
 
   // 歩いている人

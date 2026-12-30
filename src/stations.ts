@@ -2,12 +2,15 @@
 // 線路の向きごとに、電車の後ろ（駅舎とホーム）と、電車の手前（屋根。`-top`）の2枚に分ける。電車は屋根の下をくぐる。
 import Phaser from 'phaser';
 import { pen, sticker, type Pen } from './animals';
+import { TILE } from './textures';
 
 type G = Phaser.GameObjects.Graphics;
 
 const S = 2; // 座標は 100×100（1マス）で考え、2倍の細かさで描く
 /** 塔や大屋根が、マスの上へはみ出す高さ */
 export const STATION_RISE = 40;
+/** 段ごとの名前（1段めは ふつうの「えき」） */
+export const STATION_NAMES: Record<number, string> = { 2: 'おおきな えき', 3: 'ターミナル えき' };
 const LINE = 0x334155;
 const BRICK = 0xc2573a;
 const CREAM = 0xfff3d6;
@@ -21,9 +24,11 @@ function bake(scene: Phaser.Scene, key: string, draw: (g: G) => void): void {
   draw(g);
   g.generateTexture(`${key}-big`, 100 * S, (100 + STATION_RISE) * S);
   g.destroy();
-  const small = scene.textures.createCanvas(key, 100, 100 + STATION_RISE)!;
+  // 地図に置くほうは、ちょうど1マスの幅
+  const h = Math.round(((100 + STATION_RISE) / 100) * TILE);
+  const small = scene.textures.createCanvas(key, TILE, h)!;
   small.context.imageSmoothingQuality = 'high';
-  small.context.drawImage(scene.textures.get(`${key}-big`).getSourceImage() as HTMLCanvasElement, 0, 0, 100, 100 + STATION_RISE);
+  small.context.drawImage(scene.textures.get(`${key}-big`).getSourceImage() as HTMLCanvasElement, 0, 0, TILE, h);
   small.refresh();
 }
 
@@ -159,17 +164,24 @@ function level3V(g: G): void {
   platformV(p);
   p.r(84, 0, 5, 100, 0, 0xf0b7a4);
   p.r(0, 0, 24, 100, 0, 0xd6d9df).r(20, 0, 4, 100, 0, 0xfacc15);
+  // 両わきの れんがの塔（ホームの人より後ろ）
+  sticker(g, LINE, (q) => {
+    for (const x of [1, 86]) {
+      q.r(x, -2, 13, 58, 1, BRICK);
+      q.p([[x - 1, -2], [x + 6.5, -16], [x + 14, -2]], 0x2f7d6d);
+    }
+  });
+  for (const x of [1, 86]) {
+    p.r(x, 0, 13, 3, 0, CREAM).r(x, 51, 13, 5, 0, CREAM);
+    win(p, x + 3, 8, 7, 14);
+    win(p, x + 3, 29, 7, 16);
+  }
+  flag(p, 7.5, -16, 0xf43f5e);
+  flag(p, 90, -16, NAVY);
 }
 
 /** 縦向きの大屋根：線路をまたぐ、ガラスの大きなアーチ。電車はアーチの下をくぐる */
 function level3VTop(g: G): void {
-  // 両わきの れんがの塔
-  sticker(g, LINE, (p) => {
-    for (const x of [1, 86]) {
-      p.r(x, -2, 13, 58, 1, BRICK);
-      p.p([[x - 1, -2], [x + 6.5, -16], [x + 14, -2]], 0x2f7d6d);
-    }
-  });
   const p = pen(g);
   p.p([...arch(50, 22, 37, 50), [87, 22], [13, 22]], GLASS, 0.5);
   // ガラスの わく
@@ -180,15 +192,8 @@ function level3VTop(g: G): void {
   p.l(arch(50, 22, 26, 35), 1.1, 0x0f766e, 0.8);
   p.l(arch(50, 22, 37, 50), 5, LINE).l(arch(50, 22, 37, 50), 3, 0x5eead4);
   p.l([[13, 22], [87, 22]], 4, LINE).l([[13, 22], [87, 22]], 2.2, 0x5eead4);
-  for (const x of [1, 86]) {
-    p.r(x, 0, 13, 3, 0, CREAM).r(x, 51, 13, 5, 0, CREAM);
-    win(p, x + 3, 8, 7, 14);
-    win(p, x + 3, 29, 7, 16);
-  }
   p.c(50, 8, 11.5, LINE);
   clock(p, 50, 8, 8.4);
-  flag(p, 7.5, -16, 0xf43f5e);
-  flag(p, 92, -16, NAVY);
 }
 
 export function makeStationTextures(scene: Phaser.Scene): void {

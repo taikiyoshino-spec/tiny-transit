@@ -145,7 +145,6 @@ export interface SaveData {
   day?: { date: string; done: number; asleep?: boolean }; // きょう（朝4時で切りかわる）クリアした問題の回数と、まちが眠ったか
   families?: Partial<Record<Family, string>>; // 手に入れた なかま と、その日付（事件は次の日から起きる）
   stamps?: number; // まちを広げるためのスタンプの数
-  stampDay?: string; // 最後にスタンプをもらった日（1日1個まで）
   book?: string[]; // がったい ずかん：重ねて作ったことのある物（look と同じキー）
   owned?: string[]; // プレゼントでもらった なかまの車（絵のキー）
   feeds?: Record<string, number>; // えさの そうこの中身（feeding.ts）。ないのは、まだ そうこをもらっていないとき
