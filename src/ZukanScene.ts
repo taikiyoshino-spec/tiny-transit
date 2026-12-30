@@ -1,7 +1,7 @@
 // ずかんの確認画面（?zukan で開く）。はたらく車のなかまの絵を、番号・名前・目印と一緒に並べる。
 // 保護者が「この車だと分かるか」を1台ずつ確かめるための画面。絵をさわると名前を読む。
 import Phaser from 'phaser';
-import { TILE, drawRoadPiece, makeTextures } from './textures';
+import { TILE, drawRailPiece, drawRoadPiece, makeTextures } from './textures';
 import { FAMILY_NAME, VARIANTS, makeVariantTextures, type Family } from './variants';
 import { say, sfx } from './sound';
 import { ANIMALS, makeAnimalTextures } from './animals';
@@ -9,6 +9,10 @@ import { CROPS, drawSoil, makeFarmTextures } from './farm';
 import { CARRY, PEOPLE, makePeopleTextures } from './people';
 import { FEEDS, KEEPERS, makeKeeperTextures } from './keeper';
 import { BUILDINGS, makeBuildingTextures } from './buildings';
+import { SCALE } from './walkers';
+import { STATION_RISE, makeStationTextures } from './stations';
+
+const PERSON = SCALE * 200; // まちを歩く人の大きさ
 
 export class ZukanScene extends Phaser.Scene {
   constructor() {
@@ -39,6 +43,13 @@ export class ZukanScene extends Phaser.Scene {
       makeBuildingTextures(this);
       makePeopleTextures(this);
       this.people();
+      return;
+    }
+    // ?zukan=station は パワーアップした えき
+    if (param === 'station') {
+      makeStationTextures(this);
+      makePeopleTextures(this);
+      this.stations();
       return;
     }
     // ?zukan=keeper は 動物園の えさやり
@@ -367,5 +378,46 @@ export class ZukanScene extends Phaser.Scene {
         this.tweens.add({ targets: img, scale: img.scale * 1.12, duration: 120, yoyo: true });
       });
     });
+  }
+
+  /** えき：1〜3段めを、横向き（上）と縦向き（下）の線路に置いて、電車が止まったところ・いないところを並べる */
+  private stations(): void {
+    this.add.rectangle(640, 360, 1280, 720, 0xa3d977);
+    const title = (x: number, t: string) =>
+      this.add.text(x, 28, t, { fontFamily: 'sans-serif', fontSize: '26px', color: '#0f172a', fontStyle: 'bold' }).setOrigin(0.5);
+    title(150, '1 えき（いま）');
+    title(500, '2 おおきな えき');
+    title(970, '3 ターミナル えき');
+    const place = (x: number, y: number, dir: 'h' | 'v', lv: number, train: boolean, k = 2) => {
+      const g = this.add.graphics();
+      drawRailPiece(g, x, y, TILE * k, dir === 'h' ? 3 : 12);
+      const put = (key: string) => {
+        if (!this.textures.exists(key)) return;
+        const rise = lv > 1 ? STATION_RISE : 0;
+        this.add.image(x, y - (rise / 2) * (TILE / 100) * k, lv > 1 ? `${key}-big` : key).setDisplaySize(TILE * k, (lv > 1 ? 100 + rise : 100) * (TILE / 100) * k);
+      };
+      put(lv > 1 ? `station-${dir}-${lv}` : `station-${dir}`);
+      if (train) {
+        const t = this.add.image(x, y + 22 * k, 'train').setOrigin(0.5, 0.85);
+        t.setScale(k * Math.min(1, 112 / t.width, 72 / t.height));
+      }
+      put(`station-${dir}-${lv}-top`);
+      PEOPLE.slice(lv, lv + 2).forEach((q, n) => {
+        const px = dir === 'h' ? x + (n * 40 - 20) * k : x + 36 * k;
+        const py = dir === 'h' ? y + 46 * k : y + (n * 40 + 4) * k;
+        const im = this.add.image(px, py, this.textures.exists(q.key) ? q.key : `${q.key}-0`).setOrigin(0.5, 0.95);
+        im.setScale((PERSON * k) / im.height);
+      });
+    };
+    place(150, 235, 'h', 1, true);
+    place(385, 235, 'h', 2, false);
+    place(615, 235, 'h', 2, true);
+    place(850, 235, 'h', 3, false);
+    place(1090, 235, 'h', 3, true);
+    place(150, 575, 'v', 1, true);
+    place(385, 575, 'v', 2, false);
+    place(615, 575, 'v', 2, true);
+    place(850, 575, 'v', 3, false);
+    place(1090, 575, 'v', 3, true);
   }
 }
