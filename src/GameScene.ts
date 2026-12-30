@@ -131,6 +131,8 @@ const cardY = (slot: number) => 135 + slot * 144;
 // 地図から持ち上げた物をここ（カード置き場）で離すと、カードに戻る
 const RETURN_X = CARD_X - CARD_W / 2 - 20;
 const SLOTS = 4; // 一度に見せるカードの数
+// 選んでいるカードの左上に出る「×」（カードの中心からの位置）。さわると選ぶのをやめる
+const CANCEL = { dx: -CARD_W / 2 + 30, dy: -CARD_H / 2 + 28, r: 22 };
 const PAGE_UP = { x: CARD_X, y: 34 };
 const PAGE_DOWN = { x: CARD_X, y: 684 };
 const PAGE_W = 150;
@@ -668,7 +670,8 @@ export class GameScene extends Phaser.Scene {
       this.onSleepingDown();
       return;
     }
-    if (this.tapTask && !this.moving && this.selected === null && this.onTaskTap(p.x, p.y)) {
+    // 炎などをさわるのを待っているときは、カードを選んでいても そちらが先
+    if (this.tapTask && !this.moving && this.onTaskTap(p.x, p.y)) {
       this.press = null;
       return;
     }
@@ -825,7 +828,8 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (press.kind === 'card') {
-      if (this.cardAt(p.x, p.y) === press.slot) this.onCardTap(press.slot);
+      if (this.selected === press.slot && this.hitCancel(press.x, press.y) && this.hitCancel(p.x, p.y)) this.deselect();
+      else if (this.cardAt(p.x, p.y) === press.slot) this.onCardTap(press.slot);
     } else if (press.kind === 'undo') {
       this.undo();
     } else if (press.kind === 'pageUp' || press.kind === 'pageDown') {
@@ -860,10 +864,7 @@ export class GameScene extends Phaser.Scene {
       // 道・線路のカードは、もう一度さわるとピースが回る。それ以外は選ぶのをやめる
       if (canRotate(kind)) this.spinCard(slot);
       else if (trackOf(kind)) say(CARD_INFO[kind].name);
-      else {
-        this.select(null);
-        sfx.soft();
-      }
+      else this.deselect();
       return;
     }
     if (!this.hasValidTile(card)) {
@@ -876,8 +877,36 @@ export class GameScene extends Phaser.Scene {
     this.select(slot);
   }
 
+  /** カードを選ぶのをやめる */
+  private deselect(): void {
+    this.select(null);
+    sfx.soft();
+  }
+
+  /** 選んでいるカードの「×」をさわったか */
+  private hitCancel(px: number, py: number): boolean {
+    if (this.selected === null) return false;
+    const c = this.cards[this.selected];
+    return Phaser.Math.Distance.Between(px, py, c.x + CANCEL.dx * c.scale, c.y + CANCEL.dy * c.scale) <= CANCEL.r + 12;
+  }
+
   private onMapTap(px: number, py: number): void {
     const tile = this.tileAt(px, py);
+    // 地図の外の、何もない所をさわったら、選ぶのをやめる
+    if (this.selected !== null && !this.inView(px, py)) {
+      this.deselect();
+      return;
+    }
+    // 事件のときに、出動できる車のいる建物をさわったら、カードを選んでいても出動が先
+    if (this.selected !== null && tile && !this.dispatching) {
+      const t = this.tiles[tile.i];
+      const rs = t.building ? respondersOf(t.building) : [];
+      if ([...this.incidents.values()].some((v) => rs.includes(v.type) && inGarage(t, v.type))) {
+        this.select(null, false);
+        this.onStationTap(tile.x, tile.y, rs);
+        return;
+      }
+    }
     if (this.selected !== null && tile) {
       this.strokeSaved = false;
       if (this.placeAt(this.selected, tile.x, tile.y)) return;
@@ -1954,11 +1983,18 @@ export class GameScene extends Phaser.Scene {
       c.x = on ? CARD_X - 22 : CARD_X;
       const glow = c.getData('glow') as Phaser.GameObjects.Graphics | undefined;
       glow?.destroy();
+      (c.getData('cancel') as Phaser.GameObjects.Graphics | undefined)?.destroy();
+      c.setData('cancel', undefined);
       if (on) {
         const gl = this.add.graphics();
         gl.lineStyle(8, 0xfacc15).strokeRoundedRect(-CARD_W / 2 - 8, -CARD_H / 2 - 8, CARD_W + 16, CARD_H + 16, 24);
         c.addAt(gl, 0);
         c.setData('glow', gl);
+        const x = this.add.graphics({ x: CANCEL.dx, y: CANCEL.dy });
+        x.fillStyle(0x64748b).fillCircle(0, 0, CANCEL.r).lineStyle(4, 0xffffff).strokeCircle(0, 0, CANCEL.r);
+        x.lineStyle(6, 0xffffff).lineBetween(-8, -8, 8, 8).lineBetween(8, -8, -8, 8);
+        c.add(x);
+        c.setData('cancel', x);
       } else {
         c.setData('glow', undefined);
       }
@@ -3870,6 +3906,8 @@ export class GameScene extends Phaser.Scene {
    * おうちや病院がなくなったら（lost）、onLost で先へ進む
    */
   private awaitTap(i: number, at: { x: number; y: number }, words: string, onTap: () => void, lost: () => boolean, onLost: () => void): void {
+    // さわる所が分かりやすいよう、選んでいたカードは外す（ちょうど置いているときは じゃましない）
+    if (!this.press) this.select(null, false);
     this.showTile(i % COLS, Math.floor(i / COLS));
     const ring = this.add.circle(at.x, at.y, TILE * 0.42).setStrokeStyle(7, 0xfacc15).setDepth(1700);
     this.tweens.add({ targets: ring, scale: 1.12, alpha: 0.5, duration: 450, yoyo: true, repeat: -1 });
