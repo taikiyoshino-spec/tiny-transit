@@ -82,7 +82,7 @@ export interface Tile {
   homeCar?: boolean; // おうちの車（出かけていても、このおうちの車）
   deck?: { layer: Layer; mask: number }; // 立体交差の橋（上の段）。下の道・線路を十字にまたぐ
   over?: Layer; // 古い保存データの名残（上を通るほうの種類）。読みこむときに deck に直す
-  garage?: string[]; // 消防署・警察署の中に入っている乗り物の絵のキー（なかまの車も入る。消防署には救急車も入る）
+  garage?: string[]; // ふなつきばに とまっている船もここ（1そうだけ）。消防署・警察署の中に入っている乗り物の絵のキー（なかまの車も入る。消防署には救急車も入る）
   parked?: boolean; // 古い保存データの名残。読みこむときに garage に直す
   animal?: string; // 動物のマスにいる動物（絵のキー）
   crop?: string; // 畑のマスの野菜（絵のキー）
@@ -128,6 +128,7 @@ export interface SavedVehicle {
   x: number;
   y: number;
   up?: boolean; // 立体交差の橋の上を走っている
+  home?: number; // 船が出てきた ふなつきばのマス（そこへ帰る）
 }
 
 export interface SaveData {
@@ -625,7 +626,11 @@ export function cropStage(tile: Tile, today: string): 0 | 1 | 2 {
 /** 車のいない おうちには、車を止められる */
 export const canParkHome = (tile: Tile) => tile.building === 'house' && !tile.homeCar;
 
+/** 船がとまっていない ふなつきばか（1つに1そう） */
+export const canDock = (tile: Tile) => tile.building === 'pier' && !tile.garage?.length;
+
 export function canPlaceInTown(kind: CardKind, tiles: Tile[], tile: Tile, vehicleCount: number, mask?: number, skin?: string): boolean {
+  if (kind === 'boat' && canDock(tile)) return true;
   if (kind === 'car' && canParkHome(tile)) return true;
   if (canMerge(kind, tile, skin)) return true;
   // 船着場は川のとなりに建てる

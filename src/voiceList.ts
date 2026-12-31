@@ -75,6 +75,12 @@ export function collectPhrases(): { ja: string[]; en: string[] } {
     }
   }
 
+  // ふなつきばに とまる船
+  for (const s of ['boat', ...VARIANTS.filter((v) => v.sails).map((v) => v.key)]) {
+    addJa(`${skinName(s)} いってらっしゃい`);
+    addJa(`${skinName(s)}が ふなつきばに とまったよ。さわると しゅっぱつするよ`);
+  }
+
   // 5. プレゼント
   for (const v of VARIANTS) {
     if (v.key === v.family) continue;

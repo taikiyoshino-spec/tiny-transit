@@ -25,6 +25,8 @@ import {
   regionOf,
   type Dir,
   canParkHome,
+  canDock,
+  type SavedVehicle,
   canMerge,
   isMergeBase,
   mergeHint,
@@ -282,6 +284,8 @@ const SIDE_KEY = ['e', 'w', 's', 'n'] as const;
 // 船・水の上の橋の深さ。船は橋の下をくぐり、道の乗り物は橋の上を走る
 const BOAT_DEPTH = 7;
 const WATER_BRIDGE_DEPTH = 8;
+/** ふなつきばに とまっている船の大きさ（横を通る船と重ならないよう、小さめ） */
+const DOCK_SCALE = 0.62;
 // おうちの車が、人を送っていく施設（人が降りて中に入り、しばらくして戻ってくる）。
 // 一般の人が行く施設を足したら、ここにも加える
 const VISIT_PLACES: Array<Tile['building']> = ['hospital', 'zoo'];
@@ -328,6 +332,7 @@ interface Moving {
   from: { x: number; y: number };
   before: string; // 持ち上げる前の状態（もどす用）
   vehicle?: Vehicle;
+  dock?: number; // その船が とまっていた ふなつきばのマス
   building?: Exclude<Tile['building'], null>;
   garage?: string[]; // 動かしている消防署・警察署に入っていた乗り物
   homeCar?: boolean; // 動かしている おうちの車
@@ -452,6 +457,7 @@ export class GameScene extends Phaser.Scene {
   private tripCount = 0;
   private shopSaidAt = 0;
   private parkedSprites = new Map<string, Phaser.GameObjects.Image>(); // 車庫に見える乗り物（"マス:種類"）
+  private docked = new Map<number, Phaser.GameObjects.Image>(); // ふなつきばに とまっている船
   private garageDoors: Array<Phaser.GameObjects.Shape | Phaser.GameObjects.Text> = []; // 開いた車庫の扉と、台数
   private decor: Phaser.GameObjects.Image[] = []; // パワーアップのしるし（旗・星）
   private cards: Phaser.GameObjects.Container[] = [];
@@ -599,7 +605,7 @@ export class GameScene extends Phaser.Scene {
     this.redrawMap();
     this.renderAllCards();
     this.refreshCards();
-    for (const v of saved?.vehicles ?? []) this.spawnVehicle(v.kind, v.x, v.y, false, v.up, v.skin);
+    for (const v of saved?.vehicles ?? []) this.restoreVehicle(v);
     // 「おやすみ」を選んだあとなら眠ったまちから、問題が終わっただけなら夕方から始める
     if (saved?.day?.date === this.dayDate) {
       if (saved.day.asleep) this.startNight(false);
@@ -918,6 +924,12 @@ export class GameScene extends Phaser.Scene {
       const hungry = this.feeding.bubbleAt(w.x, w.y);
       if (hungry !== null && this.feeding.tap(hungry)) return;
     }
+    // ふなつきばに とまっている船をさわると、しゅっぱつする
+    const dock = this.dockedAt(px, py);
+    if (dock !== null) {
+      this.launchBoat(dock);
+      return;
+    }
     // 乗り物をさわると、音と名前
     const v = this.vehicleAt(px, py);
     if (v) {
@@ -958,6 +970,10 @@ export class GameScene extends Phaser.Scene {
     }
     if (sprite && t.building) {
       this.bounce(sprite);
+      if (t.building === 'pier' && t.garage?.length) {
+        this.launchBoat(tile.i);
+        return;
+      }
       const rs = respondersOf(t.building);
       if (rs.length) {
         this.onStationTap(tile.x, tile.y, rs);
@@ -1013,6 +1029,8 @@ export class GameScene extends Phaser.Scene {
       this.park(x, y, card.skin ?? card.kind);
     } else if (card.kind === 'car' && canParkHome(tile)) {
       this.parkHome(x, y);
+    } else if (card.kind === 'boat' && canDock(tile)) {
+      this.dockByHand(idx(x, y), card.skin ?? card.kind);
     } else if (canMerge(card.kind, tile, card.skin)) {
       // 分けるときは、このカードを使ったあとで（下の splitInto）
       if (split) sfx.pop();
@@ -1084,7 +1102,7 @@ export class GameScene extends Phaser.Scene {
   // ───────────────────────── 置いた物を動かす
 
   private movableAt(px: number, py: number): boolean {
-    if (this.vehicleAt(px, py)) return true;
+    if (this.dockedAt(px, py) !== null || this.vehicleAt(px, py)) return true;
     const tile = this.tileAt(px, py);
     if (!tile) return false;
     const t = this.tiles[tile.i];
@@ -1094,14 +1112,15 @@ export class GameScene extends Phaser.Scene {
 
   private startMove(px: number, py: number): void {
     const before = JSON.stringify(this.snapshot());
-    const v = this.vehicleAt(px, py);
+    const dock = this.dockedAt(px, py);
+    const v = dock !== null ? this.undock(dock) : this.vehicleAt(px, py);
     const tile = this.tileAt(px, py);
     if (v) {
       v.wait = Infinity;
       // 乗り物は地図からかくして、指の下には上のカメラの絵を出す（カード置き場まで運べるように）
       v.sprite.setVisible(false);
       const ghost = this.inLayer('top', () => this.add.image(px, py, v.sprite.texture.key).setFlipX(v.sprite.flipX));
-      this.moving = { from: { x: v.x, y: v.y }, before, vehicle: v, ghost };
+      this.moving = { from: { x: v.x, y: v.y }, before, vehicle: v, dock: dock ?? undefined, ghost };
     } else if (tile) {
       const t = this.tiles[tile.i];
       const from = { x: tile.x, y: tile.y };
@@ -1175,6 +1194,8 @@ export class GameScene extends Phaser.Scene {
     const tile = this.tiles[idx(x, y)];
     if (m.vehicle && isResponder(m.vehicle.kind) && canPark(tile, m.vehicle.kind)) return true;
     if (m.vehicle?.kind === 'car' && canParkHome(tile)) return true;
+    if (m.vehicle?.kind === 'boat' && canDock(tile)) return true;
+    if (m.dock !== undefined && this.vehicles.length > MAX_VEHICLES) return false;
     if (m.vehicle) return canPlace(m.vehicle.kind, tile, 0);
     if (m.gate) return canPlace('crossing', tile, 0);
     if (m.building && needsRoad(m.building) && !nearRoad(this.tiles, idx(x, y))) return false;
@@ -1220,7 +1241,15 @@ export class GameScene extends Phaser.Scene {
       this.positionVehicle(w);
     };
     const destTile = this.tiles[idx(dest.x, dest.y)];
-    if (m.vehicle && isResponder(m.vehicle.kind) && ok && canPark(destTile, m.vehicle.kind)) {
+    // 船は、空いている ふなつきばの上で離したら とまる。とまっていた船は、置けないところで離したら もとの ふなつきばへ
+    const dockTo = m.vehicle?.kind !== 'boat' ? undefined : ok && canDock(destTile) ? idx(dest.x, dest.y) : ok ? undefined : m.dock;
+    if (m.vehicle && dockTo !== undefined) {
+      const spot = this.dockSpot(dockTo);
+      m.vehicle.sprite.setPosition(spot.x, spot.y);
+      this.serveStop(m.vehicle, dockTo, true);
+      this.removeVehicle(m.vehicle);
+      this.tiles[dockTo].garage = [m.vehicle.skin ?? m.vehicle.kind];
+    } else if (m.vehicle && isResponder(m.vehicle.kind) && ok && canPark(destTile, m.vehicle.kind)) {
       // 消防署・警察署の上で離したら、中に入る
       this.removeVehicle(m.vehicle);
       destTile.garage = [...(destTile.garage ?? []), m.vehicle.skin ?? m.vehicle.kind];
@@ -1254,7 +1283,8 @@ export class GameScene extends Phaser.Scene {
     m.ghost?.destroy();
     this.redrawMap();
 
-    const moved = dest.x !== m.from.x || dest.y !== m.from.y;
+    // ふなつきばから持ち上げた船は、もとの ふなつきばに もどらなければ 動いたことになる
+    const moved = m.dock !== undefined ? dockTo !== m.dock : dest.x !== m.from.x || dest.y !== m.from.y;
     if (moved) {
       this.history.push(m.before);
       if (this.history.length > 30) this.history.shift();
@@ -1263,8 +1293,10 @@ export class GameScene extends Phaser.Scene {
       if (sprite) this.popIn(sprite);
       this.sparkle(dest.x, dest.y);
       if (!merged) sfx.pop();
+      if (m.vehicle && dockTo !== undefined) this.dockWords(m.vehicle.skin ?? m.vehicle.kind, true);
     } else {
       sfx.soft();
+      if (m.vehicle?.kind === 'boat' && tile && !ok && this.tiles[tile.i].building === 'pier') say('この ふなつきばは いっぱいだよ');
       const why = m.building && tile && tile.i !== idx(m.from.x, m.from.y) && mergeHint(m.building, this.tiles[tile.i], m.look);
       if (why) say(why);
       // 動物園がつながらない置き方のときは、わけを言う
@@ -1335,7 +1367,7 @@ export class GameScene extends Phaser.Scene {
     return {
       version: 2,
       tiles: this.tiles,
-      vehicles: this.vehicles.map((v) => ({ kind: v.kind, skin: v.skin, x: v.x, y: v.y, up: v.up || undefined })),
+      vehicles: this.vehicles.map((v) => ({ kind: v.kind, skin: v.skin, x: v.x, y: v.y, up: v.up || undefined, home: v.kind === 'boat' ? v.home : undefined })),
       hand: this.hand,
       deckIndex: 0,
       progress: this.progress,
@@ -1384,7 +1416,7 @@ export class GameScene extends Phaser.Scene {
     this.page = Math.min(this.page, this.pageCount() - 1);
     for (const v of this.vehicles) v.sprite.destroy();
     this.vehicles = [];
-    for (const v of data.vehicles) this.spawnVehicle(v.kind, v.x, v.y, false, v.up, v.skin);
+    for (const v of data.vehicles) this.restoreVehicle(v);
     this.select(null, false);
     this.redrawMap();
     this.renderAllCards();
@@ -1622,6 +1654,172 @@ export class GameScene extends Phaser.Scene {
     return -1;
   }
 
+  /** 保存や「もどす」の乗り物を、地図に出す */
+  private restoreVehicle(s: SavedVehicle): void {
+    this.spawnVehicle(s.kind, s.x, s.y, false, s.up, s.skin);
+    if (s.kind !== 'boat' || s.home === undefined) return;
+    const v = this.vehicles[this.vehicles.length - 1];
+    v.home = s.home;
+    v.homeAfter = HOME_AFTER;
+  }
+
+  // ───────────────────────── ふなつきば（船のおうち）
+
+  /** ふなつきば i の、船がとまる川のマス */
+  private dockCell(i: number): { x: number; y: number } {
+    const [dx, dy] = DIRS[pierSide(this.tiles, i)];
+    return { x: (i % COLS) + dx, y: Math.floor(i / COLS) + dy };
+  }
+
+  /** とまっている船の絵の場所（桟橋のすぐ横の水の上） */
+  private dockSpot(i: number): { x: number; y: number; flip: boolean } {
+    const c = center(i % COLS, Math.floor(i / COLS));
+    const side = SIDE_KEY[pierSide(this.tiles, i)];
+    const half = TILE / 2;
+    if (side === 'e') return { x: c.x + half + 37, y: c.y - 16, flip: false };
+    if (side === 'w') return { x: c.x - half - 37, y: c.y + 46, flip: true }; // 向かいの桟橋の船と重ならない高さ
+    if (side === 's') return { x: c.x, y: c.y + half + 32, flip: false };
+    return { x: c.x, y: c.y - half - 4, flip: false };
+  }
+
+  private drawDocks(): void {
+    for (const s of this.docked.values()) s.destroy();
+    this.docked.clear();
+    this.tiles.forEach((t, i) => {
+      if (t.building !== 'pier' || !t.garage?.length) return;
+      const p = this.dockSpot(i);
+      const img = this.add.image(p.x, p.y, this.texOf(t.garage[0])).setOrigin(0.5, 0.85).setScale(DOCK_SCALE).setFlipX(p.flip);
+      this.docked.set(i, img.setDepth(WATER_BRIDGE_DEPTH + 0.5));
+    });
+  }
+
+  /** さわったところに とまっている船の、ふなつきばのマス */
+  private dockedAt(px: number, py: number): number | null {
+    if (!this.inView(px, py)) return null;
+    const w = this.toWorld(px, py);
+    for (const [i, s] of this.docked) if (Phaser.Math.Distance.Between(w.x, w.y, s.x, s.y - 14) < 38) return i;
+    return null;
+  }
+
+  private dockWords(skin: string, byHand: boolean): void {
+    sfx.boat();
+    say(`${skinName(skin)}が ふなつきばに とまったよ${byHand ? '。さわると しゅっぱつするよ' : ''}`);
+  }
+
+  /** カードの船を、ふなつきばに とめる */
+  private dockByHand(i: number, skin: string): void {
+    this.tiles[i].garage = [skin];
+    this.drawDocks();
+    const s = this.docked.get(i);
+    if (s) this.tweens.add({ targets: s, scale: { from: 0.1, to: DOCK_SCALE }, duration: 300, ease: 'Back.easeOut' });
+    this.dockWords(skin, true);
+  }
+
+  /** とまっている船を、となりの川へ出す */
+  private undock(i: number): Vehicle {
+    const skin = this.tiles[i].garage![0];
+    this.tiles[i].garage = undefined;
+    this.drawDocks();
+    const c = this.dockCell(i);
+    this.spawnVehicle('boat', c.x, c.y, false, false, cardSkin(skin));
+    return this.vehicles[this.vehicles.length - 1];
+  }
+
+  /** とまっている船が しゅっぱつする。待っている人を乗せて、しばらく走ったら自分で帰ってくる */
+  private launchBoat(i: number): void {
+    if (this.vehicles.length >= MAX_VEHICLES) {
+      sfx.boat();
+      say('のりものが いっぱいだよ');
+      return;
+    }
+    this.pushHistory();
+    const from = this.dockSpot(i);
+    const v = this.undock(i);
+    v.home = i;
+    v.homeAfter = HOME_AFTER;
+    v.stopped = true;
+    // 桟橋の横から、川のまんなかへ出ていく
+    const to = { x: v.sprite.x, y: v.sprite.y };
+    v.sprite.setPosition(from.x, from.y).setScale(DOCK_SCALE).setFlipX(from.flip);
+    this.tweens.add({ targets: v.sprite, x: to.x, y: to.y, scale: 1, duration: 700, ease: 'Sine.easeInOut' });
+    v.wait = Math.max(0.9, this.serveStop(v, i));
+    sfx.boat();
+    say(`${skinName(v.skin ?? v.kind)} いってらっしゃい`);
+    this.refreshCards();
+    this.save();
+  }
+
+  /** 川をつたって行ける、空いている ふなつきば。出てきた ふなつきばを先に。dir は そこへ進む向き（もう横にいれば -1） */
+  private freeDock(v: Vehicle): { i: number; dir: number } | null {
+    const start = idx(v.x, v.y);
+    const first = new Map<number, number>([[start, -1]]);
+    const queue = [start];
+    for (let k = 0; k < queue.length; k++) {
+      const x = queue[k] % COLS;
+      const y = Math.floor(queue[k] / COLS);
+      for (const d of dirsOf(this.waterMask(x, y))) {
+        const n = idx(x + DIRS[d][0], y + DIRS[d][1]);
+        if (first.has(n)) continue;
+        first.set(n, k === 0 ? d : first.get(queue[k])!);
+        queue.push(n);
+      }
+    }
+    const docks = this.tiles
+      .map((_, i) => i)
+      .filter((i) => canDock(this.tiles[i]))
+      .map((i) => ({ i, at: queue.indexOf(idx(this.dockCell(i).x, this.dockCell(i).y)) }))
+      .filter((d) => d.at >= 0)
+      .sort((a, b) => Number(b.i === v.home) - Number(a.i === v.home) || a.at - b.at);
+    return docks.length ? { i: docks[0].i, dir: first.get(queue[docks[0].at])! } : null;
+  }
+
+  /** 走ってきた船が、ふなつきば i に横づけして とまる。乗っていた人は みんな降りる */
+  private dockBoat(v: Vehicle, i: number): void {
+    const skin = v.skin ?? v.kind;
+    this.serveStop(v, i, true);
+    this.vehicles = this.vehicles.filter((w) => w !== v);
+    this.tiles[i].garage = [skin]; // 先に とまったことにして、ほかの船が来ないようにする
+    const p = this.dockSpot(i);
+    v.sprite.setFlipX(p.flip);
+    this.tweens.add({
+      targets: v.sprite,
+      x: p.x,
+      y: p.y,
+      scale: DOCK_SCALE,
+      duration: 900,
+      ease: 'Sine.easeInOut',
+      onComplete: () => {
+        v.sprite.destroy();
+        this.drawDocks();
+        this.dockWords(skin, false);
+        this.refreshCards();
+        this.save();
+      },
+    });
+  }
+
+  /** 夜になるとき、川の船は空いている ふなつきばに帰って眠る。空きがない船は、ほかの乗り物と同じように見えなくなる */
+  private dockForNight(animate: boolean): void {
+    const came: number[] = [];
+    for (const v of this.vehicles.filter((b) => b.kind === 'boat')) {
+      const to = this.freeDock(v);
+      if (!to) continue;
+      this.tiles[to.i].garage = [v.skin ?? v.kind];
+      came.push(to.i);
+      this.vehicles = this.vehicles.filter((w) => w !== v);
+      this.heads.get(v)?.destroy();
+      this.heads.delete(v);
+      if (animate) this.tweens.add({ targets: v.sprite, alpha: 0, delay: 1200, duration: 1000, onComplete: () => v.sprite.destroy() });
+      else v.sprite.destroy();
+    }
+    this.drawDocks();
+    if (!animate) return;
+    for (const i of came) {
+      const s = this.docked.get(i);
+      if (s) this.tweens.add({ targets: s, alpha: { from: 0, to: 1 }, delay: 2000, duration: 1000 });
+    }
+  }
+
   /** 船は川のマスをつたって進み、船着場のとなりで止まってお客さんを乗せたり降ろしたりする */
   private stepBoat(v: Vehicle, dt: number): void {
     if (v.wait > 0) {
@@ -1631,15 +1829,27 @@ export class GameScene extends Phaser.Scene {
     // 川が足されたり、草に変わったりしたら、走り直す
     const here = this.waterMask(v.x, v.y);
     if (this.tiles[idx(v.x, v.y)].ground !== 'water') return;
+    if (v.homeAfter) v.homeAfter = Math.max(0, v.homeAfter - dt);
+    const goingHome = v.home !== undefined && !v.homeAfter;
     // 1マスだけの池では、岸にはみ出さないように まんなかで浮かんでいる
     if (!here) {
       v.t = 0.5;
       this.positionVehicle(v);
+      const pond = goingHome ? this.freeDock(v) : null;
+      if (pond) this.dockBoat(v, pond.i);
       return;
     }
     if (!(here & bit(v.ex)) && !(here & bit(v.ent))) this.pickPath(v, false);
     const before = v.t;
     v.t += SPEED.boat * dt;
+    // 帰る時間になった船は、空いている ふなつきばの横まで来たら とまる
+    if (goingHome && before < 0.5 && v.t >= 0.5) {
+      const to = this.freeDock(v);
+      if (to && to.dir < 0) {
+        this.dockBoat(v, to.i);
+        return;
+      }
+    }
     if (!v.stopped && before < 0.5 && v.t >= 0.5) {
       const p = this.pierNear(v.x, v.y);
       if (p >= 0) {
@@ -1657,6 +1867,8 @@ export class GameScene extends Phaser.Scene {
         v.ent = opp(v.ex);
         const exits = dirsOf(this.waterMask(v.x, v.y)).filter((d) => d !== v.ent);
         v.ex = exits.length ? Phaser.Utils.Array.GetRandom(exits) : opp(v.ent);
+        const to = goingHome ? this.freeDock(v) : null;
+        if (to && exits.includes(to.dir)) v.ex = to.dir;
       } else {
         // 行き止まりでは折り返す
         [v.ent, v.ex] = [v.ex, v.ent];
@@ -1890,6 +2102,7 @@ export class GameScene extends Phaser.Scene {
         }
       }
     });
+    this.drawDocks();
     this.syncFeedLooks();
     this.updateArrows();
     // もどす などでおうちがなくなったら、その事件もおしまい
@@ -2161,15 +2374,16 @@ export class GameScene extends Phaser.Scene {
   /**
    * バス・電車が駅・バス停 i に止まったとき。降りる人をおろしてから、待っている人を乗せる。
    * 止まっている秒数（乗り降りが見えるだけの長さ）を返す。
+   * last のときは（船が ふなつきばに とまるとき）、みんな降りて、だれも乗らない
    */
-  private serveStop(v: Vehicle, i: number): number {
+  private serveStop(v: Vehicle, i: number, last = false): number {
     const seats = SEATS[v.kind]?.length ?? 0;
     const riders = (v.riders ??= []);
     for (const r of riders) r.stops += 1;
     // 行き先に着いた人が降りる。乗った駅にもどってきたときも降りる
     // （行き先が ちがう線路の駅だったときは、ひとまわりしたら降りる）
     const others = this.tiles.map((_, k) => k).filter((k) => k !== i && this.tiles[k].building === this.tiles[i].building);
-    const off = riders.filter((r) => (r.dest === i && r.stops >= 1) || r.stops > Math.max(3, others.length + 1));
+    const off = riders.filter((r) => last || (r.dest === i && r.stops >= 1) || r.stops > Math.max(3, others.length + 1));
     v.riders = riders.filter((r) => !off.includes(r));
     const spots = this.waitSpots(i);
     off.forEach((r, k) => {
@@ -2194,7 +2408,7 @@ export class GameScene extends Phaser.Scene {
 
     // 待っている人が乗る。行き先は、同じ種類のほかの駅・バス停（なければ、ぐるっと回ってこの駅）
     const list = this.waiting.get(i) ?? [];
-    const room = Math.max(0, seats - (v.riders?.length ?? 0));
+    const room = last ? 0 : Math.max(0, seats - (v.riders?.length ?? 0));
     // 歩いてきた まちの人を先に乗せる
     list.sort((a, b) => Number(!!b.walker) - Number(!!a.walker));
     const on = list.splice(0, room);
@@ -2300,7 +2514,7 @@ export class GameScene extends Phaser.Scene {
   private mergeMoved(x: number, y: number, m: Moving): void {
     const t = this.tiles[idx(x, y)];
     for (const g of m.garage ?? []) {
-      if ((t.garage?.length ?? 0) >= GARAGE_MAX) this.hand = returnToStock(this.hand, kindOfSkin(g), 0, cardSkin(g));
+      if ((t.garage?.length ?? 0) >= (t.building === 'pier' ? 1 : GARAGE_MAX)) this.hand = returnToStock(this.hand, kindOfSkin(g), 0, cardSkin(g));
       else t.garage = [...(t.garage ?? []), g];
     }
     if (m.homeCar) {
@@ -2565,6 +2779,15 @@ export class GameScene extends Phaser.Scene {
       v.stopped = false;
       this.positionVehicle(v);
     }
+    // 川がなくなった ふなつきばの船も、カードに戻す
+    this.tiles.forEach((t, i) => {
+      if (t.building !== 'pier' || !t.garage?.length) return;
+      const c = this.dockCell(i);
+      if (inBounds(c.x, c.y) && this.tiles[idx(c.x, c.y)].ground === 'water') return;
+      this.hand = returnToStock(this.hand, 'boat', 0, cardSkin(t.garage[0]));
+      t.garage = undefined;
+      landed = true;
+    });
     if (landed) this.renderAllCards();
     return landed;
   }
@@ -4627,6 +4850,7 @@ export class GameScene extends Phaser.Scene {
     this.select(null, false);
     townQuiet = true;
     this.updateArrows();
+    this.dockForNight(animate);
     this.save();
     const world = { x: MAP_X, y: MAP_Y, w: COLS * TILE, h: ROWS * TILE };
     const keep = <T extends Phaser.GameObjects.GameObject>(o: T): T => {
@@ -4674,6 +4898,8 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.sleepAnimals(animate, keep);
+    let ships = 0;
+    for (const s of this.docked.values()) this.floatZs(s.x + 16, s.y - 30, (animate ? 3200 : 0) + (ships++ % 8) * 300, keep);
 
     // 星と、月の札
     this.inLayer('ui', () => {
@@ -4730,30 +4956,35 @@ export class GameScene extends Phaser.Scene {
       };
       if (animate) this.time.delayedCall(at, sleep);
       else sleep();
-      for (let k = 0; k < 3; k++) {
-        const z = keep(
-          this.add
-            .text(c.x + 16, c.y - 18, k === 2 ? 'Z' : 'z', { fontFamily: 'sans-serif', fontSize: '26px', color: '#fef9c3', fontStyle: 'bold', stroke: '#1e293b', strokeThickness: 5 })
-            .setOrigin(0.5)
-            .setDepth(3004)
-            .setAlpha(0),
-        );
-        // 小さく出て、右上へ のぼりながら大きくなって消える
-        this.tweens.addCounter({
-          from: 0,
-          to: 1,
-          duration: 3000,
-          delay: at + 400 + k * 1000,
-          repeat: -1,
-          onUpdate: (tw) => {
-            if (!z.active) return void tw.remove();
-            const p = tw.getValue() ?? 0;
-            z.setPosition(c.x + 16 + p * 20 + Math.sin(p * 6) * 3, c.y - 16 - p * 36)
-              .setScale(0.45 + p * 0.6)
-              .setAlpha(Math.min(1, p * 6, (1 - p) * 3));
-          },
-        });
-      }
+      this.floatZs(c.x + 16, c.y - 16, at, keep);
+    }
+  }
+
+  /** (x, y) から、Z z z が のぼっていく */
+  private floatZs(x: number, y: number, at: number, keep: <T extends Phaser.GameObjects.GameObject>(o: T) => T): void {
+    for (let k = 0; k < 3; k++) {
+      const z = keep(
+        this.add
+          .text(x, y, k === 2 ? 'Z' : 'z', { fontFamily: 'sans-serif', fontSize: '26px', color: '#fef9c3', fontStyle: 'bold', stroke: '#1e293b', strokeThickness: 5 })
+          .setOrigin(0.5)
+          .setDepth(3004)
+          .setAlpha(0),
+      );
+      // 小さく出て、右上へ のぼりながら大きくなって消える
+      this.tweens.addCounter({
+        from: 0,
+        to: 1,
+        duration: 3000,
+        delay: at + 400 + k * 1000,
+        repeat: -1,
+        onUpdate: (tw) => {
+          if (!z.active) return void tw.remove();
+          const p = tw.getValue() ?? 0;
+          z.setPosition(x + p * 20 + Math.sin(p * 6) * 3, y - p * 36)
+            .setScale(0.45 + p * 0.6)
+            .setAlpha(Math.min(1, p * 6, (1 - p) * 3));
+        },
+      });
     }
   }
 
