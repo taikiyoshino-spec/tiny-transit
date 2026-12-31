@@ -453,6 +453,7 @@ export class GameScene extends Phaser.Scene {
     changed: () => this.syncFeedLooks(),
   });
   // お出かけや出動で道を走っている車が、いま進んでいるところ（a から b へ）
+  private tripCars = new Set<Phaser.GameObjects.Image>(); // お出かけ中の おうちの車
   private driving = new Map<Phaser.GameObjects.Image, { ax: number; ay: number; bx: number; by: number }>();
   private tripCount = 0;
   private shopSaidAt = 0;
@@ -1798,6 +1799,27 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  /** 夜になるとき、駅・バス停・船着場で待っている人と、乗っている人は みんな帰り、お出かけ中の車は おうちに止まる */
+  private emptyStreets(animate: boolean): void {
+    const away = (o: Phaser.GameObjects.Image | Phaser.GameObjects.Container) => {
+      this.tweens.killTweensOf(o);
+      if (animate) this.tweens.add({ targets: o, alpha: 0, delay: 600, duration: 1200, onComplete: () => o.destroy() });
+      else o.destroy();
+    };
+    for (const list of this.waiting.values()) for (const r of list) if (!r.walker) away(r.img);
+    this.waiting.clear();
+    for (const car of this.tripCars) {
+      car.setActive(false); // このあとの「着いたら」「帰ったら」を止める
+      this.driving.delete(car);
+      away(car);
+    }
+    this.tripCars.clear();
+    this.tripCount = 0;
+    this.away.clear();
+    this.lotUse.clear();
+    this.redrawMap();
+  }
+
   /** 夜になるとき、川の船は空いている ふなつきばに帰って眠る。空きがない船は、ほかの乗り物と同じように見えなくなる */
   private dockForNight(animate: boolean): void {
     const came: number[] = [];
@@ -2355,6 +2377,23 @@ export class GameScene extends Phaser.Scene {
   /** ときどき、どこかの駅・バス停にお客さんが来る（1か所3人まで） */
   private tickRiders(dt: number): void {
     this.riderTimer -= dt;
+    // 夕方は、もうお客さんは来ない。待っている人も、1人ずつ帰っていく
+    if (this.evening) {
+      this.riderTimer = Math.min(this.riderTimer, 0.8);
+      if (this.riderTimer > 0) return;
+      this.riderTimer = 0.8;
+      for (const list of this.waiting.values()) {
+        const k = list.findIndex((r) => !r.walker);
+        if (k < 0) continue;
+        const [r] = list.splice(k, 1);
+        this.tweens.killTweensOf(r.img);
+        this.tweens.add({ targets: r.img, y: r.img.y - 12, duration: 140, yoyo: true });
+        this.tweens.add({ targets: r.img, x: r.img.x - 26, alpha: 0, delay: 300, duration: 800, onComplete: () => r.img.destroy() });
+        this.placeWaiting();
+        return;
+      }
+      return;
+    }
     if (this.riderTimer > 0) return;
     this.riderTimer = 3 + Math.random() * 3;
     // 駅には、歩いてくる まちの人の場所を空けておく
@@ -2374,9 +2413,9 @@ export class GameScene extends Phaser.Scene {
   /**
    * バス・電車が駅・バス停 i に止まったとき。降りる人をおろしてから、待っている人を乗せる。
    * 止まっている秒数（乗り降りが見えるだけの長さ）を返す。
-   * last のときは（船が ふなつきばに とまるとき）、みんな降りて、だれも乗らない
+   * last のときは（夕方と、船が ふなつきばに とまるとき）、みんな降りて、だれも乗らない
    */
-  private serveStop(v: Vehicle, i: number, last = false): number {
+  private serveStop(v: Vehicle, i: number, last = this.evening): number {
     const seats = SEATS[v.kind]?.length ?? 0;
     const riders = (v.riders ??= []);
     for (const r of riders) r.stops += 1;
@@ -3029,6 +3068,7 @@ export class GameScene extends Phaser.Scene {
 
   /** ときどき、どこかの おうちの車が出かける（同時に3台まで） */
   private tickTrips(dt: number): void {
+    if (this.evening) return; // 夕方は、もう出かけない
     this.tripTimer -= dt;
     if (this.tripTimer > 0) return;
     this.tripTimer = 8 + Math.random() * 10;
@@ -3065,6 +3105,7 @@ export class GameScene extends Phaser.Scene {
         .setOrigin(0.5, 0.85)
         .setScale(PARKED_SCALE)
         .setDepth(10 + c.y + 31);
+      this.tripCars.add(car);
       sfx.honk();
       this.tweens.add({ targets: car, scale: 1, duration: 300 });
       const last = route[route.length - 1];
@@ -3274,7 +3315,7 @@ export class GameScene extends Phaser.Scene {
         onComplete: () => {
           // 並べるなら列に入る。いっぱいなら、手をふって帰っていく
           const now = this.waiting.get(dest);
-          if (this.isStop(dest) && now && now.length < 3) {
+          if (this.isStop(dest) && now && now.length < 3 && !this.evening && !this.sleeping) {
             now.push({ color, img });
             this.placeWaiting();
           } else {
@@ -3289,7 +3330,7 @@ export class GameScene extends Phaser.Scene {
   /** 船着場に止めた車から人が降りて、桟橋に並んで船を待つ（いっぱいなら、そのまま見て帰る） */
   private dropToPier(i: number, car: Phaser.GameObjects.Image): void {
     const list = this.waiting.get(i) ?? [];
-    if (this.tiles[i].building !== 'pier' || list.length >= 3) return;
+    if (this.tiles[i].building !== 'pier' || list.length >= 3 || this.evening || this.sleeping) return;
     this.waiting.set(i, list);
     const color = Phaser.Utils.Array.GetRandom(RIDER_COLORS);
     const img = this.add.image(car.x, car.y - 6, `rider-${color.toString(16)}`).setOrigin(0.5, 1).setScale(0.15).setDepth(1990);
@@ -3309,10 +3350,12 @@ export class GameScene extends Phaser.Scene {
 
   /** おうちに帰って止まる。迎えに行った人は おうちに入る */
   private goHome(home: number, car: Phaser.GameObjects.Image, from: { x: number; y: number }, passenger: number | null): void {
+    if (!car.active) return; // 夜になって、もう片づけた車
     const hx = home % COLS;
     const hy = Math.floor(home / COLS);
     const route = this.roadRoute(from.x, from.y, hx, hy) ?? this.routeTo(from.x, from.y, hx, hy);
     const finish = () => {
+      if (!this.tripCars.delete(car)) return;
       car.destroy();
       this.tripCount -= 1;
       this.away.delete(home);
@@ -3750,6 +3793,7 @@ export class GameScene extends Phaser.Scene {
   /** car をマスからマスへ順に走らせ、着いたら done */
   private driveAlong(car: Phaser.GameObjects.Image, path: Array<{ x: number; y: number }>, done: () => void): void {
     this.driving.delete(car);
+    if (!car.active) return; // 夜になって、もう片づけた車
     if (!path.length) {
       car.setDepth(1000 + car.y);
       return done();
@@ -4839,6 +4883,8 @@ export class GameScene extends Phaser.Scene {
     if (this.sleeping) return;
     this.closePicker();
     this.feeding.clear();
+    this.walkers.clear(animate);
+    this.emptyStreets(animate);
     this.sleeping = true;
     showWake(() => this.wakeUp());
     // 夕焼けの空は、下で暗くなるのに合わせて消す
@@ -4883,8 +4929,7 @@ export class GameScene extends Phaser.Scene {
       else this.tweens.add({ targets, alpha: 0, delay: 1200, duration: 1600 });
     }
 
-    this.walkers.clear(animate);
-    for (const v of this.vehicles) if (v.riders) v.riders = v.riders.filter((r) => !r.walker);
+    for (const v of this.vehicles) v.riders = undefined;
 
     // 建物の窓に明かりがつく
     let k = 0;

@@ -102,6 +102,7 @@ function doorOf(t: Tile): Pt {
 export class Walkers {
   private list: Walker[] = [];
   private timer = 3;
+  private late = false; // 夕方。電車を待たずに、みんな おうちへ帰る
   private sign = '';
   private map: Sidewalks | null = null;
 
@@ -142,6 +143,7 @@ export class Walkers {
 
   /** spawn が false のときは、新しい人は出てこない（夕方）。frozen は、物を持ち上げている間 */
   update(dt: number, spawn: boolean, frozen: boolean): void {
+    this.late = !spawn;
     this.timer -= dt;
     if (spawn && !frozen && this.timer <= 0) {
       this.timer = 2.5 + Math.random() * 4;
@@ -387,8 +389,8 @@ export class Walkers {
       w.view.setDepth(10 + w.view.y);
       pose(d > 1 ? `${Math.floor(w.step * 4) % 2}` : '0');
       w.wait -= dt;
-      if (w.wait <= 0 && !frozen) {
-        // 電車が来ない駅だったので、あきらめて帰る
+      if ((w.wait <= 0 || this.late) && !frozen) {
+        // 電車が来ない駅だったとき（夕方は、待っている人みんな）は、あきらめて帰る
         this.host.leavePlatform(w);
         w.rides = MAX_RIDES;
         this.goBack(w, w.dest);
@@ -474,7 +476,7 @@ export class Walkers {
 
   /** 駅 w.dest のホームに並ぶ。電車がいない・もう何度も乗った・いっぱいのときは false */
   private toPlatform(w: Walker): boolean {
-    if (!this.host.hasTrain() || w.rides >= MAX_RIDES) return false;
+    if (this.late || !this.host.hasTrain() || w.rides >= MAX_RIDES) return false;
     const spot = this.host.joinPlatform(w, w.dest);
     if (!spot) return false;
     if (w.view.alpha < 0.5) {
@@ -519,7 +521,7 @@ export class Walkers {
     w.dirty = false;
     w.dest = i;
     if (this.host.tiles()[i].building !== 'station') return this.vanish(w);
-    if (i !== w.boarded && !w.homeward) {
+    if (i !== w.boarded && !w.homeward && !this.late) {
       const tiles = this.host.tiles();
       const places = this.destsFor(Math.random() < 0.8 ? 'shop' : 'other', i).filter((k) => k !== w.home && tiles[k].building !== 'station');
       const found = this.routeFrom(i, places);
@@ -545,7 +547,7 @@ export class Walkers {
     };
     if (go(this.routeFrom(from, this.basesOf(w, false), w.car), 'back')) return;
     const tiles = this.host.tiles();
-    if (w.boarded >= 0 && w.rides < MAX_RIDES && this.host.hasTrain()) {
+    if (!this.late && w.boarded >= 0 && w.rides < MAX_RIDES && this.host.hasTrain()) {
       w.homeward = true;
       if (tiles[from].building === 'station') {
         w.dest = from;
