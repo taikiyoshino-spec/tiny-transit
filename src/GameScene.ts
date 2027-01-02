@@ -89,6 +89,7 @@ import {
 } from './model';
 import { PIER_LAYOUT, RIDER_COLORS, COLOR, TILE, drawBridgePiece, drawRailPiece, drawRoadPiece, drawZebra, carryKey, iconKey, makeTextures } from './textures';
 import { say as rawSay, sayBoth, sfx as rawSfx } from './sound';
+import type { BookData } from './BookScene';
 import { BUILDINGS, buildingOf, isBig, lookName, makeBuildingTextures, type MergeBase } from './buildings';
 import { makePeopleTextures } from './people';
 import { hideWake, showWake } from './parentGate';
@@ -188,7 +189,7 @@ const GROW_METER = { x: 60, y: 478, w: 100, h: 108 };
 const ASK = { sleep: { x: 640, y: 372, w: 460, h: 270 }, back: { x: 356, y: 550, w: 116, h: 52 } };
 // スタンプカード（画面いっぱいに出す）。左からスタンプが7つ並び、右はしが「まちが ひろがる」ゴール
 const STAMP_CARD = { x0: 150, step: 126, y: 345, r: 50, goalX: 1080, goalR: 84, btn: { x: 640, y: 572, w: 300, h: 88 } };
-// 「がったい ずかん」のボタン（地図の左上のふち）
+// 「ずかん」のボタン（地図の左上のふち）
 const BOOK = { x: 215, y: 22, w: 176, h: 40 };
 // 草と川を いつでも変えられるボタン（ずかんの右）。使わないまま しばらくたつと、しぜんに終わる
 const RIVER_BTN = { x: 405, y: 22, w: 176, h: 40 };
@@ -2708,7 +2709,7 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  // ───────────────────────── がったい ずかん
+  // ───────────────────────── ずかん
 
   private createBookButton(): void {
     const { w, h } = BOOK;
@@ -2857,11 +2858,29 @@ export class GameScene extends Phaser.Scene {
     return Math.abs(px - BOOK.x) <= BOOK.w / 2 + 8 && Math.abs(py - BOOK.y) <= BOOK.h / 2 + 2;
   }
 
+  /** ずかんに見せる、もらった車・動物・野菜（絵のキー）。まちやカードにある物は、どうやって手に入れた物でも入れる */
+  private gotKeys(): string[] {
+    const got = new Set<string>(this.owned);
+    for (const f of ['fire', 'police', 'ambulance', 'bus'] as const) if (this.families[f]) got.add(f);
+    if (this.families.zoo) got.add('zootruck');
+    if (this.families.farm) got.add('tractor');
+    for (const v of this.vehicles) got.add(v.skin ?? v.kind);
+    for (const c of this.hand) got.add(c.skin ?? c.kind);
+    for (const t of this.tiles) for (const k of [t.animal, t.crop, ...(t.garage ?? [])]) if (k) got.add(k);
+    return [...got];
+  }
+
   private openBook(): void {
     if (this.busy()) return;
     this.select(null, false);
     sfx.select();
-    this.scene.launch('book', { found: this.book });
+    const data: BookData = {
+      found: this.book,
+      got: this.gotKeys(),
+      families: Object.keys(this.families) as Family[],
+      port: this.tiles.some((t) => t.building === 'pier'),
+    };
+    this.scene.launch('book', data);
     this.scene.bringToTop('book');
     this.scene.pause();
   }

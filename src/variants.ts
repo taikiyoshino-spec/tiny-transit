@@ -2,6 +2,7 @@
 // ロゴ・文字・赤十字は描かない（病院と同じハートのしるしを使う）。
 // ひとつずつ保護者に見てもらい、「その車だと分かる」と確認できたものから問題や街に出す。
 import Phaser from 'phaser';
+import { remember } from './sharp';
 
 type G = Phaser.GameObjects.Graphics;
 
@@ -144,6 +145,7 @@ export const VARIANTS: Variant[] = [
 ];
 
 function bake(scene: Phaser.Scene, key: string, w: number, h: number, draw: (g: G) => void): void {
+  remember(key, w, h, draw);
   if (scene.textures.exists(key)) return;
   const g = scene.make.graphics({ x: 0, y: 0 }, false);
   draw(g);

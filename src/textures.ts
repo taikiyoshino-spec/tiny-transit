@@ -1,5 +1,6 @@
 // 絵はすべてコードで描くオリジナル。実在の車両・会社の色やロゴはまねない。
 import Phaser from 'phaser';
+import { remember } from './sharp';
 
 export const TILE = 105;
 
@@ -24,6 +25,7 @@ function bake(scene: Phaser.Scene, key: string, w: number, h: number, draw: (g: 
   const g = scene.make.graphics({ x: 0, y: 0 }, false);
   draw(g);
   g.generateTexture(key, w, h);
+  remember(key, w, h, draw);
   g.destroy();
 }
 
