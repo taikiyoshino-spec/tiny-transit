@@ -299,7 +299,8 @@ const VISIT_WORDS: Partial<Record<Exclude<Tile['building'], null>, string>> = {
 const ANIMAL_SCALE = 0.46;
 const animalName = (key?: string) => ANIMALS.find((a) => a.key === key)?.name ?? CARD_INFO.animal.name;
 /** 柵でつながる、動物園のマスか */
-const isZooTile = (t: Tile) => t.building === 'animal' || t.building === 'zoo';
+const isZooTile = (t: Tile) => parkOf(t.building) === 'zoo';
+const isFarmTile = (t: Tile) => parkOf(t.building) === 'barn';
 /** 畑のマスに描く野菜の大きさ（絵は 200×200 で、1マスいっぱい） */
 const CROP_SCALE = TILE / 200;
 const cropOf = (key?: string) => CROPS.find((c) => c.key === key) ?? CROPS[0];
@@ -351,21 +352,23 @@ interface Moving {
 
 const center = (x: number, y: number) => ({ x: MAP_X + x * TILE + TILE / 2, y: MAP_Y + y * TILE + TILE / 2 });
 
-/** 動物のマスの d の辺に、木の柵を描く（px, py はマスの左上） */
-function drawFence(g: Phaser.GameObjects.Graphics, px: number, py: number, d: number): void {
+// 柵の色（横木・くい・くいのふち）。畑は土が茶色なので、まぎれないように明るい木の色にする
+const FENCE = { zoo: [0xb45309, 0x78350f, 0x78350f], farm: [0xf0d3a0, 0xfff3d6, 0x8a5a2b] };
+/** 動物・畑のマスの d の辺に、木の柵を描く（px, py はマスの左上） */
+function drawFence(g: Phaser.GameObjects.Graphics, px: number, py: number, d: number, [rail, post, edge] = FENCE.zoo): void {
   const horizontal = d === 2 || d === 3; // 南・北の辺
   const at = d === 0 ? px + TILE - 5 : d === 1 ? px + 5 : d === 2 ? py + TILE - 5 : py + 5;
   // 横木2本と、くい
-  g.fillStyle(0xb45309);
+  g.fillStyle(rail);
   for (const off of [-3, 3]) {
     if (horizontal) g.fillRect(px, at + off - 1.5, TILE, 3);
     else g.fillRect(at + off - 1.5, py, 3, TILE);
   }
   for (let k = 0; k <= 5; k++) {
     const along = (k / 5) * (TILE - 8) + 4;
-    g.fillStyle(0x78350f);
-    if (horizontal) g.fillRoundedRect(px + along - 3, at - 8, 6, 16, 2);
-    else g.fillRoundedRect(at - 3, py + along - 8, 6, 16, 2);
+    const [x, y] = horizontal ? [px + along, at] : [at, py + along];
+    if (edge !== post) g.fillStyle(edge).fillRoundedRect(x - 4, y - 9, 8, 18, 3);
+    g.fillStyle(post).fillRoundedRect(x - 3, y - 8, 6, 16, 2);
   }
 }
 
@@ -500,7 +503,7 @@ export class GameScene extends Phaser.Scene {
   private dusk: Phaser.GameObjects.Rectangle | null = null; // 地図にかける夕焼け色
   private duskSky: Phaser.GameObjects.Rectangle | null = null; // 地図のまわりの、夕焼けの空
   private moonBtn!: Phaser.GameObjects.Container; // 夕方だけ、星のボタンの代わりに出る
-  private stampCard: { objs: Phaser.GameObjects.GameObject[]; ready: boolean; onClose?: () => void } | null = null; // 開いているスタンプカード
+  private stampCard: { objs: Phaser.GameObjects.GameObject[]; ready: boolean } | null = null; // 開いているスタンプカード
   private askObjs: Phaser.GameObjects.GameObject[] | null = null; // 月を押したあとの「おやすみ」の画面
   private dateCheckAt = 0;
   private sleeping = false;
@@ -508,6 +511,7 @@ export class GameScene extends Phaser.Scene {
   private sunGfx!: Phaser.GameObjects.Graphics;
   private sleepSaidAt = -99999;
   private growHintSaid = false;
+  private stampedToday = false; // きょうのスタンプを、もうもらったか
   private stamps = 0; // まちを広げるためのスタンプ（広げると GROW_STAMPS 個減る）
   private growGfx!: Phaser.GameObjects.Graphics;
   private growText!: Phaser.GameObjects.Text;
@@ -559,7 +563,11 @@ export class GameScene extends Phaser.Scene {
         this.progress.english = defaultProgress().english;
         this.graduated = this.graduated.filter((t) => t !== 'shadow' && t !== 'english');
       }
-      if (saved.day?.date === this.dayDate) this.missionsDone = saved.day.done;
+      if (saved.day?.date === this.dayDate) {
+        this.missionsDone = saved.day.done;
+        // 3つめの問題でスタンプをもらっていたころの記録は、3つ終わっていれば もうもらっている
+        this.stampedToday = saved.day.stamped ?? saved.day.done >= MISSIONS_PER_DAY;
+      }
       // 次の日になったら、きのうのプレゼントは ふつうのカード
       else for (const c of this.hand) delete c.gift;
       this.families = saved.families ?? {};
@@ -626,6 +634,7 @@ export class GameScene extends Phaser.Scene {
     this.checkNewDay();
     // 眠ったまちでは、乗り物も事件も止まる
     if (this.sleeping) return;
+    this.giveTodaysStamp();
     this.tickEvening();
     if (this.riverMode && !this.riverStroke && this.time.now > this.riverOffAt) this.setRiverMode(false);
     this.updateGates(dt);
@@ -1391,7 +1400,7 @@ export class GameScene extends Phaser.Scene {
       quiz: 2,
       english: englishScores(),
       view: { ...this.view },
-      day: { date: this.dayDate, done: this.missionsDone, asleep: this.sleeping || undefined },
+      day: { date: this.dayDate, done: this.missionsDone, asleep: this.sleeping || undefined, stamped: this.stampedToday },
       families: this.families,
       owned: this.owned,
       book: this.book,
@@ -1987,6 +1996,7 @@ export class GameScene extends Phaser.Scene {
         } else {
           g.fillStyle((x + y) % 2 ? COLOR.grassAlt : COLOR.grass).fillRect(px, py, TILE, TILE);
         }
+        if (t.building === 'barn') g.fillStyle(0xc99a6b).fillRect(px, py, TILE, TILE); // なやも、畑とひとつづきの土の地面
         if (t.building === 'zoo') g.fillStyle(0xe9d8a6).fillRect(px, py, TILE, TILE); // 入口も、園の中と同じ土の地面
         if (t.building === 'animal') {
           // 動物のマス：土の地面と、外がわだけの柵（となりの動物・入口とは柵がつながって、ひとつの動物園になる）
@@ -2000,15 +2010,13 @@ export class GameScene extends Phaser.Scene {
           }
         }
         if (t.building === 'crop') {
-          // 畑のマス：うねのある土と、外がわだけの ふち（となりの畑とは土がつながって、ひとつの畑になる）
+          // 畑のマス：うねのある土と、外がわだけの柵（となりの畑・なやとは土がつながって、ひとつの畑になる。動物園と同じ見た目）
           drawSoil(g, px, py, TILE);
-          g.fillStyle(0x5f3b20);
           for (const d of [0, 1, 2, 3]) {
             const nx = x + DIRS[d][0];
             const ny = y + DIRS[d][1];
-            if (inBounds(nx, ny) && !this.tiles[idx(nx, ny)].off && this.tiles[idx(nx, ny)].building === 'crop') continue;
-            if (d < 2) g.fillRect(d === 0 ? px + TILE - 5 : px, py, 5, TILE);
-            else g.fillRect(px, d === 2 ? py + TILE - 5 : py, TILE, 5);
+            const n = inBounds(nx, ny) ? this.tiles[idx(nx, ny)] : null;
+            if (!n || n.off || !isFarmTile(n)) drawFence(g, px, py, d, FENCE.farm);
           }
         }
         if (t.road) drawRoadPiece(g, c.x, c.y, TILE, t.road);
@@ -4434,12 +4442,26 @@ export class GameScene extends Phaser.Scene {
     return { x: GROW_METER.x + (top ? i - 1.5 : i - 5) * 21, y: GROW_METER.y + (top ? -3 : 15) };
   }
 
-  /** きょうの問題をぜんぶクリアしたら、スタンプを1個。もらえたら true */
+  /**
+   * その日はじめて遊ぶとき（はじめの画面の▶を押したあとか、朝になったとき）に、スタンプを1個わたす。
+   * 1日の終わりに、カード・プレゼント・スタンプが いっぺんに続くと やめにくいので、はじめにわたす。
+   * 保護者が もう一度朝にしたときも、もらえる
+   */
+  private giveTodaysStamp(): void {
+    if (this.stampedToday || !document.getElementById('start')!.classList.contains('hidden')) return;
+    this.stampedToday = true;
+    const got = this.addStamp();
+    this.save();
+    // 「おはよう！」を言い終わってから
+    if (got) this.time.delayedCall(1500, () => this.showTodaysStamp());
+  }
+
+  /** スタンプを1個。もらえたら true（これ以上広げられないときは もらわない） */
   private addStamp(): boolean {
     if (!hasRoomToGrow(this.tiles)) return false;
     this.stamps++;
     this.drawGrowMeter();
-    // 広げられるようになったことは、countMission でまとめて言う
+    // 広げられるようになったことは、スタンプカードで言う
     this.growHintSaid = true;
     this.updateArrows();
     return true;
@@ -4487,12 +4509,12 @@ export class GameScene extends Phaser.Scene {
    * スタンプカードを大きく出す。fresh は、きょうのスタンプをもらったとき（いちばん新しいスタンプが、ぽんと押される）。
    * 押し終わったら、どこをさわっても閉じる
    */
-  private openStampCard(fresh: boolean, onClose?: () => void): void {
+  private openStampCard(fresh: boolean): void {
     const { x0, step, y, r, goalX, goalR, btn } = STAMP_CARD;
     this.press = null;
     this.moveCandidate = false;
     const objs: Phaser.GameObjects.GameObject[] = [];
-    const card = { objs, ready: !fresh, onClose };
+    const card = { objs, ready: !fresh };
     this.stampCard = card;
     const have = Math.min(this.stamps, GROW_STAMPS);
     const left = Math.max(0, GROW_STAMPS - this.stamps);
@@ -4628,22 +4650,19 @@ export class GameScene extends Phaser.Scene {
         this.tweens.add({ targets: ring, scale: 1.5, alpha: 0, duration: 600, onComplete: () => ring.destroy() });
       },
     });
-    card.onClose?.();
   }
 
   /** きょうのスタンプカードを出す。何かを動かしている最中なら、終わるまで待つ */
-  private showTodaysStamp(onClose: () => void): void {
+  private showTodaysStamp(): void {
     if (this.sleeping) return;
-    if (this.busy() || this.tapTask) this.time.delayedCall(400, () => this.showTodaysStamp(onClose));
-    else this.openStampCard(true, onClose);
+    if (this.busy() || this.tapTask) this.time.delayedCall(400, () => this.showTodaysStamp());
+    else this.openStampCard(true);
   }
 
   /** 問題を1回クリアした。grew は、まちを広げる問題だったとき（「まちが ひろがったよ！」のあとに話す） */
   private countMission(grew = false): void {
     this.missionsDone++;
     this.drawSunMeter();
-    // 3問めで1こ。保護者が もう一度朝にしたときも、また3問めでもらえる
-    const stamped = this.missionsDone === MISSIONS_PER_DAY && this.addStamp();
     this.save();
     const words: string[] = [];
     if (this.missionsDone === MISSIONS_PER_DAY - 1) {
@@ -4661,15 +4680,14 @@ export class GameScene extends Phaser.Scene {
     const talk = () => {
       if (text && !this.sleeping) say(text, true);
     };
-    // スタンプをもらったら、先にカードを大きく見せて、閉じてから話す
-    this.time.delayedCall(grew ? 4500 : 1800, () => (stamped ? this.showTodaysStamp(talk) : talk()));
+    this.time.delayedCall(grew ? 4500 : 1800, talk);
   }
 
   /**
    * きょうのプレゼント（3つめの問題をクリアしたときにもらう）。
    * いちばん最初は消防車と消防署。そのあとは、手に入れた なかま（消防車・パトカーなど）の まだ もらっていない車から、
    * ランダムに1日1台。保護者が絵を確認した（checked）車だけを出す（空を飛ぶ flies は、空港ができるまで出さない。船 sails は、ふなつきばを置くまで出さない）。
-   * プレゼントのあとに、ふつうのカードも1つ選ぶ。出せる車がなければ null（カードだけ選ぶ）
+   * 先にふつうのカードを1つ選び、そのあとにもらう。出せる車がなければ null（カードだけ選ぶ）
    */
   private todaysPresent(): { present: Present; take: () => void } | null {
     if (!this.families.fire) {
@@ -5069,6 +5087,7 @@ export class GameScene extends Phaser.Scene {
     this.dayDate = today();
     this.missionsDone = 0;
     this.presentToday = false;
+    this.stampedToday = false; // すぐあとに giveTodaysStamp でわたす
     for (const c of this.hand) delete c.gift;
     this.renderAllCards();
     townQuiet = false;

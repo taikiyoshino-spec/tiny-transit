@@ -29,7 +29,7 @@ export interface MissionStart {
   /** まちを広げるための、ちょっと難しい問題。クリアするとカードの代わりに onGrow を呼ぶ */
   harder?: boolean;
   onGrow?: () => void;
-  /** その日のプレゼント。あるときは、先に箱をあけてもらう（そのあと、カードを選ぶか、まちが広がる） */
+  /** その日のプレゼント。あるときは、カードを選んだあと（まちを広げる問題なら、広がる前）に箱をあけてもらう */
   present?: Present;
 }
 
@@ -1054,19 +1054,14 @@ export class MissionScene extends Phaser.Scene {
     this.tweens.add({ targets: big, scale: 2.2, angle: 360, duration: 700, ease: 'Back.easeOut' });
     this.burst(640, 230, 0xfacc15, 14);
     sfx.fanfare();
-    if (this.start.present) {
-      // その日のプレゼント。あけたあとに、カードを1つ選ぶ（まちを広げる問題なら、まちが広がる）。
+    if (this.start.harder && this.start.present) {
+      // まちを広げる問題で、プレゼントもあるとき：箱をあけたあとに、まちが広がる。
       // プレゼントを見たあとに閉じて なくさないように、×は消しておく
       this.closeBtn.setVisible(false);
       say('クリア！ プレゼントだよ！ さわって あけてね', true);
       this.time.delayedCall(1500, () => {
         this.tweens.add({ targets: big, y: 110, scale: 1, duration: 400 });
         this.showPresent(() => {
-          if (!this.start.harder) {
-            say('カードも ひとつ えらんでね');
-            this.showRewards();
-            return;
-          }
           this.start.onGrow?.();
           this.scene.stop();
         });
@@ -1125,13 +1120,22 @@ export class MissionScene extends Phaser.Scene {
     c.on('pointerup', () => {
       if (this.busy) return;
       this.busy = true;
+      // このあとプレゼントがあるときは、途中で閉じて なくさないように、×を消しておく
+      if (this.start.present) this.closeBtn.setVisible(false);
       sfx.pop();
       say(extra ? `${info.name} と ${CARD_INFO[extra].name}` : info.name);
       // 選んだカードは右の手札のいちばん上へ飛んでいく
       this.tweens.add({ targets: c, x: 1125, y: 135, scale: 0.5, angle: 10, duration: 550, ease: 'Cubic.easeIn' });
       this.time.delayedCall(650, () => {
-        this.start.onReward(kinds);
-        this.scene.stop();
+        const finish = () => {
+          this.start.onReward(kinds);
+          this.scene.stop();
+        };
+        if (!this.start.present) return finish();
+        // その日の3つめの問題：選んだあとに、プレゼントの箱が出る
+        this.layer.removeAll(true);
+        this.time.delayedCall(500, () => say('つぎは プレゼントだよ！ さわって あけてね', true));
+        this.showPresent(finish);
       });
     });
   }

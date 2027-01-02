@@ -143,7 +143,7 @@ export interface SaveData {
   quizLog?: QuizLog; // 答えた記録（おうちの人が見る「もんだいの ようす」用）
   english?: Record<string, number>; // 英語の言葉ごとの、正解した数（english.ts）
   view?: { x: number; y: number }; // 見えている場所の左上のマス
-  day?: { date: string; done: number; asleep?: boolean }; // きょう（朝4時で切りかわる）クリアした問題の回数と、まちが眠ったか
+  day?: { date: string; done: number; asleep?: boolean; stamped?: boolean }; // きょう（朝4時で切りかわる）クリアした問題の回数と、まちが眠ったか、きょうのスタンプをもらったか
   families?: Partial<Record<Family, string>>; // 手に入れた なかま と、その日付（事件は次の日から起きる）
   stamps?: number; // まちを広げるためのスタンプの数
   book?: string[]; // がったい ずかん：重ねて作ったことのある物（look と同じキー）
@@ -391,7 +391,7 @@ export function growMap(tiles: Tile[], dir: Dir): boolean {
   return true;
 }
 
-/** まちを1回広げるのに必要なスタンプの数。1日の問題をぜんぶクリアした日に1個もらえるので、毎日遊ぶと1週間に1回 */
+/** まちを1回広げるのに必要なスタンプの数。その日はじめて遊ぶときに1個もらえるので、毎日遊ぶと1週間に1回 */
 export const GROW_STAMPS = 7;
 
 /** まちを まだ どこかの向きに広げられるか */
