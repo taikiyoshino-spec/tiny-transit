@@ -707,10 +707,7 @@ function companionOf(kind: VehicleKind, hasRail: boolean): CardKind {
   return pick<TrackKind>(['road', 'roadCurve']);
 }
 
-/** ミッションをクリアしたときに並ぶカードの数（道2・線路2・建物など2） */
-export const REWARD_COUNT = 6;
-
-// ごほうびの なかま分け。並べるときは、道2つ・線路2つ・建物など2つにする
+// ごほうびの なかま分け。並べるときは、道2つ・線路2つ・建物など4つにする
 const ROAD_POOL: Array<[CardKind, number]> = [['road', 3], ['roadCurve', 3], ['roadTee', 2], ['roadCross', 2]];
 const RAIL_POOL: Array<[CardKind, number]> = [['rail', 3], ['railCurve', 3], ['railTee', 2], ['crossing', 2]];
 const PLACE_POOL: Array<[CardKind, number]> = OTHER_WEIGHTS.filter(([k]) => k !== 'crossing');
@@ -718,8 +715,8 @@ const groupOf = (kind: CardKind): 'road' | 'rail' | 'place' =>
   ROAD_POOL.some(([k]) => k === kind) ? 'road' : RAIL_POOL.some(([k]) => k === kind) ? 'rail' : 'place';
 
 /**
- * ミッションのごほうびに並べる6つ：道が2つ、線路が2つ、建物など（えき・おうち・き・おみせ・レストラン・ちゅうしゃじょう）が2つ。
- * この順（道・道・線路・線路・建物・建物）で返す。線路がまだないときは、1つめを まっすぐの線路にする。
+ * ミッションのごほうびに並べる8つ：道が2つ、線路が2つ、建物など（えき・おうち・き・おみせ・レストラン・ちゅうしゃじょう）が4つ。
+ * この順（道・道・線路・線路・建物×4）で返す。まちに道がないときは、建物などは3つになる。線路がまだないときは、1つめを まっすぐの線路にする。
  * need（事件を片づけるのに足りないカード）があれば、同じ なかまの1つと入れかえて必ず並べる。
  */
 
@@ -743,7 +740,7 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
     return left.length ? weighted(left) : null;
   };
   const kinds: CardKind[] = [];
-  const plan: Array<Array<[CardKind, number]>> = [ROAD_POOL, ROAD_POOL, firstRail, RAIL_POOL, PLACE_POOL, PLACE_POOL];
+  const plan: Array<Array<[CardKind, number]>> = [ROAD_POOL, ROAD_POOL, firstRail, RAIL_POOL, PLACE_POOL, PLACE_POOL, PLACE_POOL, PLACE_POOL];
   for (const pool of plan) {
     const k = draw(pool, kinds);
     if (k) kinds.push(k);
@@ -758,7 +755,7 @@ export function rewardChoices(tiles: Tile[], need: CardKind | null = null): Rewa
     if (at >= 0) kinds[at] = need;
     else kinds.push(need);
   }
-  // 道・道・線路・線路・建物・建物の順（画面では、なかまごとに縦に並ぶ）
+  // 道・道・線路・線路・建物×4 の順（画面では、なかまごとに縦に並ぶ）
   return kinds.map((k): Reward => (isVehicle(k) ? [k, companionOf(k, hasRail)] : [k]));
 }
 

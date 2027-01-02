@@ -29,9 +29,8 @@ export interface MissionStart {
   /** まちを広げるための、ちょっと難しい問題。クリアするとカードの代わりに onGrow を呼ぶ */
   harder?: boolean;
   onGrow?: () => void;
-  /** その日のプレゼント。あるときは、カードを選ぶ代わりに箱をあけてもらう */
+  /** その日のプレゼント。あるときは、先に箱をあけてもらう（そのあと、カードを選ぶか、まちが広がる） */
   present?: Present;
-  onPresent?: () => void;
 }
 
 /** プレゼントの中身。tex は見せる絵のキー */
@@ -51,6 +50,7 @@ export class MissionScene extends Phaser.Scene {
   private level = 1; // いまの問題の段
   private attempts = 0;
   private busy = false;
+  private closeBtn!: Phaser.GameObjects.Container;
   private layer!: Phaser.GameObjects.Container;
   private choiceViews: Phaser.GameObjects.Container[] = [];
   private stars: Phaser.GameObjects.Image[] = [];
@@ -83,7 +83,7 @@ export class MissionScene extends Phaser.Scene {
     });
 
     // とじる（保護者や、やめたいとき用。小さめにする）
-    const close = this.add.container(1215, 62);
+    const close = (this.closeBtn = this.add.container(1215, 62));
     const cg = this.add.graphics();
     cg.fillStyle(0xffffff).fillCircle(0, 0, 30);
     cg.lineStyle(6, 0x94a3b8).lineBetween(-11, -11, 11, 11).lineBetween(11, -11, -11, 11);
@@ -1055,13 +1055,19 @@ export class MissionScene extends Phaser.Scene {
     this.burst(640, 230, 0xfacc15, 14);
     sfx.fanfare();
     if (this.start.present) {
-      // その日のプレゼント（まちを広げる問題なら、もらったあとに広がる）
+      // その日のプレゼント。あけたあとに、カードを1つ選ぶ（まちを広げる問題なら、まちが広がる）。
+      // プレゼントを見たあとに閉じて なくさないように、×は消しておく
+      this.closeBtn.setVisible(false);
       say('クリア！ プレゼントだよ！ さわって あけてね', true);
       this.time.delayedCall(1500, () => {
         this.tweens.add({ targets: big, y: 110, scale: 1, duration: 400 });
         this.showPresent(() => {
-          if (this.start.harder) this.start.onGrow?.();
-          else this.start.onPresent?.();
+          if (!this.start.harder) {
+            say('カードも ひとつ えらんでね');
+            this.showRewards();
+            return;
+          }
+          this.start.onGrow?.();
           this.scene.stop();
         });
       });
@@ -1080,10 +1086,14 @@ export class MissionScene extends Phaser.Scene {
 
     this.time.delayedCall(1500, () => {
       this.tweens.add({ targets: big, y: 130, scale: 1.2, duration: 400 });
-      // 3列×2段。左の列が道、まんなかが線路、右が建物など（rewards は この順に2つずつ並んでいる）
-      this.start.rewards.forEach((kind, i) => this.rewardCard(kind, 640 + (Math.floor(i / 2) - 1) * 300, i % 2 === 0 ? 345 : 588));
-      this.busy = false;
+      this.showRewards();
     });
+  }
+
+  /** 選ぶカードを並べる。4列×2段で、左から道・線路・建物など・建物など（rewards は この順に2つずつ並んでいる） */
+  private showRewards(): void {
+    this.start.rewards.forEach((kind, i) => this.rewardCard(kind, 640 + (Math.floor(i / 2) - 1.5) * 270, i % 2 === 0 ? 345 : 588));
+    this.busy = false;
   }
 
   private rewardCard(kinds: Reward, x: number, y: number): void {
@@ -1152,7 +1162,10 @@ export class MissionScene extends Phaser.Scene {
       items.forEach((c, i) =>
         this.tweens.add({ targets: c, x: 1125, y: 135, scale: 0.3, alpha: 0.6, duration: 550, delay: i * 120, ease: 'Cubic.easeIn' }),
       );
-      this.time.delayedCall(700 + items.length * 120, done);
+      this.time.delayedCall(700 + items.length * 120, () => {
+        items.forEach((c) => c.destroy());
+        done();
+      });
     };
     box.on('pointerup', () => {
       if (opened) return;

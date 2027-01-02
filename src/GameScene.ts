@@ -4655,7 +4655,7 @@ export class GameScene extends Phaser.Scene {
    * きょうのプレゼント（3つめの問題をクリアしたときにもらう）。
    * いちばん最初は消防車と消防署。そのあとは、手に入れた なかま（消防車・パトカーなど）の まだ もらっていない車から、
    * ランダムに1日1台。保護者が絵を確認した（checked）車だけを出す（空を飛ぶ flies は、空港ができるまで出さない。船 sails は、ふなつきばを置くまで出さない）。
-   * 出せる車がなければ null（ふつうのカードを選ぶ）
+   * プレゼントのあとに、ふつうのカードも1つ選ぶ。出せる車がなければ null（カードだけ選ぶ）
    */
   private todaysPresent(): { present: Present; take: () => void } | null {
     if (!this.families.fire) {
@@ -5105,12 +5105,6 @@ export class GameScene extends Phaser.Scene {
     const gift = this.mergePresents(grow ? this.growPresent() : null, daily);
     const start: MissionStart = {
       present: gift?.present,
-      onPresent: () => {
-        townQuiet = false;
-        this.input.enabled = true;
-        if (gift) this.takePresent(gift);
-        this.countMission();
-      },
       plan,
       // 広げる問題は、いまの段より1段上（いちばん上の段まで）
       levelOf: (type) => Math.min(levelCap(type, this.progress), this.progress[type].level + (grow ? 1 : 0)),
@@ -5137,6 +5131,8 @@ export class GameScene extends Phaser.Scene {
         townQuiet = false;
         // ストックに足して、いちばん上に見せる（乗り物がいちばん上、おまけの道・線路がその下）
         for (const kind of [...kinds].reverse()) this.hand = addToStock(this.hand, kind);
+        // きょうのプレゼントがあれば、そのさらに上に入れる
+        if (gift) this.takePresent(gift);
         this.page = 0;
         this.renderAllCards();
         this.renderCard(0, true);
