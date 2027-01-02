@@ -180,7 +180,7 @@ export const CARD_INFO: Record<CardKind, { name: string; uses: number; category:
   barn: { name: 'なや', uses: 1, category: 'building' },
   feedstore: { name: 'えさの そうこ', uses: 1, category: 'building' },
   zootruck: { name: 'どうぶつえんの トラック', uses: 1, category: 'vehicle' },
-  crop: { name: 'やさい', uses: 2, category: 'building' },
+  crop: { name: 'やさい', uses: 1, category: 'building' },
   tractor: { name: 'トラクター', uses: 1, category: 'vehicle' },
   car: { name: 'くるま', uses: 1, category: 'vehicle' },
   bus: { name: 'バス', uses: 1, category: 'vehicle' },
@@ -780,6 +780,12 @@ export function normalizeStock(hand: Array<HandCard | null>): HandCard[] {
     } else out.push({ kind: c.kind, uses: c.uses, rot: c.rot ?? 0, skin: c.skin, gift: c.gift });
   }
   return out;
+}
+
+/** 野菜は、動物と同じで1種類に1つ。2つもらえたころのカードは1つに減らし、もう畑にある野菜のカードは外す */
+export function oneOfEachCrop(hand: HandCard[], tiles: Tile[]): HandCard[] {
+  const planted = new Set(tiles.filter((t) => t.building === 'crop').map((t) => t.crop));
+  return hand.filter((c) => c.kind !== 'crop' || !planted.has(c.skin)).map((c) => (c.kind === 'crop' ? { ...c, uses: 1 } : c));
 }
 
 /** 同じカードか（なかまの車は、絵のキーまで同じとき） */

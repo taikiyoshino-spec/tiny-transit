@@ -46,6 +46,7 @@ import {
   hasHospital,
   STATION_OF,
   cropStage,
+  oneOfEachCrop,
   type Incident,
   type Responder,
   cardMask,
@@ -546,7 +547,7 @@ export class GameScene extends Phaser.Scene {
     const saved = loadSave();
     if (saved) {
       this.tiles = saved.tiles;
-      this.hand = normalizeStock(saved.hand);
+      this.hand = oneOfEachCrop(normalizeStock(saved.hand), this.tiles);
       this.progress = { ...defaultProgress(), ...saved.progress };
       this.graduated = saved.graduated ?? [];
       this.quizLog = { ...emptyLog(), ...saved.quizLog };
