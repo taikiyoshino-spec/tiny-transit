@@ -271,17 +271,23 @@ function neighborsOf(tiles: Tile[], i: number): number[] {
     .map(([nx, ny]) => idx(nx, ny));
 }
 
-/** 動物園の入口から、動物のマスをたどってつながっているマス（入口も含む） */
-export function zooTiles(tiles: Tile[]): Set<number> {
+/** つなげて広げる園の、はじまりの建物と、そこへつなげていくマス（動物園は入口と動物、畑は なやと野菜） */
+export type ParkGate = 'zoo' | 'barn';
+const PARK_CELL = { zoo: 'animal', barn: 'crop' } as const;
+/** この建物が入る園。動物園・畑の物でなければ null */
+export const parkOf = (b: Tile['building']): ParkGate | null => (b === 'zoo' || b === 'animal' ? 'zoo' : b === 'barn' || b === 'crop' ? 'barn' : null);
+
+/** 入口（畑は なや）から、動物（畑は野菜）のマスをたどってつながっているマス（入口も含む） */
+export function parkTiles(tiles: Tile[], gate: ParkGate): Set<number> {
   const seen = new Set<number>();
   const queue: number[] = [];
   tiles.forEach((t, i) => {
-    if (t.building === 'zoo') queue.push(i);
+    if (t.building === gate) queue.push(i);
   });
   queue.forEach((i) => seen.add(i));
   while (queue.length) {
     for (const n of neighborsOf(tiles, queue.pop()!)) {
-      if (seen.has(n) || tiles[n].building !== 'animal') continue;
+      if (seen.has(n) || tiles[n].building !== PARK_CELL[gate]) continue;
       seen.add(n);
       queue.push(n);
     }
@@ -289,16 +295,19 @@ export function zooTiles(tiles: Tile[]): Set<number> {
   return seen;
 }
 
-/** 動物を i に置けるか：入口からつながるマスで、入口のまわりを動物だけでふさがないところ（道をつなぐ場所を残す） */
-export function joinsZoo(tiles: Tile[], i: number): boolean {
-  const zoo = zooTiles(tiles);
+/**
+ * 動物（畑は野菜）を i に置けるか：入口（なや）からつながるマスで、入口のまわりをふさがないところ（道をつなぐ場所を残す）。
+ * 畑は、この決まりの前に なやとはなして植えた畑の となりでもよい
+ */
+export function joinsPark(tiles: Tile[], i: number, gate: ParkGate): boolean {
+  const park = parkTiles(tiles, gate);
   const near = neighborsOf(tiles, i);
-  if (!near.some((n) => zoo.has(n))) return false;
+  if (!near.some((n) => park.has(n) || (gate === 'barn' && tiles[n].building === 'crop'))) return false;
   return near
-    .filter((n) => tiles[n].building === 'zoo')
-    .every((gate) => {
-      const around = neighborsOf(tiles, gate);
-      if (!around.some((n) => tiles[n].building === 'animal')) return true; // はじめの1匹は、どこでもよい
+    .filter((n) => tiles[n].building === gate)
+    .every((g) => {
+      const around = neighborsOf(tiles, g);
+      if (!around.some((n) => tiles[n].building === PARK_CELL[gate])) return true; // はじめの1つは、どこでもよい
       return around.some((n) => n !== i && (tiles[n].road || (tiles[n].ground === 'grass' && !tiles[n].rail && !tiles[n].building)));
     });
 }
@@ -636,8 +645,8 @@ export function canPlaceInTown(kind: CardKind, tiles: Tile[], tile: Tile, vehicl
   // 船着場は川のとなりに建てる
   if (kind === 'pier') return canPlace(kind, tile, vehicleCount) && nearWater(tiles, tiles.indexOf(tile));
   if (needsRoad(kind)) return canPlace(kind, tile, vehicleCount) && nearRoad(tiles, tiles.indexOf(tile));
-  // 動物は、動物園の入口からつなげて置く
-  if (kind === 'animal') return canPlace(kind, tile, vehicleCount) && joinsZoo(tiles, tiles.indexOf(tile));
+  // 動物は動物園の入口から、野菜は なやから つなげて置く
+  if (kind === 'animal' || kind === 'crop') return canPlace(kind, tile, vehicleCount) && joinsPark(tiles, tiles.indexOf(tile), parkOf(kind)!);
   if (isResponder(kind)) {
     if (!hasStation(tiles, kind)) return false;
     // 空いている消防署・警察署に、カードからじかに入れてもよい
@@ -651,6 +660,7 @@ export function hintFor(kind: CardKind, tiles: Tile[], vehicleCount: number): st
   if (isVehicle(kind) && vehicleCount >= MAX_VEHICLES) return 'のりものが いっぱいだよ';
   if (isResponder(kind) && !hasStation(tiles, kind)) return `さきに ${CARD_INFO[STATION_OF[kind]].name}を おいてね`;
   if (kind === 'animal') return tiles.some((t) => t.building === 'zoo') ? 'どうぶつえんの となりに つなげてね' : 'さきに どうぶつえんの いりぐちを おいてね';
+  if (kind === 'crop') return tiles.some((t) => t.building === 'barn' || t.building === 'crop') ? 'なやか はたけの となりに つなげてね' : 'さきに なやを おいてね';
   if (needsRoad(kind)) return tiles.some((t) => t.road) ? 'どうろの となりに おいてね' : 'さきに どうろを おいてね';
   if (kind === 'crossing') return 'どうろと せんろが まじわる ところに おいてね';
   if (kind === 'station' || kind === 'train') {

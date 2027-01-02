@@ -94,7 +94,7 @@ export function collectPhrases(): { ja: string[]; en: string[] } {
   for (const c of CROPS) {
     addJa(c.name);
     addJa(`${c.name}！`);
-    addJa(`${c.name}！ ${FAMILY_NAME.farm}だよ。まちに おいてね`);
+    addJa(`${c.name}！ ${FAMILY_NAME.farm}だよ。なやか はたけの となりに つなげてね`);
   }
   addJa(`${name('tractor')} いってらっしゃい`);
   addJa(`${name('tractor')}が ${name('barn')}に はいったよ`);

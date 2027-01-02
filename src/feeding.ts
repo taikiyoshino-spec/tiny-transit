@@ -2,7 +2,7 @@
 // 待たせても動物は弱らず、いなくならない。
 import Phaser from 'phaser';
 import { FEEDS } from './keeper';
-import { COLS, DIRS, idx, inBounds, zooTiles, type Tile } from './model';
+import { COLS, DIRS, idx, inBounds, parkTiles, type Tile } from './model';
 import { sfx as rawSfx } from './sound';
 
 /** そうこに、1種類につき いくつまで入るか */
@@ -115,7 +115,7 @@ export class Feeding {
   /** まちの動物園にいる動物が食べる、肉・魚の種類 */
   private meats(): string[] {
     const tiles = this.host.tiles();
-    return [...new Set([...zooTiles(tiles)].map((i) => DIET[tiles[i].animal ?? '']).filter(Boolean))];
+    return [...new Set([...parkTiles(tiles, 'zoo')].map((i) => DIET[tiles[i].animal ?? '']).filter(Boolean))];
   }
 
   // ───────────────────────── トラック
@@ -224,7 +224,7 @@ export class Feeding {
   private startHungry(): void {
     const tiles = this.host.tiles();
     if (!this.stores().length) return;
-    const all = [...zooTiles(tiles)].filter((i) => tiles[i].building === 'animal');
+    const all = [...parkTiles(tiles, 'zoo')].filter((i) => tiles[i].building === 'animal');
     if (this.hungry.size >= (all.length > 5 ? 3 : 2)) return;
     const free = all.filter((i) => !this.hungry.has(i) && !this.full.has(i));
     if (!free.length) return;
@@ -303,7 +303,7 @@ export class Feeding {
   /** 入口から動物 i までの、園の中の道 */
   private zooPath(i: number): number[] | null {
     const tiles = this.host.tiles();
-    const zoo = zooTiles(tiles);
+    const zoo = parkTiles(tiles, 'zoo');
     if (!zoo.has(i)) return null;
     const prev = new Map<number, number>([[i, -1]]);
     const queue = [i];
@@ -429,7 +429,7 @@ export class Feeding {
     if (this.checkIn <= 0) {
       this.checkIn = 0.4;
       const tiles = this.host.tiles();
-      const zoo = zooTiles(tiles);
+      const zoo = parkTiles(tiles, 'zoo');
       const open = this.stores().length > 0;
       for (const [i, h] of [...this.hungry]) {
         const diet = DIET[tiles[i].animal ?? ''];

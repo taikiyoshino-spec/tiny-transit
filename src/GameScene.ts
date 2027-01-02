@@ -58,8 +58,9 @@ import {
   rewardChoices,
   firstHand,
   hintFor,
-  joinsZoo,
-  zooTiles,
+  joinsPark,
+  parkOf,
+  parkTiles,
   plainKind,
   idx,
   inBounds,
@@ -340,7 +341,7 @@ interface Moving {
   level?: number; // 動かしている建物のパワーアップの段
   look?: string; // 動かしている、重ねてできた物の絵
   animal?: string; // 動かしている動物のマスの動物
-  zoo?: number[]; // 動物・動物園の入口を動かすとき、入口からつながっていた ほかの動物のマス（はなればなれにしない）
+  park?: number[]; // 動物・動物園の入口（畑は野菜・なや）を動かすとき、入口からつながっていた ほかのマス（はなればなれにしない）
   crop?: string; // 動かしている畑のマスの野菜と、植えた日
   cropDay?: string;
   gate?: boolean; // 踏切（遮断機）を動かしている
@@ -1005,7 +1006,7 @@ export class GameScene extends Phaser.Scene {
     if (track && t.ground === 'water' && track.shape !== 'straight') {
       say(track.layer === 'road' ? 'かわには まっすぐの どうろを おいてね' : 'かわには まっすぐの せんろを おいてね');
     }
-    if (card && (card.kind === 'animal' || needsRoad(card.kind))) say(hintFor(card.kind, this.tiles, 0)!);
+    if (card && (card.kind === 'animal' || card.kind === 'crop' || needsRoad(card.kind))) say(hintFor(card.kind, this.tiles, 0)!);
   }
 
   // ───────────────────────── 置く・回す・もどす
@@ -1141,7 +1142,7 @@ export class GameScene extends Phaser.Scene {
           level: t.level,
           look: t.look,
           animal: t.animal,
-          zoo: isZooTile(t) ? [...zooTiles(this.tiles)].filter((i) => i !== tile.i && this.tiles[i].building === 'animal') : undefined,
+          park: this.parkMates(tile.i),
           crop: t.crop,
           cropDay: t.cropDay,
           ghost: this.inLayer('top', () => this.add.image(c.x, c.y, key).setScale(t.building === 'animal' ? ANIMAL_SCALE : t.building === 'crop' ? CROP_SCALE : 1)),
@@ -1201,19 +1202,29 @@ export class GameScene extends Phaser.Scene {
     if (m.vehicle) return canPlace(m.vehicle.kind, tile, 0);
     if (m.gate) return canPlace('crossing', tile, 0);
     if (m.building && needsRoad(m.building) && !nearRoad(this.tiles, idx(x, y))) return false;
-    if (m.zoo) return canPlace(m.building!, tile, 0) && this.keepsZoo(m, idx(x, y)) && (m.building === 'zoo' || joinsZoo(this.tiles, idx(x, y)));
+    if (m.park) {
+      const gate = parkOf(m.building!)!;
+      return canPlace(m.building!, tile, 0) && this.keepsPark(m, idx(x, y)) && (m.building === gate || joinsPark(this.tiles, idx(x, y), gate));
+    }
     if (m.building === 'pier') return canPlaceInTown('pier', this.tiles, tile, 0) || canMerge('pier', tile);
     if (m.building) return canPlace(m.building, tile, 0) || canMerge(m.building, tile, m.look);
     if (m.track) return canPlace(m.track.kind, tile, 0, m.track.mask) || canPlace(plainKind(m.track.kind), tile, 0, m.track.mask);
     return false;
   }
 
-  /** 動物・入口を at に置いても（null はカードに戻したとき）、動物園がひとつながりのままか */
-  private keepsZoo(m: Moving, at: number | null): boolean {
-    if (!m.zoo) return true;
+  /** i が動物園・畑の物なら、入口（畑は なや）からつながっている動物・野菜のマス（i は除く）。ほかの建物なら undefined */
+  private parkMates(i: number): number[] | undefined {
+    const gate = parkOf(this.tiles[i].building);
+    return gate ? [...parkTiles(this.tiles, gate)].filter((n) => n !== i && this.tiles[n].building !== gate) : undefined;
+  }
+
+  /** 動物・入口（畑は野菜・なや）を at に置いても（null はカードに戻したとき）、つながっていた物が つながったままか */
+  private keepsPark(m: Moving, at: number | null): boolean {
+    if (!m.park) return true;
     const tiles = at === null ? this.tiles : this.tiles.map((t, i) => (i === at ? { ...t, building: m.building! } : t));
-    const zoo = zooTiles(tiles);
-    return m.zoo.every((i) => zoo.has(i)) && (at === null || zoo.has(at));
+    const park = parkTiles(tiles, parkOf(m.building!)!);
+    // 前に なやとはなして植えた畑には、野菜を寄せてもよい
+    return m.park.every((i) => park.has(i)) && (at === null || m.building === 'crop' || park.has(at));
   }
 
   private finishMove(px: number, py: number): void {
@@ -1221,7 +1232,7 @@ export class GameScene extends Phaser.Scene {
     if (!m) return;
     this.moving = null;
     const toCards = px >= RETURN_X;
-    const splits = !this.keepsZoo(m, null); // ぬくと動物園がばらばらになる物か（元に戻す前に調べる）
+    const splits = !this.keepsPark(m, null); // ぬくと動物園や畑がばらばらになる物か（元に戻す前に調べる）
     if (toCards && !splits) {
       this.recover(m);
       return;
@@ -1301,12 +1312,14 @@ export class GameScene extends Phaser.Scene {
       if (m.vehicle?.kind === 'boat' && tile && !ok && this.tiles[tile.i].building === 'pier') say('この ふなつきばは いっぱいだよ');
       const why = m.building && tile && tile.i !== idx(m.from.x, m.from.y) && mergeHint(m.building, this.tiles[tile.i], m.look);
       if (why) say(why);
-      // 動物園がつながらない置き方のときは、わけを言う
-      if (m.zoo && toCards) say('どうぶつえんが ばらばらに なっちゃうよ');
+      // 動物園や畑がつながらない置き方のときは、わけを言う
+      const farm = m.building === 'crop' || m.building === 'barn';
+      const torn = farm ? 'はたけが ばらばらに なっちゃうよ' : 'どうぶつえんが ばらばらに なっちゃうよ';
+      if (m.park && toCards) say(torn);
       else if (m.building && needsRoad(m.building) && tile && !ok && canPlace(m.building, this.tiles[tile.i], 0) && tile.i !== idx(m.from.x, m.from.y) && !nearRoad(this.tiles, tile.i))
         say('どうろの となりに おいてね');
-      else if (m.zoo && tile && !ok && canPlace(m.building!, this.tiles[tile.i], 0) && tile.i !== idx(m.from.x, m.from.y))
-        say(m.building === 'zoo' || splits ? 'どうぶつえんが ばらばらに なっちゃうよ' : 'どうぶつえんの となりに つなげてね');
+      else if (m.park && tile && !ok && canPlace(m.building!, this.tiles[tile.i], 0) && tile.i !== idx(m.from.x, m.from.y))
+        say(m.building === 'zoo' || m.building === 'barn' || splits ? torn : farm ? 'なやか はたけの となりに つなげてね' : 'どうぶつえんの となりに つなげてね');
     }
     this.refreshCards();
     this.save();
@@ -4692,7 +4705,7 @@ export class GameScene extends Phaser.Scene {
       return {
         present: {
           items: [{ kind: fam === 'zoo' ? 'animal' : 'crop', skin: a.key, tex: a.key, name: a.name }],
-          words: `${a.name}！ ${FAMILY_NAME[fam]}だよ。${fam === 'zoo' ? 'どうぶつえんに つなげてね' : 'まちに おいてね'}`,
+          words: `${a.name}！ ${FAMILY_NAME[fam]}だよ。${fam === 'zoo' ? 'どうぶつえんに つなげてね' : 'なやか はたけの となりに つなげてね'}`,
         },
         take: () => {
           this.owned.push(a.key);
